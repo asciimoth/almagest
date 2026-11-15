@@ -6,12 +6,14 @@
   --surface0: #313244;
   --surface1: #45475a;
   --surface2: #585b70;
+  --overlay1: #7f849c;
   --text: #cdd6f4;
   --subtext: #a6adc8;
   --blue: #89b4fa;
   --green: #a6e3a1;
   --yellow: #f9e2af;
   --red: #f38ba8;
+  --peach: #fab387;
   --mauve: #cba6f7;
   --teal: #94e2d5;
   --radius-sm: 4px;
@@ -1958,7 +1960,7 @@ h1 {
 
 .ps-worker {
   display: grid;
-  grid-template-columns: 78px 8px minmax(90px, 1fr) 8px 86px;
+  grid-template-columns: 78px 8px minmax(90px, 1fr) 8px minmax(86px, max-content);
   gap: 5px;
   align-items: stretch;
   padding: 7px 9px;
@@ -1977,7 +1979,7 @@ h1 {
 }
 
 .ps-worker-failed {
-  grid-template-columns: 78px 8px minmax(90px, 1fr) 8px 86px 8px minmax(120px, 1.4fr);
+  grid-template-columns: 78px 8px minmax(90px, 1fr) 8px minmax(86px, max-content) 8px minmax(120px, 1.4fr);
   border-color: color-mix(in srgb, var(--red), var(--surface0) 70%);
   background: color-mix(in srgb, var(--red), var(--crust) 92%);
 }
@@ -2012,7 +2014,7 @@ h1 {
 }
 
 .ps-worker time {
-  color: var(--surface2);
+  color: var(--subtext);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -3089,7 +3091,8 @@ h1 {
 
 #logs-list li {
   display: grid;
-  grid-template-columns: 48px 8px 116px 8px minmax(72px, 156px) 8px minmax(0, 1fr);
+  /* System fonts and text scaling can make timestamps wider than 116px. */
+  grid-template-columns: 48px 8px minmax(116px, max-content) 8px minmax(72px, 156px) 8px minmax(0, 1fr);
   gap: 5px;
   align-items: stretch;
   padding: 7px 9px;
@@ -3121,7 +3124,8 @@ h1 {
 }
 
 #logs-list time {
-  color: var(--surface2);
+  /* Keep timestamps readable when color-mix is unavailable. */
+  color: var(--subtext);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
