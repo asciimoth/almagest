@@ -236,6 +236,7 @@ import {
   type LocaleSnapshot,
 } from "./localization.js";
 import { setupMobileNavigation } from "./mobile_navigation.js";
+import { installGraphSelectionEscape } from "./graph_selection_escape.js";
 import { tabHash, tabNameFromHash } from "./tab_navigation.js";
 import {
   applyStandardWheelZoom,
@@ -1477,6 +1478,14 @@ function initGraph(): void {
   if (usesPointerEvents) LiteGraph.pointerevents_method = "pointer";
   graph = new LGraph();
   canvas = new LGraphCanvas("#graph-canvas", graph, { skip_render: true });
+  installGraphSelectionEscape(
+    window,
+    el.graphCanvas,
+    canvas,
+    () => activeTab === "graph",
+    () => currentSelectedNodeIDs().length > 0,
+    updateSidekick,
+  );
   const graphPinchZoom = new GraphPinchZoom(canvas, el.graphCanvas);
   graphDefaultScale = isFiniteNumber(canvas.ds?.scale) ? canvas.ds.scale : 1;
   disableOverlappingLiteGraphUI();
