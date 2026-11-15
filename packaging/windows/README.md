@@ -22,6 +22,10 @@ The installer adds `%ProgramFiles%\Almagest` to the machine `PATH`. New command
 prompts can run the daemon and CLI by name. When the desktop app is installed,
 the installer also creates Start menu and public desktop shortcuts.
 
+The app opens maximized by default, with the title bar and taskbar available.
+You can restore the window to a smaller size with the title bar controls.
+Opening the running app from the notification area keeps its current size.
+
 ## Desktop app installer choices
 
 An interactive install selects the desktop app and its sign-in autostart entry
@@ -34,7 +38,9 @@ The default autostart command is:
 ```
 
 This command starts the app with its window hidden and keeps it available in the
-notification area. For a silent service-only install, select only the root and
+notification area. When you first show the window, it opens maximized. If the
+notification area is unavailable, the app shows its window at startup so you can
+still control it. For a silent service-only install, select only the root and
 backend features:
 
 ```powershell

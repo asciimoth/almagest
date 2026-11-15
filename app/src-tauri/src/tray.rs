@@ -84,12 +84,20 @@ pub(crate) fn setup(app: &mut App, background: bool) -> Result<(), Box<dyn std::
     }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         normalize_windows_webview_scale(&window);
-        if !background || !app.state::<TrayAvailability>().0 {
+        // The config creates a hidden, maximized window. Keep visibility
+        // separate from size so autostart does not show or focus the window.
+        if show_window_on_start(background, app.state::<TrayAvailability>().0) {
             restore_window(&window);
         }
         update_webview_retry_priority(&window);
     }
     Ok(())
+}
+
+/// Show normal launches and keep background launches in the tray. If the tray
+/// is unavailable, show the window so the user can still control the app.
+fn show_window_on_start(background: bool, tray_available: bool) -> bool {
+    !background || !tray_available
 }
 
 pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
@@ -156,6 +164,8 @@ pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn restore_window<R: Runtime>(window: &WebviewWindow<R>) {
+    // Keep the current size and maximized state when opening from the tray.
+    // The config sets the initial size; the user can change it during use.
     if let Err(error) = window.unminimize() {
         crate::logging::write(format_args!("restore main window: {error}"));
     }
@@ -201,7 +211,34 @@ fn tooltip_text(connected: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::windows_webview_zoom;
+    use super::{MAIN_WINDOW_LABEL, show_window_on_start, windows_webview_zoom};
+
+    #[test]
+    fn main_window_starts_maximized_but_hidden() {
+        // Use Tauri's config type to check defaults as well as explicit values.
+        // Initial visibility must remain false to prevent an autostart flash.
+        let config: tauri::utils::config::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = config
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == MAIN_WINDOW_LABEL)
+            .expect("main window config");
+        assert!(window.maximized);
+        assert!(!window.fullscreen);
+        assert!(!window.visible);
+        assert!(window.decorations);
+        assert!(window.resizable);
+    }
+
+    #[test]
+    fn startup_visibility_preserves_background_mode_and_tray_fallback() {
+        assert!(show_window_on_start(false, true));
+        assert!(show_window_on_start(false, false));
+        assert!(!show_window_on_start(true, true));
+        assert!(show_window_on_start(true, false));
+    }
 
     #[test]
     fn windows_webview_zoom_cancels_monitor_scaling() {
