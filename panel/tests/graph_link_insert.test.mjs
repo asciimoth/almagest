@@ -1,3 +1,5 @@
+import { computeGraphNodeSize } from "../public/build/graph_node_size.js";
+import { graphTextContext } from "./helpers/graph_text_context.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -36,6 +38,7 @@ function setup(t, host = "admin", pointer = "mouse") {
   w.eval(litegraph);
   if (pointer !== "legacy") w.LiteGraph.pointerevents_method = "pointer";
   Object.assign(w, {
+    computeGraphNodeSize,
     graphLinkAt, installGraphLinkTouch, linkMidpoint, installGraphNodePicker,
     insertCreatedNode, linkInsertion, sameInsertionLink, firstLinkTarget,
     fitGraphSearchDialog, installGraphTouchTap, linkPickerClasses,
@@ -51,6 +54,7 @@ function setup(t, host = "admin", pointer = "mouse") {
   w.LiteGraph.registerNodeType("pasta/view", View);
   const graph = new w.LGraph();
   const canvas = new w.LGraphCanvas(null, graph, { skip_render: true, skip_events: true });
+  canvas.ctx = graphTextContext();
   canvas.canvas = w.document.querySelector("canvas");
   canvas.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
   canvas.ds.scale = 2;
@@ -158,7 +162,7 @@ for (const host of ["admin", "webdemo", "desktop"]) {
       await s.select(entry); entry.click(); await settle(); // Duplicate click must not insert twice.
       assert.deepEqual(s.calls.map((c) => c.method), ["addNode", "snapshot", "removeLink", "addLink", "addLink"]);
       const preview = s.w.LiteGraph.createNode("pasta/view"); preview.addInput("left", type); preview.addOutput("right", type);
-      const size = preview.computeSize();
+      const size = computeGraphNodeSize(preview, s.canvas, s.w.LiteGraph.NODE_TITLE_HEIGHT);
       assert.deepEqual(JSON.parse(s.calls[0].params.position), { x: midpoint[0] - size[0] / 2, y: midpoint[1] - size[1] / 2 });
       assert.deepEqual(s.calls.slice(3).map((c) => [c.params.from, c.params.to]), [[10, 31], [32, 20]]);
       assert.ok(!s.state.links[7]); assert.ok(s.state.links[8]);

@@ -1,3 +1,4 @@
+import { graphTextContext } from "./helpers/graph_text_context.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
@@ -123,6 +124,7 @@ test("graph preview draws one inert centered frame and keeps hostile labels out 
     }
     addInput(name, type, options) { this.inputs.push({ name, type, ...options }); }
     addOutput(name, type, options) { this.outputs.push({ name, type, ...options }); }
+    getTitle() { return this.title; }
     computeSize() { return [140, 80]; }
     getBounding() { return [this.pos[0], this.pos[1], this.size[0], this.size[1]]; }
     connect(output, target, input) {
@@ -139,6 +141,8 @@ test("graph preview draws one inert centered frame and keeps hostile labels out 
     constructor(element, graph, options) {
       calls.options = options;
       calls.size = [element.width, element.height];
+      this.ctx = graphTextContext();
+      this.title_text_font = "14px Arial";
       this.graph = graph;
       this.ds = { scale: 1, offset: [0, 0] };
     }
@@ -147,6 +151,7 @@ test("graph preview draws one inert centered frame and keeps hostile labels out 
     setGraph(value) { if (value === null) calls.detached += 1; }
   }
   globalThis.LiteGraph = {
+    NODE_TITLE_HEIGHT: 30,
     allow_scripts: true,
     registered_node_types: {},
     registerNodeType(name, constructor) { this.registered_node_types[name] = constructor; },

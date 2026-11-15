@@ -1,3 +1,4 @@
+import { computeGraphNodeSize } from "./graph_node_size.js";
 import {
   applyNotification,
   applyWorkspaceSnapshot,
@@ -1979,7 +1980,7 @@ function renderGraph(): void {
     for (const portID of nodeSnapshot.left_ports) addPort(node, snapshot.ports[String(portID)], portID);
     for (const portID of nodeSnapshot.right_ports) addPort(node, snapshot.ports[String(portID)], portID);
     addNodeWidgets(node, id, nodeSnapshot);
-    node.size = node.computeSize();
+    node.size = computeGraphNodeSize(node, canvas, LiteGraph.NODE_TITLE_HEIGHT);
     fitLabelInNode(node, nodeSnapshot);
     graph.add(node);
   }
@@ -2018,7 +2019,7 @@ function addPendingNodePreview(placement: PendingNodePlacement): void {
     if (port.direction === "left") node.addInput(port.name, type, options);
     else if (port.direction === "right") node.addOutput(port.name, type, options);
   }
-  node.size = node.computeSize();
+  node.size = computeGraphNodeSize(node, canvas, LiteGraph.NODE_TITLE_HEIGHT);
   graph.add(node);
   graph.setDirtyCanvas(true, true);
 }
@@ -2364,7 +2365,7 @@ async function addPastaAdapter(connection: AdapterConnection, pos: [number, numb
       if (port.direction === "left") preview.addInput(port.name, liteGraphPortType(port.types));
       if (port.direction === "right") preview.addOutput(port.name, liteGraphPortType(port.types));
     }
-    const size = preview.computeSize();
+    const size = computeGraphNodeSize(preview, canvas, LiteGraph.NODE_TITLE_HEIGHT);
     const position = formatPosition([pos[0] - size[0] / 2, pos[1] - size[1] / 2]);
     await createLinkAdapter({
       snapshot: () => backend("snapshot"),
@@ -2398,7 +2399,7 @@ async function addPastaNodeAt(className: string, pos: [number, number], portID?:
         if (port.direction === "left") preview.addInput(port.name, liteGraphPortType(port.types));
         if (port.direction === "right") preview.addOutput(port.name, liteGraphPortType(port.types));
       }
-      const size = preview.computeSize();
+      const size = computeGraphNodeSize(preview, canvas, LiteGraph.NODE_TITLE_HEIGHT);
       pos = [pos[0] - size[0] / 2, pos[1] - size[1] / 2];
     }
     const position = formatPosition(pos);

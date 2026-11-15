@@ -1,3 +1,5 @@
+import { computeGraphNodeSize } from "../public/build/graph_node_size.js";
+import { graphTextContext } from "./helpers/graph_text_context.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -161,6 +163,7 @@ function setup(t, host = "admin", pointer = "mouse", reverse = false, rule = LIN
   const f = backendFixture(rule);
   const errors = [];
   Object.assign(w, {
+    computeGraphNodeSize,
     installGraphDragSelection, installGraphGroupDrag,
     adapterConnection, createLinkAdapter, droppedLinkAdapter, droppedLinkPort,
     liteGraphPointerGuardInstalled: false, graphCreationSession: 1, pendingLinkAdapters: new Map(),
@@ -181,6 +184,7 @@ function setup(t, host = "admin", pointer = "mouse", reverse = false, rule = LIN
   w.installLiteGraphPointerGuard();
   const graph = new w.LGraph();
   const canvas = new w.LGraphCanvas(null, graph, { skip_render: true, skip_events: true });
+  canvas.ctx = graphTextContext();
   canvas.canvas = w.document.querySelector("canvas");
   canvas.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 800 });
   canvas.ds.scale = 1.5; canvas.ds.offset = [10, 20];
@@ -228,7 +232,8 @@ for (const host of ["admin", "webdemo", "desktop"]) {
       const position = JSON.parse(f.state.nodes[3].position);
       const preview = f.w.LiteGraph.createNode("pasta/view");
       preview.addInput("Network", "almagest/network"); preview.addOutput("Tun", "almagest/tun");
-      const size = preview.computeSize();
+      preview.title = LINK_ADAPTERS[0].className;
+      const size = computeGraphNodeSize(preview, f.canvas, f.w.LiteGraph.NODE_TITLE_HEIGHT);
       const a = f.source.getConnectionPos(false, 0), b = f.target.getConnectionPos(true, 0);
       assert.equal(position.x + size[0] / 2, (a[0] + b[0]) / 2);
       assert.equal(position.y + size[1] / 2, (a[1] + b[1]) / 2);

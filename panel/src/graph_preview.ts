@@ -1,3 +1,4 @@
+import { computeGraphNodeSize } from "./graph_node_size.js";
 import {
   fitGraphRectangles,
   type GraphRectangle,
@@ -216,8 +217,6 @@ function drawGraphPreview(
       inputOccurrences.set(port.name, occurrence + 1);
     }
     for (const port of nodePorts.get(model.name)?.right ?? []) addLiteGraphPort(node, port, "right", classInfo?.colormap);
-    node.size = node.computeSize();
-    fitPreviewLabel(node, model.label);
     graph.add(node);
     graphNodes.set(model.name, node);
   }
@@ -255,6 +254,12 @@ function drawGraphPreview(
   canvas.show_info = false;
   canvas.node_title_color = DEFAULT_NODE_TEXT_COLOR;
   canvas.allow_interaction = false;
+  // Measure before viewport fitting so long titles are inside the fitted area.
+  for (const model of config.nodes) {
+    const node = graphNodes.get(model.name);
+    node.size = computeGraphNodeSize(node, canvas, LiteGraph.NODE_TITLE_HEIGHT);
+    fitPreviewLabel(node, model.label);
+  }
   centerPreview(canvas, graph, width, height, options);
   canvas.draw(true, true);
   canvas.stopRendering();
