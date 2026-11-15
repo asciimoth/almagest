@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, linkPickerClasses, portsCanLink } from "../public/build/graph_link_picker.js";
 import { GraphPinchZoom, installGraphNodePicker } from "../public/build/graph_canvas_compat.js";
+import { droppedLinkAdapter } from "../public/build/graph_link_adapter.js";
 
 const app = await readFile(new URL("../public/build/app.js", import.meta.url), "utf8");
 const litegraph = await readFile(new URL("../vendor/litegraph/litegraph.js", import.meta.url), "utf8");
@@ -75,7 +76,8 @@ function setup(t, host = "admin", pointerType = "mouse", direction = "right") {
   w.document.documentElement.dataset.panelMode = host;
   w.eval(litegraph);
   Object.assign(w, {
-    droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, linkPickerClasses,
+    droppedLinkPort, droppedLinkAdapter, firstLinkTarget, fitGraphSearchDialog, linkPickerClasses,
+    pendingLinkAdapters: new Map(),
     liteGraphPointerGuardInstalled: false, graphCreationSession: 1,
     apiTransport: { connected: true }, snapshot: snapshot(direction), pendingNodePlacements: [], nextPendingNodePreviewID: -1,
     paletteLabel: (c) => c.class, escapeHTMLText: (s) => s, localizedText: (_key, fallback) => fallback,

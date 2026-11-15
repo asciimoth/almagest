@@ -4,6 +4,7 @@ import { access, readFile, readdir, stat } from "node:fs/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
+import { LINK_ADAPTERS } from "../public/build/graph_link_adapter.js";
 
 const output = (path) => new URL(`../../build/webdemo/${path}`, import.meta.url);
 const webDemoNodeClasses = JSON.parse(await readFile(new URL("../../webdemo/available-node-classes.json", import.meta.url), "utf8"));
@@ -338,6 +339,9 @@ test("published Go Wasm runs and persists all web-demo node classes", async () =
   const result = JSON.parse(stdout);
   assert.equal(result.subscribed.error, undefined);
   assert.deepEqual(result.insertion, { originalRemoved: true, inputConnected: true, outputConnected: true });
+  assert.deepEqual(result.adapters, LINK_ADAPTERS.map((rule) => ({
+    className: rule.className, inputConnected: true, outputConnected: true, positioned: true,
+  })));
   assert.deepEqual(new Set(result.classes), new Set(webDemoNodeClasses));
   assert.equal(result.added.every((response) => response.error === undefined), true);
   assert.equal(Object.keys(result.snapshot.result.snapshot.nodes).length,
@@ -354,6 +358,9 @@ test("published Go Wasm uses in-memory storage when localStorage is absent", asy
     "no-storage",
   ], { maxBuffer: 8 * 1024 * 1024 });
   const result = JSON.parse(stdout);
+  assert.deepEqual(result.adapters, LINK_ADAPTERS.map((rule) => ({
+    className: rule.className, inputConnected: true, outputConnected: true, positioned: true,
+  })));
   assert.equal(result.added.every((response) => response.error === undefined), true);
   assert.equal(Object.keys(result.snapshot.result.snapshot.nodes).length,
     result.initialNodeCount + result.added.length);

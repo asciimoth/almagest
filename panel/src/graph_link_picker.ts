@@ -51,7 +51,7 @@ export function firstLinkTarget(snapshot: WorkspaceSnapshotUpdate, sourceID: num
 }
 
 /** The state that must be read before LiteGraph clears a completed drag. */
-interface LinkDropCanvas {
+export interface LinkDropCanvas {
   canvas: HTMLCanvasElement;
   graph: { getNodeOnPos(x: number, y: number, nodes: unknown[], margin: number): unknown } | null;
   visible_nodes: unknown[];
@@ -70,6 +70,14 @@ interface LinkDropCanvas {
  * when the finger leaves it. Pinch, blur, and cancel clear connecting_node first.
  */
 export function droppedLinkPort(canvas: LinkDropCanvas, event: MouseEvent): number | undefined {
+  const position = linkDropPosition(canvas, event);
+  if (!position) return undefined;
+  if (canvas.graph!.getNodeOnPos(position[0]!, position[1]!, canvas.visible_nodes, 5)) return undefined;
+  return (canvas.connecting_output || canvas.connecting_input)?.pastaPortId;
+}
+
+/** Shared release guards for the empty-canvas picker and explicit port drops. */
+export function linkDropPosition(canvas: LinkDropCanvas, event: MouseEvent): [number, number] | Float32Array | undefined {
   if (!canvas.graph || canvas.read_only || !canvas.allow_interaction || canvas.live_mode
     || !canvas.connecting_node || event.button !== 0 || (event as PointerEvent).isPrimary === false
     || (event.type !== "mouseup" && event.type !== "pointerup")) return undefined;
@@ -78,9 +86,7 @@ export function droppedLinkPort(canvas: LinkDropCanvas, event: MouseEvent): numb
     || event.clientY < rect.top || event.clientY >= rect.bottom) return undefined;
   const hit = canvas.canvas.ownerDocument.elementFromPoint?.(event.clientX, event.clientY);
   if (hit && hit !== canvas.canvas) return undefined;
-  const position = canvas.convertEventToCanvasOffset(event);
-  if (canvas.graph.getNodeOnPos(position[0]!, position[1]!, canvas.visible_nodes, 5)) return undefined;
-  return (canvas.connecting_output || canvas.connecting_input)?.pastaPortId;
+  return canvas.convertEventToCanvasOffset(event);
 }
 
 export type GraphSearchDialog = HTMLDivElement & { close(): void };

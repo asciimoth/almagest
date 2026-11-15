@@ -239,6 +239,8 @@ import { installGraphSelectionEscape } from "./graph_selection_escape.js";
 import { insertCreatedNode, linkInsertion, sameInsertionLink, type LinkInsertion } from "./graph_link_insert.js";
 import { graphLinkAt, installGraphLinkTouch, linkMidpoint, type RenderedLink } from "./graph_link_menu.js";
 import { droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, installGraphTouchTap, linkPickerClasses } from "./graph_link_picker.js";
+import { adapterConnection, createLinkAdapter, droppedLinkAdapter } from "./graph_link_adapter.js";
+import type { AdapterConnection } from "./graph_link_adapter.js";
 import { tabHash, tabNameFromHash } from "./tab_navigation.js";
 import {
   applyStandardWheelZoom,
@@ -521,6 +523,7 @@ let notificationSubscriptionID = 0;
 // Invalidate pending link creation even if a transport or subscription ID is reused.
 let graphCreationSession = 0;
 const pendingLinkInsertions = new Set<number>();
+const pendingLinkAdapters = new Map<string, string>();
 const frontendLogs: LogEntry[] = [];
 let secSubscriptionID = 0;
 let secSubscribePending = false;
@@ -763,6 +766,7 @@ function connectAPI(): Promise<void> {
 function resetAPISubscriptions(): void {
   graphCreationSession += 1;
   pendingLinkInsertions.clear();
+  pendingLinkAdapters.clear();
   canvas?.search_box?.close();
   notificationSubscriptionID = 0;
   secSubscriptionID = 0;
@@ -1711,8 +1715,15 @@ function installLiteGraphPointerGuard(): void {
   const processMouseUp = LGraphCanvas.prototype.processMouseUp;
   LGraphCanvas.prototype.processMouseUp = function (event: MouseEvent): unknown {
     const portID = droppedLinkPort(this, event);
+    const adapterDrop = this === canvas && canCreateGraphNode() ? droppedLinkAdapter(this, event, snapshot, [
+      ...pendingNodePlacements.map((placement) => placement.className), ...pendingLinkAdapters.values(),
+    ]) : null;
+    // Consume a supported mismatch before LiteGraph can fall back to another
+    // port on the node. The normal release handler still clears pointer state.
+    if (adapterDrop) cancelLiteGraphConnectionState(this);
     try {
       const result = processMouseUp.call(this, event);
+      if (adapterDrop) void addPastaAdapter(adapterDrop.connection, adapterDrop.position);
       // Open after LiteGraph finishes: its release handler clears drag state
       // and focuses the canvas. The picker must keep focus for mobile input.
       if (portID !== undefined) this.showSearchBox(event, { pastaPortID: portID });
@@ -2329,6 +2340,41 @@ function renderClassPanel(selectedCount: number): void {
 
 function canCreateGraphNode(): boolean {
   return Boolean(apiTransport?.connected && canvas?.graph && !canvas.read_only && canvas.allow_interaction && !canvas.live_mode);
+}
+
+async function addPastaAdapter(connection: AdapterConnection, pos: [number, number]): Promise<void> {
+  if (!canCreateGraphNode()) return;
+  const key = `${connection.from}:${connection.to}`;
+  if (pendingLinkAdapters.has(key)) return;
+  const pendingClasses = [...pendingNodePlacements.map((placement) => placement.className), ...pendingLinkAdapters.values()];
+  if (adapterConnection(snapshot, connection.from, connection.to, pendingClasses)?.adapter.className !== connection.adapter.className) return;
+  const session = graphCreationSession;
+  pendingLinkAdapters.set(key, connection.adapter.className);
+  try {
+    const cls = snapshot.classes.find((item) => item.class === connection.adapter.className)!;
+    const preview = LiteGraph.createNode("pasta/view");
+    preview.title = shortClass(cls.class);
+    for (const port of cls.initial_ports) {
+      if (port.direction === "left") preview.addInput(port.name, liteGraphPortType(port.types));
+      if (port.direction === "right") preview.addOutput(port.name, liteGraphPortType(port.types));
+    }
+    const size = preview.computeSize();
+    const position = formatPosition([pos[0] - size[0] / 2, pos[1] - size[1] / 2]);
+    await createLinkAdapter({
+      snapshot: () => backend("snapshot"),
+      // Set position separately so a failed position write can remove the node.
+      addNode: (className) => backend("addNode", { class: className }),
+      setPosition: (id) => backend("setNodePosition", { id, position }),
+      addLink: (from, to) => backend("addLink", { from, to, replaceOccupied: false }),
+      removeNode: (id) => backend("removeNodes", { ids: [id] }),
+      active: () => session === graphCreationSession && Boolean(apiTransport?.connected),
+      canEdit: canCreateGraphNode,
+    }, connection);
+  } catch (error) {
+    if (session === graphCreationSession) notifyError(errorMessage(error), localizedText("graph.link.insert_failed", "Node insertion failed"));
+  } finally {
+    if (session === graphCreationSession) pendingLinkAdapters.delete(key);
+  }
 }
 
 async function addPastaNodeAt(className: string, pos: [number, number], portID?: number, insertion?: LinkInsertion): Promise<void> {

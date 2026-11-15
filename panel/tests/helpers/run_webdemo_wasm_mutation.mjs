@@ -1,4 +1,5 @@
 import { insertCreatedNode } from "../../public/build/graph_link_insert.js";
+import { LINK_ADAPTERS, adapterConnection, createLinkAdapter } from "../../public/build/graph_link_adapter.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -54,6 +55,40 @@ await insertCreatedNode({
   removeNode: async (id) => engine("remove_node", { id }),
   active: () => true,
 }, { id: originalID, from, to }, bridge);
+// Run every hardcoded rule against real runtime ports, not preview IDs. Remove
+// these isolated fixtures afterward to keep the class-count checks below.
+const adapters = [];
+for (const rule of LINK_ADAPTERS) {
+  const sourceClass = { "almagest/network": "almagest/HttpClient", "almagest/tun": "almagest/VTun", "almagest/dns": "almagest/Tun2Dns" }[rule.from];
+  const targetClass = { "almagest/network": "almagest/MockNetwork", "almagest/tun": "almagest/Spoofer", "almagest/dns": "almagest/StaticDns" }[rule.to];
+  const sourceID = engine("add_node", { class: sourceClass }).id;
+  const targetID = engine("add_node", { class: targetClass }).id;
+  const before = engine("workspace_snapshot").snapshot;
+  const portID = (node, direction, type) => Number(Object.keys(before.ports).find((key) => {
+    const port = before.ports[key];
+    return port.node === node && port.direction === direction && port.types.includes(type);
+  }));
+  const from = portID(sourceID, "right", rule.from);
+  const to = portID(targetID, "left", rule.to);
+  let adapterID;
+  await createLinkAdapter({
+    snapshot: async () => engine("workspace_snapshot").snapshot,
+    addNode: async (className) => { adapterID = engine("add_node", { class: className }).id; return adapterID; },
+    setPosition: async (id) => engine("set_node_position", { id, position: '{"x":100,"y":200}' }),
+    addLink: async (port_a, port_b) => engine("add_link", { port_a, port_b, replace_occupied: false }).id,
+    removeNode: async (id) => engine("remove_node", { id }),
+    active: () => true, canEdit: () => true,
+  }, adapterConnection(before, from, to));
+  const created = engine("workspace_snapshot").snapshot;
+  const links = Object.values(created.links);
+  adapters.push({
+    className: rule.className,
+    inputConnected: links.some((link) => link.right_port === from && link.left_port_node === adapterID && link.type === rule.from),
+    outputConnected: links.some((link) => link.right_port_node === adapterID && link.left_port === to && link.type === rule.to),
+    positioned: created.nodes[adapterID].position === '{"x":100,"y":200}',
+  });
+  for (const id of [adapterID, sourceID, targetID]) engine("remove_node", { id });
+}
 const snapshot = request("snapshot", "engine", "workspace_snapshot", { workspace: "main" });
 const insertedLinks = Object.values(snapshot.result.snapshot.links);
 const insertion = {
@@ -66,6 +101,7 @@ const events = JSON.parse(globalThis.almagestWebDemoEvents());
 process.stdout.write(JSON.stringify({
   subscribed,
   insertion,
+  adapters,
   initialNodeCount: Object.keys(initial.result.snapshot.nodes).length,
   classes,
   added,
