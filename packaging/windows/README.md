@@ -31,6 +31,11 @@ Opening the running app from the notification area keeps its current size.
 An interactive install selects the desktop app and its sign-in autostart entry
 by default. The feature tree lets the user disable autostart, or disable the
 desktop app and install only the required daemon service and command-line tools.
+After a successful install with the desktop app selected, the finish dialog
+shows an **Open Almagest** checkbox, selected by default. Clear the checkbox to
+keep the app closed, or click **Finish** to open it. Silent installs, repairs,
+and uninstalls do not open the app.
+
 The default autostart command is:
 
 ```text
