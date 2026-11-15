@@ -3,6 +3,7 @@ import { DesktopAdminTransport } from "./desktop_admin_transport.js";
 import { invoke } from "@tauri-apps/api/core";
 import { configureDesktopEventLogger } from "./desktop_event_log.js";
 import { setPanelMode } from "./panel_mode.js";
+import { setupDesktopLogo } from "./desktop_logo.js";
 import {
   rememberedDesktopPanelTab,
 } from "./desktop_route_memory.js";
@@ -10,6 +11,7 @@ import {
 // Select the native adapter before app.js evaluates. The daemon and web demo
 // entry points do not import this module and keep their existing transports.
 setPanelMode(document.documentElement, "desktop");
+setupDesktopLogo(document, window, "./index.html");
 configureDesktopEventLogger((event) => {
   void invoke("log_desktop_event", { event }).catch((error: unknown) => {
     console.warn(`[almagest-desktop] could not log ${event}`, error);
