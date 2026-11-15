@@ -1,6 +1,6 @@
 module github.com/asciimoth/almagest/lib
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/asciimoth/batchudp v0.3.19

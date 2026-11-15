@@ -1,6 +1,6 @@
 module github.com/asciimoth/almagest/bin
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/alexflint/go-arg v1.6.1

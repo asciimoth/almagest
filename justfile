@@ -117,7 +117,7 @@ tidy: repair-go-work
 repair-go-work:
 	@if [ ! -f go.work ]; then go work init; fi
 	go work use ./lib ./bin ./certcat
-	go work edit -go=1.26.10
+	go work edit -go=1.26.11
 
 certcat-tidy:
 	go -C certcat mod tidy
@@ -148,11 +148,12 @@ lint-windows-packaging:
   python3 ./scripts/lint-windows-packaging.py
   pwsh -NoLogo -NoProfile -NonInteractive -Command '& { Import-Module $env:PSSCRIPTANALYZER_PATH; $paths = @("./packaging/windows") + @(Get-ChildItem ./dev/winvm/package*.ps1 | ForEach-Object FullName); $issues = @($paths | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Severity Warning,Error }); $issues | Format-Table -AutoSize; if ($issues.Count) { exit 1 } }'
 
+# start_daemon accepts optional flags, so calls without flags are valid.
 shellcheck:
   @if [[ "${RUN_WINVM_TESTS:-0}" == "1" ]]; then \
-    git ls-files -z '*.sh' | while IFS= read -r -d '' file; do [[ -f "$file" ]] && printf '%s\0' "$file"; done | xargs -0 -r shellcheck; \
+    git ls-files -z '*.sh' | while IFS= read -r -d '' file; do [[ -f "$file" ]] && printf '%s\0' "$file"; done | xargs -0 -r shellcheck --exclude=SC2119; \
   else \
-    git ls-files -z '*.sh' ':!dev/winvm/**' ':!scripts/lint-windows.sh' ':!scripts/test-e2e-platform.sh' ':!scripts/test-windows.sh' ':!scripts/test-windows-flow.sh' | while IFS= read -r -d '' file; do [[ -f "$file" ]] && printf '%s\0' "$file"; done | xargs -0 -r shellcheck; \
+    git ls-files -z '*.sh' ':!dev/winvm/**' ':!scripts/lint-windows.sh' ':!scripts/test-e2e-platform.sh' ':!scripts/test-windows.sh' ':!scripts/test-windows-flow.sh' | while IFS= read -r -d '' file; do [[ -f "$file" ]] && printf '%s\0' "$file"; done | xargs -0 -r shellcheck --exclude=SC2119; \
   fi
 
 certcat-lint: certcat-ensure-generated

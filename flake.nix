@@ -60,6 +60,13 @@
       pkgs = import nixpkgs {
         inherit system;
       };
+      go12611 = pkgs.go.overrideAttrs (_: rec {
+        version = "1.26.11";
+        src = pkgs.fetchurl {
+          url = "https://go.dev/dl/go${version}.src.tar.gz";
+          hash = "sha256-1EEBsP8n7SpMda1GwXucdDWSCeLrLKfJ32y0/baOGWk=";
+        };
+      });
       staticLibseccomp = pkgs.libseccomp.overrideAttrs (_: {
         dontDisableStatic = true;
       });
@@ -156,7 +163,7 @@
         '';
       };
 
-      almagest = pkgs.buildGoModule {
+      almagest = (pkgs.buildGoModule.override {go = go12611;}) {
         pname = "almagest";
         version = self.shortRev or self.dirtyShortRev or "dev";
         src = ./.;
