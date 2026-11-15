@@ -57,7 +57,6 @@ import {
   createTLSPolicyTitle,
   createWorkerNodeBlock,
   escapeHTMLText,
-  EXPERIMENTAL_NODE_WARNING,
   formatKVValueMeta,
   formatSecretEntryMeta,
   renderNodeDescription,
@@ -241,7 +240,7 @@ import { tabHash, tabNameFromHash } from "./tab_navigation.js";
 import {
   applyStandardWheelZoom,
   GraphPinchZoom,
-  openGraphSearchOnBackgroundDoubleClick,
+  installGraphNodePicker,
   redrawRevealedGraph,
 } from "./graph_canvas_compat.js";
 import { apiReconnectDelay } from "./api_reconnect.js";
@@ -1533,14 +1532,6 @@ function initGraph(): void {
   el.graphCanvas.addEventListener("mousewheel", scheduleGraphViewportSave);
   el.graphCanvas.addEventListener("dragover", handleGraphCanvasDragOver);
   el.graphCanvas.addEventListener("drop", handleGraphCanvasDrop);
-  if (usesPointerEvents) {
-    // LiteGraph 0.7 reverses its PointerEvent.isPrimary test, so its legacy
-    // mouse-down timing code cannot recognize a normal mouse double-click.
-    el.graphCanvas.addEventListener("dblclick", (event) => {
-      if (lastGraphPointerType !== "mouse") return;
-      openGraphSearchOnBackgroundDoubleClick(canvas, event);
-    });
-  }
   document.addEventListener("mousemove", recoverLostGraphMouseUp, { capture: true });
   document.addEventListener("pointermove", (event) => {
     if (!graphPinchZoom.move(event)) return;
@@ -1609,15 +1600,7 @@ function disableOverlappingLiteGraphUI(): void {
   // selection already opens the Almagest node menu in the sidekick.
   canvas.onShowNodePanel = scheduleSidekickUpdate;
 
-  // Keep the Almagest canvas menu for mouse input. Do not show it for touch,
-  // or show LiteGraph's node and port menus for any input. The node and port
-  // menus edit only the client-side mirror of an engine node.
-  const processContextMenu = canvas.processContextMenu.bind(canvas);
-  canvas.processContextMenu = (node: unknown, event: Event): void => {
-    if (node) return;
-    if (lastGraphPointerType === "touch") return;
-    processContextMenu(node, event);
-  };
+  installGraphNodePicker(canvas, () => lastGraphPointerType);
 }
 
 function installLiteGraphDrawGuard(): void {
@@ -1719,16 +1702,6 @@ function cancelLiteGraphConnectionState(targetCanvas: any): void {
 
 function installPastaPalette(): void {
   if (!canvas) return;
-  canvas.getMenuOptions = () => [
-    {
-      content: localizedText("node.create.menu", "Add Node"),
-      has_submenu: true,
-      callback: (_value: unknown, _options: unknown, event: MouseEvent, menu: unknown) => {
-        showPastaAddNodeMenu(event, menu);
-        return false;
-      },
-    },
-  ];
   canvas.onSearchBox = (_helper: HTMLElement, query: string) => {
     const normalized = query.trim().toLowerCase();
     return paletteClasses()
@@ -1756,25 +1729,6 @@ function installLiteGraphTypeColors(): void {
   }
   if (canvas.default_connection_color_byTypeOff) {
     Object.assign(canvas.default_connection_color_byTypeOff, byType);
-  }
-}
-
-function showPastaAddNodeMenu(event: MouseEvent, parentMenu: unknown): void {
-  const entries = paletteClasses().map((cls) => ({
-    content: escapeHTMLText(paletteLabel(cls)),
-    value: cls.class,
-    ...(cls.experimental ? { className: "experimental-node-class" } : {}),
-    callback: (entry: { value: string }) => {
-      addPastaNodeAt(entry.value, canvasPositionFromEvent(event));
-      return false;
-    },
-  }));
-  const menu = new LiteGraph.ContextMenu(entries, { event, parentMenu }, canvas.getCanvasWindow());
-  const menuRoot = menu.root as HTMLElement;
-  for (const entry of menuRoot.querySelectorAll<HTMLElement>(".experimental-node-class")) {
-    entry.title = localizedText("node.experimental.warning", "Warning: {warning}", {
-      warning: localizedText("node.experimental.description", EXPERIMENTAL_NODE_WARNING),
-    });
   }
 }
 

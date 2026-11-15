@@ -27,6 +27,9 @@ export interface PinchZoomGraphCanvas {
 export interface SearchableGraphCanvas {
   allow_searchbox: boolean;
   read_only: boolean;
+  allow_interaction: boolean;
+  canvas: HTMLCanvasElement;
+  processContextMenu(node: unknown, event: MouseEvent): void;
   visible_nodes: unknown[];
   graph: {
     getNodeOnPos(x: number, y: number, nodes: unknown[], margin: number): unknown;
@@ -121,18 +124,48 @@ export class GraphPinchZoom {
   }
 }
 
-/** Restore LiteGraph's background double-click search when Pointer Events are active. */
-export function openGraphSearchOnBackgroundDoubleClick(
+/**
+ * Use the flat node search for background right-clicks in every panel host.
+ *
+ * LiteGraph calls processContextMenu from mouse/pointer down. Its canvas-only
+ * contextmenu listener can miss the later browser event: the search dialog may
+ * already cover the pointer. Capture that event on the document and match the
+ * opening position so the browser menu stays closed without affecting later
+ * right-clicks inside the search dialog.
+ * Disable its automatic search paths (including double-click and link drops).
+ * showSearchBox itself does not require allow_searchbox to be true.
+ *
+ * Touch keeps the panel's node list: a long press or second pinch pointer must
+ * not open a picker. Check the event first so a mouse works after touch input.
+ * Node and port menus must stay disabled: they change only the local mirror.
+ */
+export function installGraphNodePicker(
   canvas: SearchableGraphCanvas,
-  event: MouseEvent,
-): boolean {
-  if (!canvas.graph || canvas.read_only || !canvas.allow_searchbox) return false;
-  const position = canvas.convertEventToCanvasOffset(event);
-  if (canvas.graph.getNodeOnPos(position[0], position[1], canvas.visible_nodes, 5)) return false;
-  canvas.showSearchBox(event);
-  event.preventDefault();
-  event.stopPropagation();
-  return true;
+  lastPointerType: () => string | null,
+): void {
+  canvas.allow_searchbox = false;
+  let openedAt: { x: number; y: number; time: number } | null = null;
+  canvas.canvas.ownerDocument.addEventListener("contextmenu", (event) => {
+    if (!openedAt) return;
+    const matches = Date.now() - openedAt.time < 5000
+      && Math.abs(event.clientX - openedAt.x) <= 2
+      && Math.abs(event.clientY - openedAt.y) <= 2;
+    if (!matches) return;
+    openedAt = null;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true });
+  canvas.processContextMenu = (node, event) => {
+    const pointerType = (event as PointerEvent).pointerType || lastPointerType();
+    if (pointerType === "touch" || node || event.button !== 2) return;
+    if (!canvas.graph || canvas.read_only || !canvas.allow_interaction) return;
+    const position = canvas.convertEventToCanvasOffset(event);
+    if (canvas.graph.getNodeOnPos(position[0], position[1], canvas.visible_nodes, 5)) return;
+    openedAt = { x: event.clientX, y: event.clientY, time: Date.now() };
+    canvas.showSearchBox(event);
+    event.preventDefault();
+    event.stopPropagation();
+  };
 }
 
 /**
