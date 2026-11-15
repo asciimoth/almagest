@@ -237,6 +237,7 @@ import {
 import { setupMobileNavigation } from "./mobile_navigation.js";
 import { installGraphSelectionEscape } from "./graph_selection_escape.js";
 import { installGraphDragSelection } from "./graph_drag_selection.js";
+import { installGraphGroupDrag } from "./graph_group_drag.js";
 import { installGraphRightDrag } from "./graph_right_drag.js";
 import { insertCreatedNode, linkInsertion, sameInsertionLink, type LinkInsertion } from "./graph_link_insert.js";
 import { graphLinkAt, installGraphLinkTouch, linkMidpoint, type RenderedLink } from "./graph_link_menu.js";
@@ -1716,6 +1717,7 @@ function installLiteGraphWidgetSelectionGuard(): void {
 function installLiteGraphPointerGuard(): void {
   if (liteGraphPointerGuardInstalled || !LGraphCanvas?.prototype?.processMouseUp) return;
   installGraphDragSelection(LGraphCanvas.prototype);
+  installGraphGroupDrag(LGraphCanvas.prototype);
   const processMouseUp = LGraphCanvas.prototype.processMouseUp;
   LGraphCanvas.prototype.processMouseUp = function (event: MouseEvent): unknown {
     const portID = droppedLinkPort(this, event);

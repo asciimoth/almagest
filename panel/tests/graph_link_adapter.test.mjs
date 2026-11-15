@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { LINK_ADAPTERS, adapterConnection, createLinkAdapter, droppedLinkAdapter } from "../public/build/graph_link_adapter.js";
 import { droppedLinkPort } from "../public/build/graph_link_picker.js";
+import { installGraphDragSelection } from "../public/build/graph_drag_selection.js";
+import { installGraphGroupDrag } from "../public/build/graph_group_drag.js";
 
 const app = await readFile(new URL("../public/build/app.js", import.meta.url), "utf8");
 const litegraph = await readFile(new URL("../vendor/litegraph/litegraph.js", import.meta.url), "utf8");
@@ -159,6 +161,7 @@ function setup(t, host = "admin", pointer = "mouse", reverse = false, rule = LIN
   const f = backendFixture(rule);
   const errors = [];
   Object.assign(w, {
+    installGraphDragSelection, installGraphGroupDrag,
     adapterConnection, createLinkAdapter, droppedLinkAdapter, droppedLinkPort,
     liteGraphPointerGuardInstalled: false, graphCreationSession: 1, pendingLinkAdapters: new Map(),
     apiTransport: { connected: true }, snapshot: f.state, pendingNodePlacements: [],

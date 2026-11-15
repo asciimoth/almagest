@@ -35,6 +35,13 @@ node class. A change can close active connections or replace a listener or
 interface. Read the node reference page before you change a node that currently
 processes traffic.
 
+To move several nodes together, select them, then drag the body or title of one
+selected node without a modifier key. All selected nodes move immediately. The
+panel saves their positions together when you release. Dragging an unselected
+node selects and moves only that node. Ports and node controls keep their usual
+actions. Group movement works with a mouse, pen, or touch in the daemon panel,
+web demo, and desktop app. Documentation previews are not editable.
+
 ## Ports and direction
 
 By convention, input ports are usually on the left and output ports are usually
