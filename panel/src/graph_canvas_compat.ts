@@ -25,6 +25,7 @@ export interface PinchZoomGraphCanvas {
 }
 
 export interface SearchableGraphCanvas {
+  search_box?: (HTMLElement & { close(): void }) | null;
   allow_searchbox: boolean;
   read_only: boolean;
   allow_interaction: boolean;
@@ -146,6 +147,16 @@ export function installGraphNodePicker(
   openLinkMenu?: (event: MouseEvent) => boolean,
 ): void {
   canvas.allow_searchbox = false;
+  // The panel disables LiteGraph's mouse-leave timeout so users can reach
+  // picker controls. Close on an outside press instead, before canvas input
+  // starts a selection or pan. Do not consume the press or close for controls
+  // inside the picker. mousedown also covers browsers without Pointer Events.
+  const dismissOutside = (event: Event): void => {
+    const picker = canvas.search_box;
+    if (picker && !event.composedPath().includes(picker)) picker.close();
+  };
+  canvas.canvas.ownerDocument.addEventListener("pointerdown", dismissOutside, { capture: true });
+  canvas.canvas.ownerDocument.addEventListener("mousedown", dismissOutside, { capture: true });
   let openedAt: { x: number; y: number; time: number } | null = null;
   canvas.canvas.ownerDocument.addEventListener("contextmenu", (event) => {
     if (!openedAt) return;

@@ -236,6 +236,8 @@ import {
 } from "./localization.js";
 import { setupMobileNavigation } from "./mobile_navigation.js";
 import { installGraphSelectionEscape } from "./graph_selection_escape.js";
+import { installGraphDragSelection } from "./graph_drag_selection.js";
+import { installGraphRightDrag } from "./graph_right_drag.js";
 import { insertCreatedNode, linkInsertion, sameInsertionLink, type LinkInsertion } from "./graph_link_insert.js";
 import { graphLinkAt, installGraphLinkTouch, linkMidpoint, type RenderedLink } from "./graph_link_menu.js";
 import { droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, installGraphTouchTap, linkPickerClasses } from "./graph_link_picker.js";
@@ -1593,6 +1595,7 @@ function initGraph(): void {
     scheduleGraphViewportSave();
   }, { capture: true });
   el.graphCanvas.tabIndex = 0;
+  installGraphRightDrag(canvas, usesPointerEvents);
   requestAnimationFrame(resizeGraphCanvas);
 }
 
@@ -1712,6 +1715,7 @@ function installLiteGraphWidgetSelectionGuard(): void {
 
 function installLiteGraphPointerGuard(): void {
   if (liteGraphPointerGuardInstalled || !LGraphCanvas?.prototype?.processMouseUp) return;
+  installGraphDragSelection(LGraphCanvas.prototype);
   const processMouseUp = LGraphCanvas.prototype.processMouseUp;
   LGraphCanvas.prototype.processMouseUp = function (event: MouseEvent): unknown {
     const portID = droppedLinkPort(this, event);

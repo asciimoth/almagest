@@ -71,6 +71,22 @@ not include all private fields that the panel must patch. Keep uses of this
 boundary local to graph integration code. Decode daemon data before it enters
 this boundary. Do not let `any` values enter storage, API, or DOM model code.
 
+## Graph controls
+
+Graph mouse controls are the same in the daemon web panel, webdemo, and desktop
+app. Drag with the left button from empty space to select nodes in a box. The
+new area replaces the previous selection, even if the area is empty. Hold Shift
+on release to add to the selection. Existing Ctrl selection remains available.
+
+Drag with the right or middle button, or hold Space and drag, to pan. A right
+click opens the picker or link menu on release. Movement of more than four
+screen pixels starts a right-button pan and prevents the menu from opening.
+Press outside the picker to close it; the same press can start a canvas
+selection or pan. A left drag from a node, port, group, or link center keeps its
+existing action. Touch and pen input keep their existing controls, including
+touch pan and pinch zoom. Plain drag selection is disabled when graph
+interaction is disabled, read-only, or in live mode.
+
 ## Tests
 
 Run the panel checks with:
