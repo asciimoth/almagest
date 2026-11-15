@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { configureDesktopEventLogger } from "./desktop_event_log.js";
 import { setPanelMode } from "./panel_mode.js";
 import { setupDesktopLogo } from "./desktop_logo.js";
+import { setupDesktopExternalLinks } from "./desktop_external_links.js";
 import {
   rememberedDesktopPanelTab,
 } from "./desktop_route_memory.js";
@@ -11,6 +12,11 @@ import {
 // Select the native adapter before app.js evaluates. The daemon and web demo
 // entry points do not import this module and keep their existing transports.
 setPanelMode(document.documentElement, "desktop");
+setupDesktopExternalLinks(document, (url) => {
+  void invoke("open_external_link", { url }).catch((error: unknown) => {
+    console.warn("[almagest-desktop] could not open external link", error);
+  });
+});
 setupDesktopLogo(document, window, "./index.html");
 configureDesktopEventLogger((event) => {
   void invoke("log_desktop_event", { event }).catch((error: unknown) => {

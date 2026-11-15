@@ -2,6 +2,25 @@ use tauri::{Manager, Runtime, plugin::TauriPlugin};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+/// Open a link selected by the desktop frontend. Validate it again here: a
+/// webview caller must not be able to pass a local or privileged URL to the OS.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn open_external_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = external_url(&url)?;
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+fn external_url(value: &str) -> Result<Url, String> {
+    let url = Url::parse(value).map_err(|error| error.to_string())?;
+    if classify(&url) != Navigation::External {
+        return Err("URL is not an external link".into());
+    }
+    Ok(url)
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum Navigation {
     Internal,
@@ -63,7 +82,7 @@ fn classify(url: &Url) -> Navigation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Navigation, classify};
+    use super::{Navigation, classify, external_url};
 
     fn url(value: &str) -> url::Url {
         url::Url::parse(value).expect("test URL")
@@ -108,5 +127,25 @@ mod tests {
         assert_eq!(classify(&url("file:///etc/passwd")), Navigation::Blocked);
         assert_eq!(classify(&url("javascript:alert(1)")), Navigation::Blocked);
         assert_eq!(classify(&url("custom://example")), Navigation::Blocked);
+    }
+
+    #[test]
+    fn frontend_opener_accepts_only_external_urls() {
+        for value in [
+            "https://example.com/docs",
+            "http://example.com/",
+            "mailto:team@example.com",
+        ] {
+            assert_eq!(external_url(value).unwrap().as_str(), value);
+        }
+        for value in [
+            "./docs/index.html",
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+        ] {
+            assert!(external_url(value).is_err(), "accepted {value}");
+        }
     }
 }

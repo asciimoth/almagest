@@ -121,7 +121,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .invoke_handler(tauri::generate_handler![
             listen_admin,
             send_admin_message,
-            log_desktop_event
+            log_desktop_event,
+            navigation::open_external_link
         ])
         .run(tauri::generate_context!())?;
     Ok(())

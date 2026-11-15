@@ -76,6 +76,7 @@ test("desktop publication permits only the restricted Tauri IPC surface", async 
     "allow-listen-admin",
     "allow-send-admin-message",
     "allow-log-desktop-event",
+    "allow-open-external-link",
   ]);
   assert.equal(capability.permissions.some((permission) => String(permission).includes("opener")), false);
 });

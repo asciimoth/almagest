@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "listen_admin",
             "send_admin_message",
             "log_desktop_event",
+            "open_external_link",
         ]),
     ))?;
     Ok(())
