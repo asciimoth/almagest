@@ -7,6 +7,11 @@
   <img alt="Almagest graph editor" src="./webdemo/images/graph.webp"
     height="200" />
 </p>
+<p align="center">
+  <a href="https://asciimoth.github.io/almagest/docs/">Online docs</a>
+  ·
+  <a href="https://asciimoth.github.io/almagest/demo/">Web demo</a>
+</p>
 <!-- markdownlint-enable MD033 -->
 
 Almagest is a network toolkit with a visual graph editor. It combines VPNs,
