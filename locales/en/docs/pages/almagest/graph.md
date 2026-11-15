@@ -50,16 +50,33 @@ between the nodes that it connects.
 Some ports accept one link. Others accept multiple links or create numbered
 slots as you connect them. A node reference page names these cases.
 
-To create a connected node, drag from a port and release on an empty part of
-the graph. Search for a node class and select it. The panel creates the node at
-the release position and connects the first compatible port on its opposite
-side. The search shows only classes with compatible initial ports. A class that
+To create a connected node, drag from a port and release on an empty part of the
+graph. Search for a node class and select it. The panel creates the node at the
+release position and connects the first compatible port on its opposite side.
+The search shows only classes with compatible initial ports. A class that
 permits only one instance is hidden when that instance already exists.
 
-This action works from either side of a node, with a mouse, pen, or touch. Select
-**Cancel** or press **Escape** to stop. A release outside the graph, a canceled
-touch, or a pinch gesture does not open the search. Documentation previews are
-not editable.
+This action works from either side of a node, with a mouse, pen, or touch.
+Select **Cancel** or press **Escape** to stop. A release outside the graph, a
+canceled touch, or a pinch gesture does not open the search. Documentation
+previews are not editable.
+
+To insert a node into an existing link, right-click the link and select **Insert
+node**. On a touch screen, tap the link. Search shows only classes with
+compatible initial ports on both sides. Select a class to change `A → B` into
+`A → C → B`. The new node is centered on the original link. The panel uses the
+first compatible runtime port on each side of the new node. Other links stay
+connected. Select **Delete link** in the same menu to remove the link.
+
+Insertion works in the daemon panel, web demo, and desktop app. The available
+classes depend on that host. Insertion is disabled for placeholder links or
+nodes and when no compatible class is available. Canceling the picker leaves the
+link unchanged. Panning, pinching, and canceled touches do not open the menu.
+
+Insertion uses separate API requests and undo steps. If a connection fails, the
+panel removes the new node and attempts to restore the original link without
+replacing other connections. If the API disconnects during insertion, check the
+graph after it reconnects before you repeat the action.
 
 In the panel, connect a new link to an occupied single-link port to replace its
 old link. This works on the left and right sides. If both endpoints accept only

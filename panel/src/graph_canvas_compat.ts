@@ -143,6 +143,7 @@ export class GraphPinchZoom {
 export function installGraphNodePicker(
   canvas: SearchableGraphCanvas,
   lastPointerType: () => string | null,
+  openLinkMenu?: (event: MouseEvent) => boolean,
 ): void {
   canvas.allow_searchbox = false;
   let openedAt: { x: number; y: number; time: number } | null = null;
@@ -163,7 +164,7 @@ export function installGraphNodePicker(
     const position = canvas.convertEventToCanvasOffset(event);
     if (canvas.graph.getNodeOnPos(position[0], position[1], canvas.visible_nodes, 5)) return;
     openedAt = { x: event.clientX, y: event.clientY, time: Date.now() };
-    canvas.showSearchBox(event);
+    if (!openLinkMenu?.(event)) canvas.showSearchBox(event);
     event.preventDefault();
     event.stopPropagation();
   };

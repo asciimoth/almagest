@@ -66,7 +66,7 @@ test("graph input uses pointer events for touch dragging", () => {
   assert.match(app, /addEventListener\("pointercancel", \(event\) => \{/);
   assert.match(app, /pointercancel[\s\S]*?cancelLiteGraphPointerInteraction\(canvas\)/);
   assert.doesNotMatch(app, /addEventListener\("dblclick"/);
-  assert.match(app, /installGraphNodePicker\(canvas, \(\) => lastGraphPointerType\)/);
+  assert.match(app, /installGraphNodePicker\(canvas, \(\) => lastGraphPointerType[,)]/);
   assert.doesNotMatch(app, /showPastaAddNodeMenu|canvas\.getMenuOptions =/);
 });
 

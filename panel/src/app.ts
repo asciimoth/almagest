@@ -236,7 +236,9 @@ import {
 } from "./localization.js";
 import { setupMobileNavigation } from "./mobile_navigation.js";
 import { installGraphSelectionEscape } from "./graph_selection_escape.js";
-import { droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, linkPickerClasses } from "./graph_link_picker.js";
+import { insertCreatedNode, linkInsertion, sameInsertionLink, type LinkInsertion } from "./graph_link_insert.js";
+import { graphLinkAt, installGraphLinkTouch, linkMidpoint, type RenderedLink } from "./graph_link_menu.js";
+import { droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, installGraphTouchTap, linkPickerClasses } from "./graph_link_picker.js";
 import { tabHash, tabNameFromHash } from "./tab_navigation.js";
 import {
   applyStandardWheelZoom,
@@ -518,6 +520,7 @@ let nextRequestID = 1;
 let notificationSubscriptionID = 0;
 // Invalidate pending link creation even if a transport or subscription ID is reused.
 let graphCreationSession = 0;
+const pendingLinkInsertions = new Set<number>();
 const frontendLogs: LogEntry[] = [];
 let secSubscriptionID = 0;
 let secSubscribePending = false;
@@ -759,6 +762,7 @@ function connectAPI(): Promise<void> {
 
 function resetAPISubscriptions(): void {
   graphCreationSession += 1;
+  pendingLinkInsertions.clear();
   canvas?.search_box?.close();
   notificationSubscriptionID = 0;
   secSubscriptionID = 0;
@@ -1342,7 +1346,7 @@ async function backend(method: BackendMethod, params: Record<string, unknown> = 
         port_a: params.from,
         port_b: params.to,
         // Let each node enforce its own limit, on either side of the graph.
-        replace_occupied: true,
+        replace_occupied: params.replaceOccupied !== false,
       }, parseIDResponse);
       return result;
     }
@@ -1608,7 +1612,73 @@ function disableOverlappingLiteGraphUI(): void {
   // selection already opens the Almagest node menu in the sidekick.
   canvas.onShowNodePanel = scheduleSidekickUpdate;
 
-  installGraphNodePicker(canvas, () => lastGraphPointerType);
+  installGraphNodePicker(canvas, () => lastGraphPointerType, (event) => {
+    const link = graphLinkAt(canvas, event);
+    if (!link) return false;
+    showPastaLinkMenu(link, event);
+    return true;
+  });
+  // Suppress the stock local-only editor, including its touch pointer-down path.
+  canvas.showLinkMenu = (link: RenderedLink, event: MouseEvent) => {
+    if (((event as PointerEvent).pointerType || lastGraphPointerType) !== "touch") showPastaLinkMenu(link, event);
+  };
+  installGraphLinkTouch(canvas, showPastaLinkMenu);
+}
+
+/** Both desktop right-click and touch tap use backend actions and stable IDs. */
+function showPastaLinkMenu(link: RenderedLink, event: MouseEvent): void {
+  if (!canCreateGraphNode() || (event as PointerEvent).isPrimary === false) return;
+  const id = link.data?.pastaId;
+  if (id === undefined || !snapshot.links[String(id)]) return;
+  const insertion = linkInsertion(snapshot, id);
+  const midpoint = linkMidpoint(canvas, link);
+  const session = graphCreationSession;
+  let selected = false;
+  const active = (): boolean => !selected && session === graphCreationSession && canCreateGraphNode();
+  const menu = new LiteGraph.ContextMenu([
+    {
+      content: escapeHTMLText(localizedText("graph.link.insert", "Insert node")),
+      disabled: !insertion || !midpoint || pendingLinkInsertions.has(id)
+        || paletteClasses(insertion.from, insertion.to).length === 0,
+      callback: () => {
+        if (!active() || !insertion || !midpoint || !sameInsertionLink(snapshot, insertion)) return;
+        selected = true;
+        canvas.showSearchBox(event, { pastaInsertion: insertion, pastaPosition: midpoint });
+      },
+    },
+    {
+      content: escapeHTMLText(localizedText("graph.link.delete", "Delete link")),
+      callback: () => {
+        if (!active() || !snapshot.links[String(id)]) return;
+        selected = true;
+        void tryBackend("removeLink", { id });
+      },
+    },
+    { content: escapeHTMLText(localizedText("action.cancel", "Cancel")), callback: () => { selected = true; } },
+  ], { event, className: "pasta-link-menu" }, canvas.getCanvasWindow());
+  installGraphTouchTap(menu.root, ".litemenu-entry:not(.disabled)");
+  menu.root.setAttribute("role", "menu");
+  for (const entry of menu.root.querySelectorAll(".litemenu-entry")) {
+    entry.setAttribute("role", "menuitem");
+    entry.tabIndex = entry.classList.contains("disabled") ? -1 : 0;
+    entry.setAttribute("aria-disabled", String(entry.classList.contains("disabled")));
+  }
+  // LiteGraph clamps only the bottom/right edges against the document body.
+  // Also fit the menu to the visible area on a small or scrolled screen.
+  const viewport = window.visualViewport;
+  const bounds = menu.root.getBoundingClientRect();
+  const left = viewport?.offsetLeft ?? 0;
+  const top = viewport?.offsetTop ?? 0;
+  menu.root.style.left = `${Math.max(left + 8, Math.min(event.clientX, left + (viewport?.width ?? window.innerWidth) - bounds.width - 8))}px`;
+  menu.root.style.top = `${Math.max(top + 8, Math.min(event.clientY, top + (viewport?.height ?? window.innerHeight) - bounds.height - 8))}px`;
+  menu.root.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+  menu.root.addEventListener("keydown", (key: KeyboardEvent) => {
+    if (key.key === "Escape") menu.close();
+    if (key.key === "Enter" || key.key === " ") {
+      key.preventDefault();
+      (key.target as HTMLElement).click();
+    }
+  });
 }
 
 function installLiteGraphDrawGuard(): void {
@@ -1716,15 +1786,20 @@ function cancelLiteGraphConnectionState(targetCanvas: any): void {
 function installPastaPalette(): void {
   if (!canvas) return;
   const showSearchBox = canvas.showSearchBox;
-  canvas.showSearchBox = (event: MouseEvent, options?: { pastaPortID?: number }) => {
+  canvas.showSearchBox = (event: MouseEvent, options?: { pastaPortID?: number; pastaInsertion?: LinkInsertion; pastaPosition?: [number, number] }) => {
     if (!canCreateGraphNode()) return;
     const portID = options?.pastaPortID;
-    const position = canvasPositionFromEvent(event);
+    const insertion = options?.pastaInsertion;
+    const position = options?.pastaPosition ?? canvasPositionFromEvent(event);
     const session = graphCreationSession;
     let selected = false;
     // Each opening owns its origin and position. A later background search
     // must not inherit a dismissed link drag or use a moved viewport.
-    const classes = (): NodeClassSnapshot[] => session === graphCreationSession ? paletteClasses(portID) : [];
+    const classes = (): NodeClassSnapshot[] => {
+      if (session !== graphCreationSession || (insertion && (!sameInsertionLink(snapshot, insertion)
+        || pendingLinkInsertions.has(insertion.id)))) return [];
+      return paletteClasses(insertion?.from ?? portID, insertion?.to);
+    };
     canvas.onSearchBox = (_helper: HTMLElement, query: string) => {
       const normalized = query.trim().toLowerCase();
       return classes()
@@ -1738,7 +1813,7 @@ function installPastaPalette(): void {
       ));
       if (cls) {
         selected = true;
-        void addPastaNodeAt(cls.class, position, portID);
+        void addPastaNodeAt(cls.class, position, portID, insertion);
       }
     };
     showSearchBox.call(canvas, event, { do_type_filter: false, hide_on_mouse_leave: false, show_all_on_open: true });
@@ -1762,8 +1837,8 @@ function installLiteGraphTypeColors(): void {
   }
 }
 
-function paletteClasses(portID?: number): NodeClassSnapshot[] {
-  return linkPickerClasses(snapshot, pendingNodePlacements.map((placement) => placement.className), portID);
+function paletteClasses(portID?: number, secondPortID?: number): NodeClassSnapshot[] {
+  return linkPickerClasses(snapshot, pendingNodePlacements.map((placement) => placement.className), portID, secondPortID);
 }
 
 function paletteLabel(cls: NodeClassSnapshot): string {
@@ -2256,31 +2331,67 @@ function canCreateGraphNode(): boolean {
   return Boolean(apiTransport?.connected && canvas?.graph && !canvas.read_only && canvas.allow_interaction && !canvas.live_mode);
 }
 
-async function addPastaNodeAt(className: string, pos: [number, number], portID?: number): Promise<void> {
-  if (!canCreateGraphNode() || !paletteClasses(portID).some((cls) => cls.class === className)) return;
+async function addPastaNodeAt(className: string, pos: [number, number], portID?: number, insertion?: LinkInsertion): Promise<void> {
+  if (!canCreateGraphNode() || !paletteClasses(insertion?.from ?? portID, insertion?.to).some((cls) => cls.class === className)) return;
+  if (insertion && (!sameInsertionLink(snapshot, insertion) || pendingLinkInsertions.has(insertion.id))) return;
   const session = graphCreationSession;
-  const position = formatPosition(pos);
-  const placement: PendingNodePlacement = { className, position, previewID: nextPendingNodePreviewID-- };
-  pendingNodePlacements.push(placement);
-  addPendingNodePreview(placement);
-  const id = await tryBackend("addNode", { class: className, position });
-  if (id === null) {
-    forgetPendingNodePlacement(placement);
-    requestGraphRender();
-    return;
+  if (insertion) pendingLinkInsertions.add(insertion.id);
+  try {
+    // Positions are top-left coordinates. Center the class preview on the link.
+    if (insertion) {
+      const cls = snapshot.classes.find((candidate) => candidate.class === className)!;
+      const preview = LiteGraph.createNode("pasta/view");
+      preview.title = shortClass(cls.class);
+      for (const port of cls.initial_ports) {
+        if (port.direction === "left") preview.addInput(port.name, liteGraphPortType(port.types));
+        if (port.direction === "right") preview.addOutput(port.name, liteGraphPortType(port.types));
+      }
+      const size = preview.computeSize();
+      pos = [pos[0] - size[0] / 2, pos[1] - size[1] / 2];
+    }
+    const position = formatPosition(pos);
+    const placement: PendingNodePlacement = { className, position, previewID: nextPendingNodePreviewID-- };
+    pendingNodePlacements.push(placement);
+    addPendingNodePreview(placement);
+    const id = await tryBackend("addNode", { class: className, position });
+    if (id === null) {
+      forgetPendingNodePlacement(placement);
+      requestGraphRender();
+      return;
+    }
+    placement.id = id;
+    if (insertion) {
+      if (session !== graphCreationSession || !canCreateGraphNode()) return;
+      await insertCreatedNode({
+        snapshot: () => backend("snapshot"),
+        removeLink: (linkID) => backend("removeLink", { id: linkID }),
+        addLink: (from, to) => backend("addLink", { from, to, replaceOccupied: false }),
+        removeNode: async (nodeID) => {
+          await backend("removeNodes", { ids: [nodeID] });
+          if (session !== graphCreationSession) return;
+          forgetPendingNodePlacement(placement);
+          requestGraphRender();
+        },
+        active: () => session === graphCreationSession && canCreateGraphNode(),
+      }, insertion, id);
+      return;
+    }
+    if (portID === undefined || session !== graphCreationSession || !canCreateGraphNode()) return;
+    // Notification and response delivery can differ between WebSocket, Wasm,
+    // and Tauri. Read actual ports after creation instead of guessing their IDs
+    // or waiting for a render. Do not replace the live notification snapshot.
+    const created = await tryBackend("snapshot");
+    if (!created || session !== graphCreationSession || !canCreateGraphNode()) return;
+    const target = firstLinkTarget(created, portID, id);
+    if (target === null) return;
+    const from = created.ports[String(portID)]!.direction === "right" ? portID : target;
+    const to = from === portID ? target : portID;
+    await tryBackend("addLink", { from, to });
+  } catch (error) {
+    notifyError(errorMessage(error), localizedText("graph.link.insert_failed", "Node insertion failed"));
+  } finally {
+    if (insertion && session === graphCreationSession) pendingLinkInsertions.delete(insertion.id);
   }
-  placement.id = id;
-  if (portID === undefined || session !== graphCreationSession || !canCreateGraphNode()) return;
-  // Notification and response delivery can differ between WebSocket, Wasm,
-  // and Tauri. Read actual ports after creation instead of guessing their IDs
-  // or waiting for a render. Do not replace the live notification snapshot.
-  const created = await tryBackend("snapshot");
-  if (!created || session !== graphCreationSession || !canCreateGraphNode()) return;
-  const target = firstLinkTarget(created, portID, id);
-  if (target === null) return;
-  const from = created.ports[String(portID)]!.direction === "right" ? portID : target;
-  const to = from === portID ? target : portID;
-  await tryBackend("addLink", { from, to });
 }
 
 function openDocumentation(page = ""): void {

@@ -337,6 +337,7 @@ test("published Go Wasm runs and persists all web-demo node classes", async () =
   ], { maxBuffer: 8 * 1024 * 1024 });
   const result = JSON.parse(stdout);
   assert.equal(result.subscribed.error, undefined);
+  assert.deepEqual(result.insertion, { originalRemoved: true, inputConnected: true, outputConnected: true });
   assert.deepEqual(new Set(result.classes), new Set(webDemoNodeClasses));
   assert.equal(result.added.every((response) => response.error === undefined), true);
   assert.equal(Object.keys(result.snapshot.result.snapshot.nodes).length,

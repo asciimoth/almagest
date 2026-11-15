@@ -1070,5 +1070,8 @@ test("panel startup disables LiteGraph script nodes", async () => {
 test("panel startup disables overlapping LiteGraph node UI", async () => {
   const source = await readFile(new URL("../src/app.ts", import.meta.url), "utf8");
   assert.match(source, /canvas\.onShowNodePanel\s*=\s*scheduleSidekickUpdate/);
-  assert.match(source, /canvas\.processContextMenu\s*=.*=>[\s\S]*?if \(node\) return;/);
+  assert.match(source, /installGraphNodePicker\(canvas,/);
+  const compatibility = await readFile(new URL("../src/graph_canvas_compat.ts", import.meta.url), "utf8");
+  assert.match(compatibility, /canvas\.processContextMenu\s*=.*=>/);
+  assert.match(compatibility, /if \(pointerType === "touch" \|\| node \|\| event.button !== 2\) return;/);
 });

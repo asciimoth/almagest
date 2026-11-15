@@ -3803,3 +3803,19 @@ h1 {
   align-items: center;
   overflow-wrap: anywhere;
 }
+
+/* Keep link actions large enough for touch and independent of graph zoom. */
+.litegraph.pasta-link-menu {
+  position: fixed;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  touch-action: manipulation;
+}
+
+.pasta-link-menu .litemenu-entry {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  white-space: normal;
+}

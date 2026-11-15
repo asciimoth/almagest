@@ -22,13 +22,20 @@ export function linkPickerClasses(
   snapshot: WorkspaceSnapshotUpdate,
   pendingClasses: string[],
   portID?: number,
+  secondPortID?: number,
 ): NodeClassSnapshot[] {
   const source = portID === undefined ? undefined : snapshot.ports[String(portID)];
   if (portID !== undefined && (!source || !snapshot.nodes[String(source.node)])) return [];
+  const second = secondPortID === undefined ? undefined : snapshot.ports[String(secondPortID)];
+  if (secondPortID !== undefined && (!source || !second || !snapshot.nodes[String(second.node)]
+    || source.direction === second.direction)) return [];
   const used = new Set([...Object.values(snapshot.nodes).map((node) => node.class), ...pendingClasses]);
-  return snapshot.classes.filter((cls) => (!cls.unique || !used.has(cls.class)) && (!source || cls.initial_ports.some(
-    (port) => (port.direction === "left" || port.direction === "right") && portsCanLink(source, port as PortSpec),
-  )));
+  // Insertion needs a compatible port on each side of the new node. Each
+  // comparison uses the full Pasta type rules, including wildcards and loops.
+  return snapshot.classes.filter((cls) => (!cls.unique || !used.has(cls.class))
+    && [source, second].every((endpoint) => !endpoint || cls.initial_ports.some(
+      (port) => (port.direction === "left" || port.direction === "right") && portsCanLink(endpoint, port as PortSpec),
+    )));
 }
 
 /** Use runtime port order, not IDs, names, or the class preview order. */
@@ -96,37 +103,7 @@ export function fitGraphSearchDialog(dialog: GraphSearchDialog, event: MouseEven
   const searchLabel = dialog.querySelector(".name")?.textContent ?? "Search";
   input.setAttribute("aria-label", searchLabel);
   dialog.setAttribute("aria-label", searchLabel);
-  // A canvas drag can suppress compatibility mouse events on touch devices.
-  // Activate a deliberate tap ourselves. A scroll, pinch, or canceled pointer
-  // must not select a result. Ignore a later native click from the same tap.
-  let tap: { id: number; x: number; y: number; target: HTMLElement } | null = null;
-  let touchTarget: HTMLElement | null = null;
-  dialog.addEventListener("pointerdown", (pointer) => {
-    if (pointer.pointerType !== "touch") return;
-    tap = null;
-    if (!pointer.isPrimary) return;
-    const target = (pointer.target as Element).closest<HTMLElement>(".lite-search-item, .node-picker-cancel");
-    if (target) tap = { id: pointer.pointerId, x: pointer.clientX, y: pointer.clientY, target };
-  });
-  dialog.addEventListener("pointermove", (pointer) => {
-    if (tap?.id === pointer.pointerId && Math.hypot(pointer.clientX - tap.x, pointer.clientY - tap.y) > 8) tap = null;
-  });
-  dialog.addEventListener("pointercancel", () => { tap = null; });
-  dialog.addEventListener("pointerup", (pointer) => {
-    const released = tap;
-    tap = null;
-    if (!released || released.id !== pointer.pointerId || !pointer.isPrimary
-      || Math.hypot(pointer.clientX - released.x, pointer.clientY - released.y) > 8
-      || !released.target.contains(pointer.target as Node)) return;
-    touchTarget = released.target;
-    pointer.preventDefault();
-    released.target.click();
-  });
-  dialog.addEventListener("click", (click) => {
-    if (!click.isTrusted || !touchTarget?.contains(click.target as Node)) return;
-    click.preventDefault();
-    click.stopImmediatePropagation();
-  }, { capture: true });
+  const clearTap = installGraphTouchTap(dialog, ".lite-search-item, .node-picker-cancel");
   input.addEventListener("input", () => {
     // LiteGraph 0.7 refreshes search only on keydown. Mobile IME and paste can
     // change the text without that event. Use its existing debounced refresh.
@@ -151,7 +128,7 @@ export function fitGraphSearchDialog(dialog: GraphSearchDialog, event: MouseEven
   dialog.close = () => {
     if (closed) return;
     closed = true;
-    tap = null;
+    clearTap();
     win.removeEventListener("resize", fit);
     win.visualViewport?.removeEventListener("resize", fit);
     win.visualViewport?.removeEventListener("scroll", fit);
@@ -161,4 +138,40 @@ export function fitGraphSearchDialog(dialog: GraphSearchDialog, event: MouseEven
   win.visualViewport?.addEventListener("resize", fit);
   win.visualViewport?.addEventListener("scroll", fit);
   fit();
+}
+
+/** Activate menu items on a completed touch tap, even without mouse events. */
+export function installGraphTouchTap(container: HTMLElement, selector: string): () => void {
+  // A canvas drag can suppress compatibility mouse events on touch devices.
+  // Activate a deliberate tap ourselves. A scroll, pinch, or canceled pointer
+  // must not select a result. Ignore a later native click from the same tap.
+  let tap: { id: number; x: number; y: number; target: HTMLElement } | null = null;
+  let touchTarget: HTMLElement | null = null;
+  container.addEventListener("pointerdown", (pointer) => {
+    if (pointer.pointerType !== "touch") return;
+    tap = null;
+    if (!pointer.isPrimary) return;
+    const target = (pointer.target as Element).closest<HTMLElement>(selector);
+    if (target) tap = { id: pointer.pointerId, x: pointer.clientX, y: pointer.clientY, target };
+  });
+  container.addEventListener("pointermove", (pointer) => {
+    if (tap?.id === pointer.pointerId && Math.hypot(pointer.clientX - tap.x, pointer.clientY - tap.y) > 8) tap = null;
+  });
+  container.addEventListener("pointercancel", () => { tap = null; });
+  container.addEventListener("pointerup", (pointer) => {
+    const released = tap;
+    tap = null;
+    if (!released || released.id !== pointer.pointerId || !pointer.isPrimary
+      || Math.hypot(pointer.clientX - released.x, pointer.clientY - released.y) > 8
+      || !released.target.contains(pointer.target as Node)) return;
+    touchTarget = released.target;
+    pointer.preventDefault();
+    released.target.click();
+  });
+  container.addEventListener("click", (click) => {
+    if (!click.isTrusted || !touchTarget?.contains(click.target as Node)) return;
+    click.preventDefault();
+    click.stopImmediatePropagation();
+  }, { capture: true });
+  return () => { tap = null; };
 }

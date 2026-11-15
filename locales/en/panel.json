@@ -1,4 +1,7 @@
 {
+  "graph.link.insert": "Insert node",
+  "graph.link.delete": "Delete link",
+  "graph.link.insert_failed": "Node insertion failed",
   "action.cancel": "Cancel",
   "action.clear_all": "Clear all",
   "action.close": "Close",
