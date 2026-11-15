@@ -191,6 +191,11 @@ func BuildEngine(
 		}
 	}
 
+	for i, class := range classes {
+		if factory, ok := class.(pasta.NodeClassFactory); ok {
+			classes[i] = linkValidationClass{NodeClass: class, factory: factory}
+		}
+	}
 	work, err := pasta.WorkspaceFromConfig(
 		classes,
 		nodesCfg,
@@ -266,6 +271,8 @@ type PastaAPI interface {
 	// AddLink connects two ports and returns the new link ID and selected link type.
 	AddLink(workspace string, pa, pb uint64) (uint64, string, error)
 	AddLinkLocked(workspace string, pa, pb uint64) (uint64, string, error)
+	// AddLinkReplacing replaces occupied single-link endpoints for graph edits.
+	AddLinkReplacing(workspace string, pa, pb uint64) (uint64, string, error)
 
 	// NodeIDByName returns the workspace ID for a node name.
 	NodeByName(workspace string, name string) (uint64, bool)
@@ -716,14 +723,16 @@ func (e *engine) AddLink(workspace string, pa, pb uint64) (uint64, string, error
 	if workspace != "main" {
 		return 0, "", ErrNoWorkspace
 	}
-	return e.mainWorkspace.AddLink(pa, pb)
+	id, typ, err := e.mainWorkspace.AddLink(pa, pb)
+	return id, typ, originalLinkError(err)
 }
 
 func (e *engine) AddLinkLocked(workspace string, pa, pb uint64) (uint64, string, error) {
 	if workspace != "main" {
 		return 0, "", ErrNoWorkspace
 	}
-	return e.mainWorkspace.AddLinkLocked(pa, pb)
+	id, typ, err := e.mainWorkspace.AddLinkLocked(pa, pb)
+	return id, typ, originalLinkError(err)
 }
 
 func (e *engine) NodeByName(workspace string, name string) (uint64, bool) {

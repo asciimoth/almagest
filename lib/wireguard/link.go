@@ -1,7 +1,6 @@
 package wireguardnodes
 
 import (
-	"errors"
 	"reflect"
 	"slices"
 	"sync"
@@ -59,7 +58,7 @@ var (
 
 	// ErrWGCtrlPortBusy reports that a right-directed controller port already
 	// has a TypeWGCtrl link.
-	ErrWGCtrlPortBusy = errors.New("wireguard controller port already linked")
+	ErrWGCtrlPortBusy = links.ErrWGCtrlPortBusy
 )
 
 // WGCtrlAPI is the wgo control interface carried by TypeWGCtrl.

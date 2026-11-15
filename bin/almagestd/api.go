@@ -631,7 +631,11 @@ func (s *apiSession) handleEngineMessage(msg api.Message) (api.Message, error) {
 		if err != nil {
 			return newRequestError(msg.ID, api.ErrorInvalidPayload, err.Error())
 		}
-		id, typ, err := s.engine.AddLink(req.Workspace, req.PortA, req.PortB)
+		addLink := s.engine.AddLink
+		if req.ReplaceOccupied {
+			addLink = s.engine.AddLinkReplacing
+		}
+		id, typ, err := addLink(req.Workspace, req.PortA, req.PortB)
 		if err != nil {
 			return newRequestError(msg.ID, api.ErrorBadRequest, err.Error())
 		}

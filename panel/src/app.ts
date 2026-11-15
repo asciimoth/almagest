@@ -1337,6 +1337,8 @@ async function backend(method: BackendMethod, params: Record<string, unknown> = 
         workspace: "main",
         port_a: params.from,
         port_b: params.to,
+        // Let each node enforce its own limit, on either side of the graph.
+        replace_occupied: true,
       }, parseIDResponse);
       return result;
     }
@@ -1440,6 +1442,8 @@ function registerLiteGraphNode(): void {
     const from = outputSlot?.pastaPortId ?? outputNode.outputs?.[outputIndex]?.pastaPortId;
     const to = this.inputs?.[inputIndex]?.pastaPortId;
     if (from && to) tryBackend("addLink", { from, to });
+    // The backend decides which links to replace. Stop LiteGraph from removing
+    // the rendered input link: its Pasta port can accept multiple connections.
     return false;
   };
   PastaViewNode.prototype.onConnectionsChange = function (

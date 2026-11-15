@@ -289,7 +289,11 @@ func (b *Backend) handleEngine(msg api.Message) (api.Message, error) { //nolint:
 		if err != nil {
 			return invalidPayload(msg.ID, err)
 		}
-		id, typ, err := b.engine.AddLink(req.Workspace, req.PortA, req.PortB)
+		addLink := b.engine.AddLink
+		if req.ReplaceOccupied {
+			addLink = b.engine.AddLinkReplacing
+		}
+		id, typ, err := addLink(req.Workspace, req.PortA, req.PortB)
 		if err != nil {
 			return requestError(msg.ID, api.ErrorBadRequest, err.Error())
 		}

@@ -158,6 +158,9 @@ type AddLinkRequest struct {
 	Workspace string `json:"workspace"`
 	PortA     uint64 `json:"port_a"`
 	PortB     uint64 `json:"port_b"`
+	// ReplaceOccupied opts into single-link replacement for interactive edits.
+	// Omitted or false keeps the normal add-only API behavior.
+	ReplaceOccupied bool `json:"replace_occupied,omitempty"`
 }
 
 type AddLinkResponse struct {

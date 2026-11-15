@@ -50,6 +50,14 @@ between the nodes that it connects.
 Some ports accept one link. Others accept multiple links or create numbered
 slots as you connect them. A node reference page names these cases.
 
+In the panel, connect a new link to an occupied single-link port to replace its
+old link. This works on the left and right sides. If both endpoints accept only
+one link, the panel replaces both old links. Ports that accept multiple links
+keep their existing connections.
+
+A replacement uses separate remove and add steps in undo history. To undo a
+replacement, first undo the new link, then undo each old link removal.
+
 ## Links and runtime state
 
 A link is a typed connection between two ports. Some link types carry scalar
