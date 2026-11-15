@@ -1,3 +1,4 @@
+import { drawGraphNodeLabel } from "./graph_node_label.js";
 import { computeGraphNodeSize } from "./graph_node_size.js";
 import {
   fitGraphRectangles,
@@ -278,15 +279,7 @@ function registerPreviewNode(): void {
   }
   PreviewNode.title = "Preview";
   PreviewNode.prototype.onDrawForeground = function (ctx: CanvasRenderingContext2D): void {
-    const label = this.properties?.previewLabel;
-    if (!label || this.flags?.collapsed) return;
-    ctx.save();
-    ctx.font = "12px Arial";
-    ctx.fillStyle = DEFAULT_NODE_TEXT_COLOR;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(String(label), this.size[0] * 0.5, this.size[1] - 7, this.size[0] - 18);
-    ctx.restore();
+    drawGraphNodeLabel(ctx, this, String(this.properties?.previewLabel ?? ""));
   };
   LiteGraph.registerNodeType(PREVIEW_NODE_TYPE, PreviewNode);
 }
@@ -376,7 +369,7 @@ function paletteForType(colormap: Record<string, TypePalette> | undefined, type:
 
 function fitPreviewLabel(node: any, label: string): void {
   if (!label) return;
-  node.size[0] = Math.max(node.size[0], Math.min(360, 32 + label.length * 7));
+  // Match the live graph: labels add a row, never width.
   node.size[1] += 24;
 }
 

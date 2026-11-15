@@ -77,7 +77,7 @@ test("shared panel render sizes normal, placeholder, and pending nodes", () => {
   const model = { name, label: "A label", left_ports: [], right_ports: [], position: "", class: "test/Wide" };
   const graph = new context.LGraph();
   Object.assign(context, {
-    canvas, graph, computeGraphNodeSize,
+    canvas, graph, computeGraphNodeSize, graphLabelHover: undefined,
     snapshot: { nodes: { 1: model, 2: { ...model, placeholder: true } }, links: {}, ports: {} },
     pendingNodePlacements: [{ className: name, previewID: -1 }],
     liteLinkToPasta: new Map(), PASTA_TRIGGER_CLASS: "pasta/Trigger",
@@ -97,9 +97,15 @@ test("shared panel render sizes normal, placeholder, and pending nodes", () => {
   const heights = graph._nodes.map((node) => node.size[1]);
   context.renderGraph();
   assert.deepEqual(graph._nodes.map((node) => node.size[1]), heights);
+  context.snapshot.nodes[1].label = "label ".repeat(500);
+  context.renderGraph();
+  assert.equal(graph.getNodeById(1).size[0], widths[0], "labels do not increase width");
   context.snapshot.nodes[1].name = "Short";
   context.renderGraph();
   assert.ok(graph.getNodeById(1).size[0] < widths[0]);
+  const shortNode = graph.getNodeById(1);
+  assert.equal(shortNode.size[0], computeGraphNodeSize(shortNode, canvas, 30)[0],
+    "a long label cannot widen a short title");
 });
 
 test("daemon, web demo, and desktop entries use the shared panel graph", async () => {

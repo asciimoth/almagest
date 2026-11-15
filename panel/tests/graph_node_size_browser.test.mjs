@@ -24,6 +24,7 @@ test("real canvas titles and preview bounds include long names", { timeout: 40_0
   const page = `<!doctype html><main></main><pre id="result">pending</pre>
     <script src="/litegraph.js"></script><script type="module">
     import { computeGraphNodeSize } from '/graph_node_size.js';
+    import { drawGraphNodeLabel } from '/graph_node_label.js';
     import { renderGraphPreviewCanvas } from '/graph_preview.js';
     try {
       const check = (condition, message) => { if (!condition) throw new Error(message); };
@@ -34,6 +35,10 @@ test("real canvas titles and preview bounds include long names", { timeout: 40_0
       node.pos = [100, 100];
       graph.add(node);
       let titles = 0;
+      let labels = 0;
+      node.onDrawForeground = function(ctx) {
+        drawGraphNodeLabel(ctx, node, 'Long label 界 🌐 '.repeat(100));
+      };
       const fillText = canvas.ctx.fillText;
       canvas.ctx.fillText = function(text, x, y, ...args) {
         if (text === node.title) {
@@ -41,6 +46,12 @@ test("real canvas titles and preview bounds include long names", { timeout: 40_0
           check(x + Math.max(metrics.width, metrics.actualBoundingBoxRight) <= node.size[0] - 9,
             'drawn title exceeds node border: ' + text);
           titles++;
+        }
+        if (y === node.size[1] - 7) {
+          check(args.length === 0, 'label text is compressed');
+          check(text.endsWith('...'), 'label lacks ellipsis');
+          check(this.measureText(text).width <= node.size[0] - 18, 'label exceeds node width');
+          labels++;
         }
         return fillText.call(this, text, x, y, ...args);
       };
@@ -59,6 +70,7 @@ test("real canvas titles and preview bounds include long names", { timeout: 40_0
         }
       }
       check(titles === 45, 'actual title renderer did not run');
+      check(labels === 45, 'actual label renderer did not run');
       canvas.setGraph(null, true);
       let previewNodes = 0;
       const draw = LGraphCanvas.prototype.draw;

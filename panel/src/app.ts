@@ -1,3 +1,4 @@
+import { drawGraphNodeLabel, installGraphLabelHover } from "./graph_node_label.js";
 import { computeGraphNodeSize } from "./graph_node_size.js";
 import {
   applyNotification,
@@ -1482,6 +1483,8 @@ function registerLiteGraphNode(): void {
   LiteGraph.registerNodeType("pasta/view", PastaViewNode);
 }
 
+let graphLabelHover: ReturnType<typeof installGraphLabelHover> | undefined;
+
 function initGraph(): void {
   // Keep the vendored script-node feature disabled even if another caller has
   // modified the mutable LiteGraph global before the panel starts. The CSP also
@@ -1501,6 +1504,12 @@ function initGraph(): void {
   // An occupied input can start a new link. Keep its existing links until the
   // backend accepts a replacement, as it does for a drag from an output.
   canvas.allow_reconnect_links = false;
+  graphLabelHover?.dispose();
+  graphLabelHover = installGraphLabelHover(el.graphCanvas, (event) => {
+    const [x, y] = canvas.convertEventToCanvasOffset(event);
+    const node = graph.getNodeOnPos(x, y);
+    return node?.flags?.collapsed ? "" : String(node?.properties?.pastaLabel ?? "");
+  });
   installGraphSelectionEscape(
     window,
     el.graphCanvas,
@@ -1957,6 +1966,7 @@ function requestPendingGraphRender(): void {
 }
 
 function renderGraph(): void {
+  graphLabelHover?.reset();
   if (!graph) return;
   rendering = true;
   cancelLiteGraphConnectionState(canvas);
@@ -2046,8 +2056,7 @@ function nodeTitle(node: NodeSnapshot): string {
 
 function fitLabelInNode(node: any, snapshot: NodeSnapshot): void {
   if (!snapshot.label) return;
-  const labelWidth = Math.min(280, 32 + snapshot.label.length * 7);
-  node.size[0] = Math.max(node.size[0], labelWidth);
+  // The title, ports, and widgets set width; the label only needs a row.
   node.size[1] += 24;
 }
 
@@ -2059,15 +2068,7 @@ function addNodeWidgets(node: any, id: number, nodeSnapshot: NodeSnapshot): void
 }
 
 function drawNodeLabel(ctx: CanvasRenderingContext2D, node: any): void {
-  const label = node.properties?.pastaLabel;
-  if (!label || node.flags?.collapsed) return;
-  ctx.save();
-  ctx.font = "12px Arial";
-  ctx.fillStyle = "#cdd6f4";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "bottom";
-  ctx.fillText(String(label), node.size[0] * 0.5, node.size[1] - 7, node.size[0] - 18);
-  ctx.restore();
+  drawGraphNodeLabel(ctx, node, String(node.properties?.pastaLabel ?? ""));
 }
 
 function drawHighlightedDescriptionPort(ctx: CanvasRenderingContext2D, node: any): void {
