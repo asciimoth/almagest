@@ -88,7 +88,7 @@ test("node creation draws a local preview before the backend round trip", () => 
     appSource.indexOf("function addPastaNodeAt"),
     appSource.indexOf("function openDocumentation"),
   );
-  assert.match(addNode, /pendingNodePlacements\.push\(placement\);\s*addPendingNodePreview\(placement\);\s*void tryBackend/);
+  assert.match(addNode, /pendingNodePlacements\.push\(placement\);\s*addPendingNodePreview\(placement\);\s*const id = await tryBackend/);
 
   const preview = appSource.slice(
     appSource.indexOf("function addPendingNodePreview"),

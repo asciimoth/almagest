@@ -236,6 +236,7 @@ import {
 } from "./localization.js";
 import { setupMobileNavigation } from "./mobile_navigation.js";
 import { installGraphSelectionEscape } from "./graph_selection_escape.js";
+import { droppedLinkPort, firstLinkTarget, fitGraphSearchDialog, linkPickerClasses } from "./graph_link_picker.js";
 import { tabHash, tabNameFromHash } from "./tab_navigation.js";
 import {
   applyStandardWheelZoom,
@@ -515,6 +516,8 @@ let apiReconnectTimer = 0;
 let panelStarted = false;
 let nextRequestID = 1;
 let notificationSubscriptionID = 0;
+// Invalidate pending link creation even if a transport or subscription ID is reused.
+let graphCreationSession = 0;
 const frontendLogs: LogEntry[] = [];
 let secSubscriptionID = 0;
 let secSubscribePending = false;
@@ -755,6 +758,8 @@ function connectAPI(): Promise<void> {
 }
 
 function resetAPISubscriptions(): void {
+  graphCreationSession += 1;
+  canvas?.search_box?.close();
   notificationSubscriptionID = 0;
   secSubscriptionID = 0;
   secSubscribePending = false;
@@ -1481,6 +1486,9 @@ function initGraph(): void {
   if (usesPointerEvents) LiteGraph.pointerevents_method = "pointer";
   graph = new LGraph();
   canvas = new LGraphCanvas("#graph-canvas", graph, { skip_render: true });
+  // An occupied input can start a new link. Keep its existing links until the
+  // backend accepts a replacement, as it does for a drag from an output.
+  canvas.allow_reconnect_links = false;
   installGraphSelectionEscape(
     window,
     el.graphCanvas,
@@ -1632,8 +1640,13 @@ function installLiteGraphPointerGuard(): void {
   if (liteGraphPointerGuardInstalled || !LGraphCanvas?.prototype?.processMouseUp) return;
   const processMouseUp = LGraphCanvas.prototype.processMouseUp;
   LGraphCanvas.prototype.processMouseUp = function (event: MouseEvent): unknown {
+    const portID = droppedLinkPort(this, event);
     try {
-      return processMouseUp.call(this, event);
+      const result = processMouseUp.call(this, event);
+      // Open after LiteGraph finishes: its release handler clears drag state
+      // and focuses the canvas. The picker must keep focus for mobile input.
+      if (portID !== undefined) this.showSearchBox(event, { pastaPortID: portID });
+      return result;
     } finally {
       normalizeLiteGraphMoveListener(this);
     }
@@ -1702,17 +1715,34 @@ function cancelLiteGraphConnectionState(targetCanvas: any): void {
 
 function installPastaPalette(): void {
   if (!canvas) return;
-  canvas.onSearchBox = (_helper: HTMLElement, query: string) => {
-    const normalized = query.trim().toLowerCase();
-    return paletteClasses()
-      .filter((cls) => paletteLabel(cls).toLowerCase().includes(normalized) || cls.class.toLowerCase().includes(normalized))
-      .map((cls) => escapeHTMLText(paletteLabel(cls)));
-  };
-  canvas.onSearchBoxSelection = (label: string, event: MouseEvent) => {
-    const cls = paletteClasses().find((candidate) => (
-      escapeHTMLText(paletteLabel(candidate)) === label || escapeHTMLText(candidate.class) === label
-    ));
-    if (cls) addPastaNodeAt(cls.class, canvasPositionFromEvent(event));
+  const showSearchBox = canvas.showSearchBox;
+  canvas.showSearchBox = (event: MouseEvent, options?: { pastaPortID?: number }) => {
+    if (!canCreateGraphNode()) return;
+    const portID = options?.pastaPortID;
+    const position = canvasPositionFromEvent(event);
+    const session = graphCreationSession;
+    let selected = false;
+    // Each opening owns its origin and position. A later background search
+    // must not inherit a dismissed link drag or use a moved viewport.
+    const classes = (): NodeClassSnapshot[] => session === graphCreationSession ? paletteClasses(portID) : [];
+    canvas.onSearchBox = (_helper: HTMLElement, query: string) => {
+      const normalized = query.trim().toLowerCase();
+      return classes()
+        .filter((cls) => paletteLabel(cls).toLowerCase().includes(normalized) || cls.class.toLowerCase().includes(normalized))
+        .map((cls) => escapeHTMLText(paletteLabel(cls)));
+    };
+    canvas.onSearchBoxSelection = (label: string) => {
+      if (selected) return;
+      const cls = classes().find((candidate) => (
+        escapeHTMLText(paletteLabel(candidate)) === label || escapeHTMLText(candidate.class) === label
+      ));
+      if (cls) {
+        selected = true;
+        void addPastaNodeAt(cls.class, position, portID);
+      }
+    };
+    showSearchBox.call(canvas, event, { do_type_filter: false, hide_on_mouse_leave: false, show_all_on_open: true });
+    if (canvas.search_box) fitGraphSearchDialog(canvas.search_box, event, localizedText("action.cancel", "Cancel"));
   };
 }
 
@@ -1732,8 +1762,8 @@ function installLiteGraphTypeColors(): void {
   }
 }
 
-function paletteClasses(): NodeClassSnapshot[] {
-  return snapshot.classes;
+function paletteClasses(portID?: number): NodeClassSnapshot[] {
+  return linkPickerClasses(snapshot, pendingNodePlacements.map((placement) => placement.className), portID);
 }
 
 function paletteLabel(cls: NodeClassSnapshot): string {
@@ -2222,19 +2252,35 @@ function renderClassPanel(selectedCount: number): void {
   }
 }
 
-function addPastaNodeAt(className: string, pos: [number, number]): void {
+function canCreateGraphNode(): boolean {
+  return Boolean(apiTransport?.connected && canvas?.graph && !canvas.read_only && canvas.allow_interaction && !canvas.live_mode);
+}
+
+async function addPastaNodeAt(className: string, pos: [number, number], portID?: number): Promise<void> {
+  if (!canCreateGraphNode() || !paletteClasses(portID).some((cls) => cls.class === className)) return;
+  const session = graphCreationSession;
   const position = formatPosition(pos);
   const placement: PendingNodePlacement = { className, position, previewID: nextPendingNodePreviewID-- };
   pendingNodePlacements.push(placement);
   addPendingNodePreview(placement);
-  void tryBackend("addNode", { class: className, position }).then((id) => {
-    if (id === null) {
-      forgetPendingNodePlacement(placement);
-      requestGraphRender();
-      return;
-    }
-    placement.id = id;
-  });
+  const id = await tryBackend("addNode", { class: className, position });
+  if (id === null) {
+    forgetPendingNodePlacement(placement);
+    requestGraphRender();
+    return;
+  }
+  placement.id = id;
+  if (portID === undefined || session !== graphCreationSession || !canCreateGraphNode()) return;
+  // Notification and response delivery can differ between WebSocket, Wasm,
+  // and Tauri. Read actual ports after creation instead of guessing their IDs
+  // or waiting for a render. Do not replace the live notification snapshot.
+  const created = await tryBackend("snapshot");
+  if (!created || session !== graphCreationSession || !canCreateGraphNode()) return;
+  const target = firstLinkTarget(created, portID, id);
+  if (target === null) return;
+  const from = created.ports[String(portID)]!.direction === "right" ? portID : target;
+  const to = from === portID ? target : portID;
+  await tryBackend("addLink", { from, to });
 }
 
 function openDocumentation(page = ""): void {

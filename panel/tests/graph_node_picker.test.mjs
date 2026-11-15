@@ -137,10 +137,14 @@ test("right-click search filters classes and creates at the original graph posit
     escapeHTMLText: (text) => text,
     canvasPositionFromEvent: (event) => Array.from(s.canvas.convertEventToCanvasOffset(event)),
     addPastaNodeAt: (name, position) => requests.push({ name, position }),
+    canCreateGraphNode: () => true,
+    graphCreationSession: 1,
+    fitGraphSearchDialog() {},
+    localizedText: (_key, text) => text,
   });
   s.window.eval(app.slice(app.indexOf("function installPastaPalette()"), app.indexOf("function installLiteGraphTypeColors()")));
-  s.window.installPastaPalette();
   s.canvas.showSearchBox = s.window.LGraphCanvas.prototype.showSearchBox;
+  s.window.installPastaPalette();
   s.down();
   const input = s.window.document.querySelector(".litesearchbox input");
   assert.ok(input);

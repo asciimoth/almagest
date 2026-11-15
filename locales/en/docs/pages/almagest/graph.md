@@ -50,6 +50,17 @@ between the nodes that it connects.
 Some ports accept one link. Others accept multiple links or create numbered
 slots as you connect them. A node reference page names these cases.
 
+To create a connected node, drag from a port and release on an empty part of
+the graph. Search for a node class and select it. The panel creates the node at
+the release position and connects the first compatible port on its opposite
+side. The search shows only classes with compatible initial ports. A class that
+permits only one instance is hidden when that instance already exists.
+
+This action works from either side of a node, with a mouse, pen, or touch. Select
+**Cancel** or press **Escape** to stop. A release outside the graph, a canceled
+touch, or a pinch gesture does not open the search. Documentation previews are
+not editable.
+
 In the panel, connect a new link to an occupied single-link port to replace its
 old link. This works on the left and right sides. If both endpoints accept only
 one link, the panel replaces both old links. Ports that accept multiple links

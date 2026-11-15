@@ -132,11 +132,12 @@ export class GraphPinchZoom {
  * already cover the pointer. Capture that event on the document and match the
  * opening position so the browser menu stays closed without affecting later
  * right-clicks inside the search dialog.
- * Disable its automatic search paths (including double-click and link drops).
+ * Disable its automatic search paths. The panel handles link drops separately
+ * with Pasta port metadata, after LiteGraph finishes the release event.
  * showSearchBox itself does not require allow_searchbox to be true.
  *
- * Touch keeps the panel's node list: a long press or second pinch pointer must
- * not open a picker. Check the event first so a mouse works after touch input.
+ * A touch long press or second pinch pointer must not open a background picker.
+ * Check the event first so a mouse works after touch input.
  * Node and port menus must stay disabled: they change only the local mirror.
  */
 export function installGraphNodePicker(
