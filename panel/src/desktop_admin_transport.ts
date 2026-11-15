@@ -5,6 +5,7 @@ import type { AdminTransport, AdminTransportHandlers } from "./admin_transport.j
 type NativeAdminEvent =
   | { type: "connection_status"; connected: boolean }
   | { type: "connection_error"; message: string }
+  | { type: "relogin_required" }
   | { type: "message"; message: string };
 
 export const DESKTOP_ADMIN_LISTENER_TIMEOUT_MS = 3_000;
@@ -48,6 +49,7 @@ export class DesktopAdminTransport implements AdminTransport {
   constructor(
     private readonly ipc: NativeAdminIPC = new TauriAdminIPC(),
     private readonly listenerTimeoutMs = DESKTOP_ADMIN_LISTENER_TIMEOUT_MS,
+    private readonly showReloginRequired: () => void = () => {},
   ) {}
 
   get connected(): boolean {
@@ -79,6 +81,10 @@ export class DesktopAdminTransport implements AdminTransport {
           return;
         }
         this.#clearListenerTimer();
+        if (event.type === "relogin_required") {
+          this.showReloginRequired();
+          return;
+        }
         if (event.type === "message") {
           handlers.message(event.message);
           return;
@@ -155,6 +161,7 @@ export class DesktopAdminTransport implements AdminTransport {
 
 function parseNativeAdminEvent(value: unknown): NativeAdminEvent | null {
   if (!isRecord(value) || typeof value.type !== "string") return null;
+  if (value.type === "relogin_required") return { type: value.type };
   if (value.type === "connection_status" && typeof value.connected === "boolean") {
     return { type: value.type, connected: value.connected };
   }

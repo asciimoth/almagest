@@ -209,9 +209,10 @@ build-web:
   cd panel && npm ci && npm run build
 
 # Build and run the desktop client with debug settings and hot reload. Pass
-# daemon or daemon-sudo to also run a development daemon for the app.
-app-debug daemon='': build-web
-  ./scripts/run-app-debug.sh {{quote(daemon)}}
+# Use relogin to check the login reminder without a daemon or API connection.
+# Use daemon or daemon-sudo to also run a development daemon for the app.
+app-debug mode='': build-web
+  ./scripts/run-app-debug.sh {{quote(mode)}}
 
 app-test: build-web
   cargo test --manifest-path app/src-tauri/Cargo.toml --locked

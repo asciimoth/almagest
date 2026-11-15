@@ -53,7 +53,7 @@ test("desktop publication permits only the restricted Tauri IPC surface", async 
   // block the desktop documentation frame.
   assert.equal(appDocument.querySelector("meta[http-equiv='Content-Security-Policy']"), null);
   assert.match(desktopEntry, /setPanelMode\(document\.documentElement, "desktop"\)/);
-  assert.match(desktopEntry, /configureAdminTransport\(\(\) => new DesktopAdminTransport\(\)\)/);
+  assert.match(desktopEntry, /configureAdminTransport\(\(\) => new DesktopAdminTransport\(undefined, undefined, showReloginRequired\)\)/);
   // Desktop mode must not bypass normal panel initialization. Compatibility
   // branches for native webviews are permitted when they do not exit it.
   assert.doesNotMatch(appSource, /if \(currentPanelMode === "desktop"\)\s*return;/);
@@ -88,4 +88,13 @@ test("desktop bundle excludes daemon and web demo adapters", async () => {
   }
   const app = await readFile(published("public/build/desktop.js"), "utf8");
   assert.match(app, /log_desktop_event/);
+});
+
+test("desktop bundle includes reminder translations before API access", async () => {
+  const source = await readFile(published("public/build/desktop.js"), "utf8");
+  assert.doesNotMatch(source, /__ALMAGEST_RELOGIN_LOCALES__/);
+  for (const locale of ["en", "lorem"]) {
+    const catalog = JSON.parse(await readFile(new URL(`../../locales/${locale}/panel.json`, import.meta.url), "utf8"));
+    assert.ok(source.includes(catalog["desktop.relogin.message"]), locale);
+  }
 });

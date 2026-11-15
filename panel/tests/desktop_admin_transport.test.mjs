@@ -167,3 +167,19 @@ test("desktop native API fixes both Tauri command names and payloads", () => {
   assert.match(source, /invoke\("send_admin_message", \{ message \}\)/);
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\s*\(|new Function/);
 });
+
+test("desktop transport forwards the login reminder without host context", async () => {
+  const ipc = new FakeNativeAdminIPC();
+  const signals = [];
+  const transport = new DesktopAdminTransport(ipc, undefined, (...args) => signals.push(args));
+  const connection = transport.connect({ message() {}, close() {} });
+  ipc.emit({ type: "connection_status", connected: false });
+  ipc.emit({ type: "relogin_required", path: "must not reach GUI", groups: [42] });
+  assert.deepEqual(signals, [[]]);
+  assert.equal(transport.connected, false);
+  ipc.emit({ type: "connection_status", connected: true });
+  await connection;
+  transport.close();
+  ipc.emit({ type: "relogin_required" });
+  assert.deepEqual(signals, [[]]);
+});

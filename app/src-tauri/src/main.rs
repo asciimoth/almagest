@@ -5,6 +5,8 @@ mod endpoint;
 mod logging;
 mod navigation;
 mod options;
+#[cfg(unix)]
+mod session_access;
 mod tray;
 
 use connection::{AdminConnection, FrontendEvent};
@@ -86,6 +88,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let Options::Connect {
         endpoint,
         background,
+        debug_relogin_required,
     } = options
     else {
         print!("{}", options::HELP);
@@ -109,7 +112,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     ));
 
-    let connection = AdminConnection::connect(&endpoint);
+    let connection = AdminConnection::connect(&endpoint, debug_relogin_required);
     builder
         // The opener plugin is used only from trusted Rust. No opener command
         // is present in the frontend capability.

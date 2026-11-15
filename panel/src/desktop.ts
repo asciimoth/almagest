@@ -1,3 +1,4 @@
+import { showReloginRequired } from "./desktop_relogin.js";
 import { configureAdminTransport } from "./admin_transport.js";
 import { DesktopAdminTransport } from "./desktop_admin_transport.js";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,5 +31,5 @@ const savedHash = tab ? `#${encodeURIComponent(tab)}` : "";
 if (savedHash && window.location.hash !== savedHash) {
   window.history.replaceState(window.history.state, "", savedHash);
 }
-configureAdminTransport(() => new DesktopAdminTransport());
+configureAdminTransport(() => new DesktopAdminTransport(undefined, undefined, showReloginRequired));
 await import("./app.js");

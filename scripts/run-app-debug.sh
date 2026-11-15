@@ -11,6 +11,10 @@ case "$mode" in
         cd "$repo_root/app"
         exec cargo tauri dev
         ;;
+    relogin)
+        cd "$repo_root/app"
+        exec cargo tauri dev -- -- --debug-relogin-required
+        ;;
     daemon)
         just --justfile "$repo_root/justfile" --working-directory "$repo_root" build
         daemon_command=("$repo_root/scripts/run-daemon.sh" '')
@@ -22,7 +26,7 @@ case "$mode" in
         ;;
     *)
         printf 'unsupported app-debug mode: %s\n' "$mode" >&2
-        printf '%s\n' 'usage: just app-debug [daemon|daemon-sudo]' >&2
+        printf '%s\n' 'usage: just app-debug [relogin|daemon|daemon-sudo]' >&2
         exit 2
         ;;
 esac

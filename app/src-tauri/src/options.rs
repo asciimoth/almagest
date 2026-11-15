@@ -16,6 +16,7 @@ Endpoint URLs:
   web://127.0.0.1:8090             WebSocket API at ws://127.0.0.1:8090/api/ws
 
 Options:
+      --debug-relogin-required  show the login reminder without connecting
       --background     start with the main window hidden when the tray is available
   -u, --url ENDPOINT   admin API endpoint URL
   -h, --help           show help
@@ -29,11 +30,12 @@ pub(crate) enum Options {
     Connect {
         endpoint: Endpoint,
         background: bool,
+        debug_relogin_required: bool,
     },
     Help,
 }
 
-/// Parse only the global endpoint flags supported by `almagest-cli`.
+/// Parse desktop startup and endpoint options.
 pub(crate) fn parse(
     args: impl IntoIterator<Item = OsString>,
     environment_endpoint: Option<OsString>,
@@ -41,6 +43,7 @@ pub(crate) fn parse(
     let mut args = args.into_iter();
     let mut raw_endpoint = None;
     let mut background = false;
+    let mut debug_relogin_required = false;
     while let Some(argument) = args.next() {
         let argument = argument
             .into_string()
@@ -48,6 +51,7 @@ pub(crate) fn parse(
         match argument.as_str() {
             "-h" | "--help" => return Ok(Options::Help),
             "--background" => background = true,
+            "--debug-relogin-required" => debug_relogin_required = true,
             "-u" | "--url" => {
                 let value = args
                     .next()
@@ -82,6 +86,7 @@ pub(crate) fn parse(
     endpoint::parse(&raw_endpoint).map(|endpoint| Options::Connect {
         endpoint,
         background,
+        debug_relogin_required,
     })
 }
 
@@ -103,6 +108,7 @@ mod tests {
                 Ok(Options::Connect {
                     endpoint: Endpoint::Unix(PathBuf::from("/tmp/admin.sock")),
                     background: false,
+                    debug_relogin_required: false,
                 })
             );
         }
@@ -111,6 +117,7 @@ mod tests {
             Ok(Options::Connect {
                 endpoint: Endpoint::Web(_),
                 background: false,
+                debug_relogin_required: false,
             })
         ));
     }
@@ -132,6 +139,7 @@ mod tests {
             Ok(Options::Connect {
                 endpoint: Endpoint::Web(url),
                 background: false,
+                    debug_relogin_required: false,
             })
                 if url.as_str() == "ws://127.0.0.1:8091/api/ws"
         ));
@@ -147,8 +155,20 @@ mod tests {
             Ok(Options::Connect {
                 endpoint: Endpoint::Web(url),
                 background: false,
+                    debug_relogin_required: false,
             })
                 if url.as_str() == "ws://127.0.0.1:8092/api/ws"
+        ));
+    }
+
+    #[test]
+    fn accepts_debug_relogin_reminder() {
+        assert!(matches!(
+            parse(args(&["--debug-relogin-required"]), None),
+            Ok(Options::Connect {
+                debug_relogin_required: true,
+                ..
+            })
         ));
     }
 

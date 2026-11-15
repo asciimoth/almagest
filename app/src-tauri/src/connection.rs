@@ -31,6 +31,7 @@ const RETRY_POLICY: RetryPolicy = RetryPolicy {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum FrontendEvent {
     ConnectionStatus { connected: bool },
+    ReloginRequired,
     ConnectionError { message: String },
     Message { message: String },
 }
@@ -38,6 +39,7 @@ pub(crate) enum FrontendEvent {
 impl FrontendEvent {
     fn diagnostic_kind(&self) -> &'static str {
         match self {
+            Self::ReloginRequired => "relogin_required",
             Self::ConnectionStatus { .. } => "connection_status",
             Self::ConnectionError { .. } => "connection_error",
             Self::Message { .. } => "message",
@@ -82,6 +84,7 @@ enum SupervisorEvent {
     AttemptFinished {
         id: u64,
         result: Result<PendingConnection, String>,
+        relogin_required: bool,
     },
     Message {
         id: u64,
@@ -98,6 +101,7 @@ struct Frontend {
 struct FrontendState {
     channel: Option<Channel<FrontendEvent>>,
     connected: bool,
+    relogin_required: bool,
     status_handler: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     channel_generation: u64,
     channel_events_sent: u64,
@@ -128,6 +132,7 @@ impl Frontend {
             state: Mutex::new(FrontendState {
                 channel: None,
                 connected: false,
+                relogin_required: false,
                 status_handler: None,
                 channel_generation: 0,
                 channel_events_sent: 0,
@@ -177,6 +182,11 @@ impl Frontend {
         crate::logging::write(format_args!(
             "panel admin IPC [windows]: WebView channel accepted initial status generation={generation}"
         ));
+        if state.relogin_required {
+            channel
+                .send(FrontendEvent::ReloginRequired)
+                .map_err(|error| format!("send login reminder: {error}"))?;
+        }
         state.channel = Some(channel);
         Ok(())
     }
@@ -192,8 +202,19 @@ impl Frontend {
         self.send(FrontendEvent::Message { message });
     }
 
-    fn connection_error(&self, message: String) {
-        self.send(FrontendEvent::ConnectionError { message });
+    fn connection_error(&self) {
+        self.send(FrontendEvent::ConnectionError {
+            message: "Admin API connection failed".to_owned(),
+        });
+    }
+
+    fn require_relogin(&self) {
+        if let Ok(mut state) = self.state.lock()
+            && !state.relogin_required
+        {
+            state.relogin_required = true;
+            Self::send_locked(&mut state, FrontendEvent::ReloginRequired);
+        }
     }
 
     fn connected(&self) {
@@ -210,6 +231,9 @@ impl Frontend {
                 return;
             }
             state.connected = connected;
+            if connected {
+                state.relogin_required = false;
+            }
             Self::send_locked(&mut state, FrontendEvent::ConnectionStatus { connected });
             state.status_handler.clone()
         } else {
@@ -253,7 +277,17 @@ impl Frontend {
 impl AdminConnection {
     /// Start the retry supervisor. Initial connection failures are reported as
     /// disconnected state and do not prevent the desktop application startup.
-    pub(crate) fn connect(endpoint: &Endpoint) -> Self {
+    pub(crate) fn connect(endpoint: &Endpoint, debug_relogin_required: bool) -> Self {
+        if debug_relogin_required {
+            let frontend = Arc::new(Frontend::new());
+            frontend.require_relogin();
+            let (supervisor, _) = mpsc::channel();
+            return Self {
+                outgoing: Arc::new(Mutex::new(None)),
+                frontend,
+                supervisor,
+            };
+        }
         Self::connect_with_policy(endpoint, RETRY_POLICY)
     }
 
@@ -370,11 +404,18 @@ fn spawn_supervisor(
                         next_attempt = Instant::now();
                     }
                 }
-                Ok(SupervisorEvent::AttemptFinished { id, result }) => {
+                Ok(SupervisorEvent::AttemptFinished {
+                    id,
+                    result,
+                    relogin_required,
+                }) => {
                     if attempt.is_none_or(|(current, _)| current != id) {
                         continue;
                     }
                     attempt = None;
+                    if relogin_required {
+                        frontend.require_relogin();
+                    }
                     match result {
                         Ok(connection) => {
                             let transport =
@@ -383,7 +424,7 @@ fn spawn_supervisor(
                                     Err(error) => {
                                         let message = format!("connect to admin API: {error}");
                                         crate::logging::write(format_args!("{message}"));
-                                        frontend.connection_error(message);
+                                        frontend.connection_error();
                                         schedule_retry(
                                             &mut next_attempt,
                                             &mut retry_attempt,
@@ -408,7 +449,7 @@ fn spawn_supervisor(
                         Err(error) => {
                             let message = format!("connect to admin API: {error}");
                             crate::logging::write(format_args!("{message}"));
-                            frontend.connection_error(message);
+                            frontend.connection_error();
                             schedule_retry(
                                 &mut next_attempt,
                                 &mut retry_attempt,
@@ -443,7 +484,7 @@ fn spawn_supervisor(
                     if attempt.take().is_some() {
                         let message = "connect to admin API: attempt timed out".to_owned();
                         crate::logging::write(format_args!("{message}"));
-                        frontend.connection_error(message);
+                        frontend.connection_error();
                         schedule_retry(&mut next_attempt, &mut retry_attempt, interactive, policy);
                     } else {
                         let id = next_id;
@@ -470,17 +511,28 @@ fn schedule_retry(
 
 fn spawn_connection_attempt(endpoint: Endpoint, id: u64, sender: mpsc::Sender<SupervisorEvent>) {
     thread::spawn(move || {
-        let result = connect_endpoint(&endpoint);
-        let _ = sender.send(SupervisorEvent::AttemptFinished { id, result });
+        let mut relogin_required = false;
+        let result = connect_endpoint(&endpoint, &mut relogin_required);
+        let _ = sender.send(SupervisorEvent::AttemptFinished {
+            id,
+            result,
+            relogin_required,
+        });
     });
 }
 
-fn connect_endpoint(endpoint: &Endpoint) -> Result<PendingConnection, String> {
+fn connect_endpoint(
+    endpoint: &Endpoint,
+    relogin_required: &mut bool,
+) -> Result<PendingConnection, String> {
+    let _ = &relogin_required;
     match endpoint {
         #[cfg(unix)]
         Endpoint::Unix(path) => {
-            let reader = std::os::unix::net::UnixStream::connect(path)
-                .map_err(|error| format!("connect to Unix socket {}: {error}", path.display()))?;
+            let reader = std::os::unix::net::UnixStream::connect(path).map_err(|error| {
+                *relogin_required = crate::session_access::relogin_required(path, &error);
+                format!("connect to Unix socket {}: {error}", path.display())
+            })?;
             let writer = reader
                 .try_clone()
                 .map_err(|error| format!("clone Unix socket: {error}"))?;
@@ -808,6 +860,42 @@ mod tests {
         initial_delay: Duration::from_millis(10),
         maximum_delay: Duration::from_millis(40),
     };
+
+    #[test]
+    fn debug_reminder_does_not_connect_and_replays_to_late_listeners() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        let endpoint =
+            crate::endpoint::parse(&format!("web://{}", listener.local_addr().unwrap())).unwrap();
+        let connection = AdminConnection::connect(&endpoint, true);
+        for _ in 0..2 {
+            let (sender, receiver) = mpsc::channel();
+            connection
+                .register(tauri::ipc::Channel::new(move |body| {
+                    sender.send(body).unwrap();
+                    Ok(())
+                }))
+                .unwrap();
+            let _ = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+            let body = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+            let tauri::ipc::InvokeResponseBody::Json(json) = body else {
+                panic!("expected JSON")
+            };
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+                serde_json::json!({"type": "relogin_required"})
+            );
+            connection.frontend.require_relogin();
+            assert!(receiver.try_recv().is_err());
+        }
+        assert!(!connection.frontend.is_connected().unwrap());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 
     #[test]
     fn accepts_only_api_requests() {

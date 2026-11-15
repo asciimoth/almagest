@@ -47,7 +47,20 @@ await cp(new URL("vendor/litegraph/litegraph.js", panel), new URL("vendor/litegr
 // Bundle the module graph so the native package contains only code that the
 // desktop entry point can reach. Formular stays separate because app.ts loads
 // it from a versioned URL at runtime.
+// The access reminder must work before an admin connection is available.
+const reminderLocales = [];
+for (const entry of await readdir(new URL("locales/", repository), { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const directory = new URL(`locales/${entry.name}/`, repository);
+  const manifest = JSON.parse(await readFile(new URL("manifest.json", directory), "utf8"));
+  const catalog = JSON.parse(await readFile(new URL("panel.json", directory), "utf8"));
+  reminderLocales.push({ locale: manifest.locale, name: manifest.name, panel: Object.fromEntries(
+    Object.entries(catalog).filter(([key]) => key.startsWith("desktop.relogin.") || key === "action.close"),
+  ) });
+}
+
 await build({
+  define: { __ALMAGEST_RELOGIN_LOCALES__: JSON.stringify(reminderLocales) },
   bundle: true,
   entryPoints: {
     desktop: fileURLToPath(new URL("public/build/desktop.js", panel)),

@@ -3823,3 +3823,13 @@ h1 {
   align-items: center;
   white-space: normal;
 }
+
+.desktop-relogin {
+  max-width: min(32rem, calc(100vw - 3rem));
+  padding: 1.5rem;
+  border-radius: 0.75rem;
+}
+
+.desktop-relogin::backdrop {
+  background: rgb(0 0 0 / 50%);
+}

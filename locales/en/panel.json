@@ -1,4 +1,6 @@
 {
+  "desktop.relogin.title": "Log out and log in again",
+  "desktop.relogin.message": "Your account appears to have access, but this login session does not have the new permissions. Save your work, log out of your desktop session, then log in again and open Almagest.",
   "graph.link.insert": "Insert node",
   "graph.link.delete": "Delete link",
   "graph.link.insert_failed": "Node insertion failed",
