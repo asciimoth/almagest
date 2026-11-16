@@ -1005,6 +1005,17 @@
           ]
         },
         {
+          "id": "m8::default-tun-host-routing-cleanup",
+          "kind": "go",
+          "module": "bin",
+          "arguments": ["-tags=winintegration", "./integration", "-run", "^TestWindowsDefaultTun(HostRoutingAndCleanup|SetupFailureCleanup)$"],
+          "eventFile": "m8-default-tun-host-routing-cleanup.jsonl",
+          "requiredTests": [
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunSetupFailureCleanup"
+          ]
+        },
+        {
           "id": "m8::daemon-native-resource-baseline",
           "kind": "go",
           "module": "bin",
