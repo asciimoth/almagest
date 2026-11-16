@@ -40,6 +40,7 @@ func (c TunClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (past
 }
 
 type tunNodeConfig struct {
+	enabled   bool
 	name      string
 	tunAddrs  string
 	tunRoutes string
@@ -47,13 +48,14 @@ type tunNodeConfig struct {
 }
 
 func defaultTunNodeConfig() tunNodeConfig {
-	return tunNodeConfig{}
+	return tunNodeConfig{enabled: true}
 }
 
 func (c *tunNodeConfig) read(cfg configer.Config) {
 	if cfg == nil {
 		return
 	}
+	c.enabled = configer.Bool(cfg, configer.Path{"enabled"}, c.enabled)
 	c.name = configer.String(cfg, configer.Path{"name"}, c.name)
 	c.tunAddrs = configer.String(cfg, configer.Path{"tunAddrs"}, c.tunAddrs)
 	c.tunRoutes = configer.String(cfg, configer.Path{"tunRoutes"}, c.tunRoutes)
@@ -88,6 +90,9 @@ type tunNode struct {
 
 	config  tunNodeConfig
 	portCfg TunConfigByLink
+
+	// Keep backend-assigned addresses across a temporary disable.
+	resumeAddrs []string
 
 	effective    sysnet.TunOpts
 	hasEffective bool
@@ -124,6 +129,7 @@ func (n *tunNode) OnStop() {
 	n.closeTun(false)
 	n.hasEffective = false
 	n.portCfg = TunConfigByLink{}
+	n.resumeAddrs = nil
 }
 
 func (n *tunNode) PreLinkAdd(port uint64, linkType, portDirection string) error {
@@ -202,6 +208,7 @@ func (n *tunNode) OnSave(cfg configer.Config) error {
 		return err
 	}
 	return nodekit.SetConfigMap(cfg, map[string]any{
+		"enabled":   n.config.enabled,
 		"name":      n.config.name,
 		"tunAddrs":  n.config.tunAddrs,
 		"tunRoutes": n.config.tunRoutes,
@@ -211,6 +218,9 @@ func (n *tunNode) OnSave(cfg configer.Config) error {
 
 func (n *tunNode) applyConfigForm(values map[string]any) error {
 	next := n.config
+	if value, ok := formular.BoolValue(values["enabled"]); ok {
+		next.enabled = value
+	}
 	if value, ok := formular.StringValue(values["name"]); ok {
 		next.name = value
 	}
@@ -224,7 +234,7 @@ func (n *tunNode) applyConfigForm(values map[string]any) error {
 		next.mtu = value
 	}
 	next.normalize()
-	if err := n.validateConfig(next); err != nil {
+	if err := n.validateEnabledConfig(next); err != nil {
 		n.formError = err.Error()
 		n.sendForcedMenuSnapshot()
 		_ = n.updateLabel()
@@ -261,6 +271,13 @@ func (n *tunNode) validateConfigField(msg formular.FieldValidateMessage) error {
 	return n.validateConfig(next)
 }
 
+func (n *tunNode) validateEnabledConfig(config tunNodeConfig) error {
+	if !config.enabled {
+		return nil
+	}
+	return n.validateConfig(config)
+}
+
 func (n *tunNode) validateConfig(config tunNodeConfig) error {
 	if config.mtu < 0 {
 		return errors.New("MTU must not be negative")
@@ -269,6 +286,19 @@ func (n *tunNode) validateConfig(config tunNodeConfig) error {
 }
 
 func (n *tunNode) configureTun() error {
+	if !n.config.enabled {
+		if n.tun != nil && n.hasEffective && len(n.effective.TunAddrs) == 0 {
+			if addrs, err := n.System().GetTunAddrs(n.tun); err == nil {
+				n.resumeAddrs = slices.Clone(addrs)
+			}
+		}
+		n.closeTun(true)
+		n.hasEffective = false
+		n.runtimeError = ""
+		_ = n.updateLabel()
+		n.sendEffectiveBlock()
+		return nil
+	}
 	opts := n.effectiveTunOpts()
 	if n.tun != nil && TunIsReady(n.tun) && n.hasEffective && tunOptsEqual(opts, n.effective) {
 		_ = n.updateLabel()
@@ -388,6 +418,9 @@ func (n *tunNode) effectiveTunOpts() sysnet.TunOpts {
 	opts := n.config.opts()
 	portCfg := n.portCfg.Merge()
 	opts.TunAddrs = mergeDefaultTunStringLists(opts.TunAddrs, portCfg.Addrs)
+	if len(opts.TunAddrs) == 0 && len(n.resumeAddrs) > 0 {
+		opts.TunAddrs = slices.Clone(n.resumeAddrs)
+	}
 	opts.TunRoutes = mergeDefaultTunStringLists(opts.TunRoutes, portCfg.Routes)
 	opts.MTU = mergeDefaultTunMTU(opts.MTU, portCfg.MTU)
 	return opts
@@ -435,6 +468,9 @@ func (n *tunNode) closeTun(notify bool) {
 }
 
 func (n *tunNode) updateLabel() error {
+	if !n.config.enabled {
+		return n.SetLabel("disabled")
+	}
 	if n.formError != "" {
 		return n.SetLabel("invalid config")
 	}
@@ -490,6 +526,7 @@ func (n *tunNode) configBlock() formular.Block {
 		))
 	}
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
+		configCheckbox("enabled", "Enabled", n.config.enabled),
 		name,
 		defaultTunStringListField("tunAddrs", "TUN addrs", splitDefaultTunList(n.config.tunAddrs)),
 		defaultTunStringListField("tunRoutes", "TUN routes", splitDefaultTunList(n.config.tunRoutes)),

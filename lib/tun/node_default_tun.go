@@ -53,6 +53,9 @@ type defaultTunNode struct {
 	config  defaultTunConfig
 	portCfg TunConfigByLink
 
+	// Keep backend-assigned addresses across a temporary disable.
+	resumeAddrs []string
+
 	effective       sysnet.DefaultTunOpts
 	hasEffective    bool
 	dtun            sysnet.DefaultTun
@@ -89,23 +92,14 @@ func (n *defaultTunNode) OnReady() error {
 }
 
 func (n *defaultTunNode) OnStop() {
-	if n.dtun != nil {
-		if err := n.dtun.SetDNS(nil); err != nil && n.Logger != nil {
-			n.Logger.Errf("failed to stop DefaultTun DNS: %v", err)
-		}
-	}
+	n.closeDefaultTun(false)
 	dnsnodes.CloseDNS(n.dnsProvider)
 	n.dnsProvider = nil
 	n.dnsLink = 0
-	n.outputTuns.CloseAll()
-	if n.dtun != nil {
-		_ = n.dtun.Close()
-	}
-	n.outputTuns.Wait()
-	n.dtun = nil
 	n.hasEffective = false
 	n.warningPopupIDs = nil
 	n.portCfg = TunConfigByLink{}
+	n.resumeAddrs = nil
 }
 
 func (n *defaultTunNode) PreLinkAdd(port uint64, linkType, portDirection string) error {
@@ -244,6 +238,7 @@ func (n *defaultTunNode) OnSave(cfg configer.Config) error {
 		return err
 	}
 	return nodekit.SetConfigMap(cfg, map[string]any{
+		"enabled":   n.config.enabled,
 		"name":      n.config.name,
 		"tunAddrs":  n.config.tunAddrs,
 		"tunRoutes": n.config.tunRoutes,
@@ -257,6 +252,9 @@ func (n *defaultTunNode) OnSave(cfg configer.Config) error {
 
 func (n *defaultTunNode) applyConfigForm(values map[string]any) error {
 	next := n.config
+	if value, ok := formular.BoolValue(values["enabled"]); ok {
+		next.enabled = value
+	}
 	if value, ok := formular.StringValue(values["name"]); ok {
 		next.name = value
 	}
@@ -282,7 +280,7 @@ func (n *defaultTunNode) applyConfigForm(values map[string]any) error {
 		next.include = rules
 	}
 	next.normalize()
-	if err := n.validateConfig(next); err != nil {
+	if err := n.validateEnabledConfig(next); err != nil {
 		// Keep rejected desired values in the form and saved config so an
 		// unsupported platform-specific rule remains visible for repair. The
 		// effective runtime stays unchanged until the complete desired config

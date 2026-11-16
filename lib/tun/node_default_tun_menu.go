@@ -9,6 +9,9 @@ import (
 )
 
 func (n *defaultTunNode) updateLabel() error {
+	if !n.config.enabled {
+		return n.SetLabel("disabled")
+	}
 	if n.formError != "" {
 		return n.SetLabel("invalid config")
 	}
@@ -90,6 +93,7 @@ func (n *defaultTunNode) configBlock() formular.Block {
 		}).Capability)
 	}
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
+		configCheckbox("enabled", "Enabled", n.config.enabled),
 		name,
 		defaultTunStringListField("tunAddrs", "TUN addrs", splitDefaultTunList(n.config.tunAddrs)),
 		defaultTunStringListField("tunRoutes", "TUN routes", splitDefaultTunList(n.config.tunRoutes)),

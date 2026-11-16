@@ -13,6 +13,7 @@ import (
 )
 
 type defaultTunConfig struct {
+	enabled   bool
 	name      string
 	tunAddrs  string
 	tunRoutes string
@@ -24,13 +25,14 @@ type defaultTunConfig struct {
 }
 
 func defaultDefaultTunConfig() defaultTunConfig {
-	return defaultTunConfig{}
+	return defaultTunConfig{enabled: true}
 }
 
 func (c *defaultTunConfig) read(cfg configer.Config) {
 	if cfg == nil {
 		return
 	}
+	c.enabled = configer.Bool(cfg, configer.Path{"enabled"}, c.enabled)
 	c.name = configer.String(cfg, configer.Path{"name"}, c.name)
 	c.tunAddrs = configer.String(cfg, configer.Path{"tunAddrs"}, c.tunAddrs)
 	c.tunRoutes = configer.String(cfg, configer.Path{"tunRoutes"}, c.tunRoutes)
@@ -49,6 +51,13 @@ func (c *defaultTunConfig) normalize() {
 	c.dnsIP = strings.TrimSpace(c.dnsIP)
 	c.exclude = normalizeDefaultTunRules(c.exclude)
 	c.include = normalizeDefaultTunRules(c.include)
+}
+
+func (n *defaultTunNode) validateEnabledConfig(config defaultTunConfig) error {
+	if !config.enabled {
+		return nil
+	}
+	return n.validateConfig(config)
 }
 
 func (n *defaultTunNode) validateConfig(config defaultTunConfig) error {

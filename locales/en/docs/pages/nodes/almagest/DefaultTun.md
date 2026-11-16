@@ -7,6 +7,14 @@ settings that send traffic to this TUN.
 Only one DefaultTun node can exist in a workspace. The node is available only
 when the active platform backend supports a system default TUN.
 
+## Temporary disable
+
+Clear **Enabled** in the node menu and apply the settings to turn the node off.
+This removes its system interface, restores system DNS, and removes its routing
+and process-selection rules. The node, graph links, settings, and received TUN
+configuration stay in place. Select **Enabled** and apply to start it again. The
+disabled state is saved and survives a restart.
+
 ## TUN configuration
 
 In most configurations, leave **Name**, **TUN addrs**, **TUN routes**, **MTU**,

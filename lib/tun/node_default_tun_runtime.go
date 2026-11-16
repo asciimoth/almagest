@@ -12,7 +12,41 @@ import (
 	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 )
 
+// closeDefaultTun releases system resources but keeps graph configuration and
+// the DNS provider. A temporary disable must not stop the node itself.
+func (n *defaultTunNode) closeDefaultTun(notify bool) {
+	if n.dtun != nil {
+		if err := n.dtun.SetDNS(nil); err != nil && n.Logger != nil {
+			n.Logger.Errf("failed to stop DefaultTun DNS: %v", err)
+		}
+	}
+	if notify {
+		n.outputTuns.InvalidateAllLocked(n.W, n.ID)
+	} else {
+		n.outputTuns.CloseAll()
+	}
+	if n.dtun != nil {
+		_ = n.dtun.Close()
+	}
+	n.outputTuns.Wait()
+	n.dtun = nil
+}
+
 func (n *defaultTunNode) configureDefaultTun() error {
+	if !n.config.enabled {
+		if n.dtun != nil && n.hasEffective && len(n.effective.TunAddrs) == 0 {
+			if addrs, err := n.System().GetTunAddrs(n.dtun); err == nil {
+				n.resumeAddrs = slices.Clone(addrs)
+			}
+		}
+		n.closeDefaultTun(true)
+		n.hasEffective = false
+		n.runtimeError = ""
+		n.refreshDefaultTunWarningsLocked()
+		_ = n.updateLabel()
+		n.sendEffectiveBlock()
+		return nil
+	}
 	opts := n.effectiveDefaultTunOpts()
 	if n.dtun != nil && TunIsReady(n.dtun) && n.hasEffective && defaultTunOptsEqual(opts, n.effective) {
 		_ = n.updateLabel()
@@ -298,6 +332,9 @@ func (n *defaultTunNode) effectiveDefaultTunOpts() sysnet.DefaultTunOpts {
 	opts := n.config.defaultTunOpts()
 	portCfg := n.portCfg.Merge()
 	opts.TunAddrs = mergeDefaultTunStringLists(opts.TunAddrs, portCfg.Addrs)
+	if len(opts.TunAddrs) == 0 && len(n.resumeAddrs) > 0 {
+		opts.TunAddrs = slices.Clone(n.resumeAddrs)
+	}
 	opts.TunRoutes = mergeDefaultTunStringLists(opts.TunRoutes, portCfg.Routes)
 	opts.SourceRoutes = defaultTunSourceRoutes(portCfg.SourceRoutes)
 	opts.MTU = mergeDefaultTunMTU(opts.MTU, portCfg.MTU)

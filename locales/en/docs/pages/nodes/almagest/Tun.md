@@ -14,6 +14,13 @@ depends on the daemon configuration, required drivers, and host permissions. If
 the active platform cannot create the interface, the node is not shown in the
 node list.
 
+## Temporary disable
+
+Clear **Enabled** in the node menu and apply the settings to turn the node off.
+This removes its system interface and related routing. The node, graph links,
+settings, and received TUN configuration stay in place. Select **Enabled** and
+apply to start it again. The disabled state is saved and survives a restart.
+
 ## Interface settings
 
 **Name** requests a host interface name. Leave it empty to let the platform
