@@ -353,7 +353,7 @@ require_vm_space "$winvm_cache_dir" 10 test
         self.assertEqual(full_modules, {'certcat', 'lib', 'bin'})
 
         required = {
-            test.rsplit('::', 1)[-1]
+            test.rsplit('::', 1)[-1].split('/', 1)[0]
             for suite in manifest['suites']
             for case in suite['cases']
             for test in case.get('requiredTests', [])

@@ -1012,7 +1012,14 @@
           "eventFile": "m8-default-tun-host-routing-cleanup.jsonl",
           "requiredTests": [
             "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup",
-            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunSetupFailureCleanup"
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup/automatic",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup/ipv4-host",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup/ipv4-subnet",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup/ipv6-host",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunHostRoutingAndCleanup/dual-stack",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunSetupFailureCleanup",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunSetupFailureCleanup/udp4",
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsDefaultTunSetupFailureCleanup/tcp4"
           ]
         },
         {
