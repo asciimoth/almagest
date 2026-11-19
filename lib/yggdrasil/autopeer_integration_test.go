@@ -28,7 +28,7 @@ func TestPublicAutopeeringMappedSourceAndNodeInfo(t *testing.T) {
 	var server runtimeState
 	defer server.close()
 	server.reconcile(desired{
-		generation: 1, config: configuration{enabled: true, listen: peerURL},
+		generation: 1, on: true, config: configuration{listen: peerURL},
 		key:      ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, ed25519.SeedSize)),
 		networks: map[string]nodekit.NetworkCloser{"default": serverCarrier},
 	})
@@ -50,7 +50,7 @@ func TestPublicAutopeeringMappedSourceAndNodeInfo(t *testing.T) {
 
 	sourceURL := fmt.Sprintf("http://source.example:%d/", port)
 	config := configuration{
-		enabled: true, autoPeerEnabled: true, autoPeerSources: sourceURL,
+		autoPeerEnabled: true, autoPeerSources: sourceURL,
 		autoPeerCountries: "georgia", autoPeerSchemes: "tcp", autoPeerFetchInterval: "1s",
 		autoPeerCheckInterval: "100ms", autoPeerMinimumConnected: 1, autoPeerMinimumFromFetch: 1,
 		nodeInfo: `{"service":"test"}`, nodeInfoPrivacy: true, jumperEnabled: true, jumperAddresses: "tcp://peer.example:1234",
@@ -58,7 +58,7 @@ func TestPublicAutopeeringMappedSourceAndNodeInfo(t *testing.T) {
 	var client runtimeState
 	defer client.close()
 	d := desired{
-		generation: 1, config: config,
+		generation: 1, on: true, config: config,
 		key:      ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x22}, ed25519.SeedSize)),
 		networks: map[string]nodekit.NetworkCloser{"default": clientCarrier, "source.example": fetchCarrier},
 	}

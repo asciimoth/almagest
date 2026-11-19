@@ -52,7 +52,11 @@ func TestFeatureConfigValidation(t *testing.T) {
 	if got := valid.values()["jumperAddresses"]; got != "tls://peer.example:1234" {
 		t.Fatalf("saved jumper address = %v", got)
 	}
-	if !strings.Contains(valid.block("").Items[5].ID, "multicast") {
+	foundMulticast := false
+	for _, item := range valid.block("").Items {
+		foundMulticast = foundMulticast || strings.Contains(item.ID, "multicast")
+	}
+	if !foundMulticast {
 		t.Fatal("multicast control missing from menu")
 	}
 }
@@ -89,7 +93,7 @@ func TestRuntimePreservesCoreAcrossNetworkChanges(t *testing.T) {
 	defer func() { _ = a.Close() }()
 	b := gonnect.DetachNetwork(gonnect.NewLoopbackNetwork(), nil, nil)
 	defer func() { _ = b.Close() }()
-	d := desired{generation: 1, key: key, config: configuration{enabled: true}, networks: map[string]nodekit.NetworkCloser{"default": a}}
+	d := desired{generation: 1, on: true, key: key, config: configuration{}, networks: map[string]nodekit.NetworkCloser{"default": a}}
 	first := r.reconcile(d)
 	if first.address == "" {
 		t.Fatal(first)
@@ -107,13 +111,90 @@ func TestRuntimePreservesCoreAcrossNetworkChanges(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	d.config.enabled = false
+	d.on = false
 	if got := r.reconcile(d); got.state != "disabled" || r.core != nil {
 		t.Fatal(got)
 	}
-	d.config.enabled = true
+	d.on = true
 	if got := r.reconcile(d); got.address != first.address {
 		t.Fatal("disable changed identity", got)
+	}
+}
+
+// A switch-off closes all runtime resources, but the identity key remains in
+// desired state for the next switch-on.
+func TestRuntimeToggleClosesAndRestartsWithSameIdentity(t *testing.T) {
+	var r runtimeState
+	defer r.close()
+	key := ed25519.NewKeyFromSeed(make([]byte, 32))
+	d := desired{generation: 1, on: true, key: key, networks: map[string]nodekit.NetworkCloser{"default": nil}}
+	first := r.reconcile(d)
+	if first.address == "" || r.core == nil {
+		t.Fatal("runtime did not start", first)
+	}
+	original := r.core
+	d.on = false
+	d.generation++
+	for range 2 {
+		got := r.reconcile(d)
+		if got.state != "disabled" || got.address != "" || r.core != nil || r.manager != nil || r.adapter != nil {
+			t.Fatal("switch-off left runtime resources", got)
+		}
+	}
+	d.on = true
+	d.generation++
+	if got := r.reconcile(d); got.address != first.address || r.core == nil || r.core == original {
+		t.Fatal("switch-on did not restart with the saved identity", got)
+	}
+	// This models a rapid Off/On where the worker receives only the On update.
+	previous := r.core
+	d.offEpoch++
+	d.generation++
+	if got := r.reconcile(d); got.address != first.address || r.core == previous {
+		t.Fatal("coalesced Off did not restart the core", got)
+	}
+	d.key = nil
+	d.generation++
+	if got := r.reconcile(d); got.state != "identity unavailable" || r.core != nil {
+		t.Fatal("missing identity left runtime active", got)
+	}
+}
+
+func TestYggdrasilSwitchRestorePrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  map[string]any
+		want bool
+	}{
+		{"default", nil, true},
+		{"legacy off", map[string]any{"enabled": false}, false},
+		{"legacy on", map[string]any{"enabled": true}, true},
+		{"invalid legacy", map[string]any{"enabled": "false"}, true},
+		{"canonical off", map[string]any{"On": false, "enabled": true}, false},
+		{"canonical on", map[string]any{"On": true, "enabled": false}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := &pasta.NodeClassState{}
+			restoreYggdrasilSwitch(configer.NewMemory(tc.cfg), state)
+			if state.On != tc.want || !state.OnEnabled {
+				t.Fatalf("switch = (%t, %t), want (%t, true)", state.On, state.OnEnabled, tc.want)
+			}
+		})
+	}
+}
+
+func TestYggdrasilConfigHasNoLegacyToggle(t *testing.T) {
+	c := readConfig(configer.NewMemory(map[string]any{"enabled": false}))
+	if _, ok := c.values()["enabled"]; ok {
+		t.Fatal("legacy toggle is still saved")
+	}
+	if _, ok := c.apply(map[string]any{"enabled": false}).values()["enabled"]; ok {
+		t.Fatal("legacy form value changed settings")
+	}
+	for _, item := range c.block("").Items {
+		if item.ID == "enabled" {
+			t.Fatal("legacy toggle is still in the menu")
+		}
 	}
 }
 func TestStaleRuntimeResults(t *testing.T) {
@@ -138,7 +219,7 @@ func TestRuntimeTerminalTunFailureAndRecovery(t *testing.T) {
 	defer func() { _ = network.Close() }()
 	device, peer := tun.Pipe(1, 1500, 0, 0)
 	defer func() { _ = peer.Close() }()
-	d := desired{generation: 1, config: configuration{enabled: true}, key: ed25519.NewKeyFromSeed(make([]byte, 32)), device: device, networks: map[string]nodekit.NetworkCloser{"default": network}}
+	d := desired{generation: 1, on: true, config: configuration{}, key: ed25519.NewKeyFromSeed(make([]byte, 32)), device: device, networks: map[string]nodekit.NetworkCloser{"default": network}}
 	if got := r.reconcile(d); got.state != "up" {
 		t.Fatal(got)
 	}
@@ -174,7 +255,7 @@ func TestUnrelatedMappingPreservesListener(t *testing.T) {
 	defer r.close()
 	network := gonnect.DetachNetwork(gonnect.NewLoopbackNetwork(), nil, nil)
 	defer func() { _ = network.Close() }()
-	d := desired{generation: 1, config: configuration{enabled: true, listen: "tcp://127.0.0.1:0"}, key: ed25519.NewKeyFromSeed(make([]byte, 32)), networks: map[string]nodekit.NetworkCloser{"default": network}}
+	d := desired{generation: 1, on: true, config: configuration{listen: "tcp://127.0.0.1:0"}, key: ed25519.NewKeyFromSeed(make([]byte, 32)), networks: map[string]nodekit.NetworkCloser{"default": network}}
 	r.reconcile(d)
 	listener := r.listeners[d.config.listen]
 	if listener == nil {

@@ -27,6 +27,8 @@ import (
 
 type desired struct {
 	generation uint64
+	on         bool
+	offEpoch   uint64
 	config     configuration
 	key        ed25519.PrivateKey
 	device     tun.Tun
@@ -44,6 +46,7 @@ type result struct {
 }
 
 type runtimeState struct {
+	lastOffEpoch     uint64
 	log              core.Logger
 	core             *core.Core
 	manager          *transport.Manager
@@ -90,7 +93,7 @@ func (r *runtimeState) close() {
 	if r.manager != nil {
 		_ = r.manager.Close()
 	}
-	*r = runtimeState{log: r.log}
+	*r = runtimeState{log: r.log, lastOffEpoch: r.lastOffEpoch}
 }
 func (r *runtimeState) start(key ed25519.PrivateKey) error {
 	cfg := &yconfig.NodeConfig{PrivateKey: yconfig.KeyBytes(key)}
@@ -139,9 +142,15 @@ func (r *runtimeState) start(key ed25519.PrivateKey) error {
 }
 func (r *runtimeState) reconcile(d desired) result {
 	out := result{generation: d.generation, state: "disabled"}
-	if !d.config.enabled || len(d.key) == 0 {
+	if d.offEpoch != r.lastOffEpoch {
+		// An Off update can be coalesced away before the worker receives it.
+		// The next On must still discard the previous runtime.
 		r.close()
-		if d.config.enabled {
+		r.lastOffEpoch = d.offEpoch
+	}
+	if !d.on || len(d.key) == 0 {
+		r.close()
+		if d.on {
 			out.state = "identity unavailable"
 		}
 		return out

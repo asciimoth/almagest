@@ -31,14 +31,32 @@ func (YggdrasilClass) LongDescription() string {
 	return "Connects a TUN to the Yggdrasil mesh through selected upstream networks."
 }
 func (YggdrasilClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: links.TypeTun, InitialPorts: []pasta.Port{links.TunPort("left", "Tun"), nodekit.NetworkPort("right", "default")}}
+	return pasta.NodeClassParams{On: true, OnEnabled: true, PrimaryType: links.TypeTun, InitialPorts: []pasta.Port{links.TunPort("left", "Tun"), nodekit.NetworkPort("right", "default")}}
 }
-func (c YggdrasilClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
+func (c YggdrasilClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClassState) (pasta.Node, error) {
+	if len(previous) > 0 && previous[0] != nil {
+		restoreYggdrasilSwitch(cfg, previous[0])
+	}
 	config := readConfig(cfg)
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
 	return &node{Base: nodekit.Base{Runtime: c.Runtime}, config: config, ports: map[uint64]string{}, networks: map[string]nodekit.NetworkCloser{}, networkLinks: map[uint64]uint64{}, updates: make(chan desired, 1), stop: make(chan struct{}), done: make(chan struct{})}, nil
+}
+
+// restoreYggdrasilSwitch migrates the old menu field. A saved top-level On
+// value always wins, including when an old config still contains enabled.
+func restoreYggdrasilSwitch(cfg configer.Config, state *pasta.NodeClassState) {
+	if !state.OnEnabled {
+		state.On, state.OnEnabled = true, true
+	}
+	if cfg != nil {
+		if on, canonical := configer.BoolAt(cfg, configer.Path{"On"}); canonical {
+			state.On = on
+		} else {
+			state.On = configer.Bool(cfg, configer.Path{"enabled"}, state.On)
+		}
+	}
 }
 
 // Classes returns the built-in Yggdrasil classes.
@@ -59,9 +77,11 @@ type node struct {
 	networkLinks                                            map[uint64]uint64
 	networks                                                map[string]nodekit.NetworkCloser
 	generation                                              uint64
+	offEpoch                                                uint64
 	updates                                                 chan desired
 	stop, done                                              chan struct{}
 	stopped                                                 bool
+	on                                                      bool
 	address, state, problem                                 string
 	connectedPeers, autoPeerCandidates, linkLocalInterfaces int
 	jumperActive                                            bool
@@ -128,11 +148,23 @@ func (n *node) resolveKey() error {
 	return nil
 }
 func (n *node) OnReady() error {
-	n.schedule()
 	n.RequestPort(n.tunPort)
 	for port := range n.ports {
 		n.RequestPort(port)
 	}
+	return nil
+}
+
+// OnToggle changes only the runtime. Ports, links, settings, and identity stay
+// available while Off. The runtime worker closes the old core before restart.
+func (n *node) OnToggle(on bool) error {
+	if !on {
+		// A later On update can replace this Off update in the worker queue.
+		// The epoch still forces that later update to close the old core.
+		n.offEpoch++
+	}
+	n.on = on
+	n.schedule()
 	return nil
 }
 func (n *node) OnStop() {
@@ -238,7 +270,7 @@ func (n *node) schedule() {
 		return
 	}
 	n.generation++
-	d := desired{generation: n.generation, config: n.config, key: n.key, device: n.device, networks: maps.Clone(n.networks)}
+	d := desired{generation: n.generation, on: n.on, offEpoch: n.offEpoch, config: n.config, key: n.key, device: n.device, networks: maps.Clone(n.networks)}
 	for _, pattern := range n.config.mappings() {
 		if _, ok := d.networks[pattern]; !ok {
 			d.networks[pattern] = nil
@@ -250,6 +282,15 @@ func (n *node) schedule() {
 	}
 	n.updates <- d
 	n.state = "starting"
+	if !n.on {
+		// Report disabled only after the worker has closed every runtime
+		// resource and returned its result.
+		n.state = "stopping"
+		n.address = ""
+		n.connectedPeers, n.autoPeerCandidates, n.linkLocalInterfaces = 0, 0, 0
+		n.jumperActive = false
+		n.menu()
+	}
 	_ = n.SetLabel(n.state)
 }
 func (n *node) OnInbox(msg pasta.InboxMessage) error {
@@ -264,7 +305,7 @@ func (n *node) OnInbox(msg pasta.InboxMessage) error {
 		n.autoPeerCandidates = r.autoPeerCandidates
 		n.linkLocalInterfaces = r.linkLocalInterfaces
 		n.jumperActive = r.jumperActive
-		if n.problem == "" {
+		if !n.on || n.problem == "" {
 			_ = n.SetLabel(r.state)
 		} else {
 			_ = n.SetLabel("error: " + n.problem)

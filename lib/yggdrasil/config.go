@@ -21,7 +21,6 @@ import (
 )
 
 type configuration struct {
-	enabled                         bool
 	secret, peers, listen, networks string
 	multicastInterfaces             string
 	autoPeerEnabled                 bool
@@ -41,9 +40,8 @@ type configuration struct {
 }
 
 func readConfig(cfg configer.Config) configuration {
-	c := configuration{enabled: true, autoPeerFetchInterval: "1h", autoPeerCheckInterval: "1m", autoPeerMinimumConnected: 1, autoPeerMinimumFromFetch: 1, jumperCheckInterval: "10s", jumperLinkTimeout: "30s"}
+	c := configuration{autoPeerFetchInterval: "1h", autoPeerCheckInterval: "1m", autoPeerMinimumConnected: 1, autoPeerMinimumFromFetch: 1, jumperCheckInterval: "10s", jumperLinkTimeout: "30s"}
 	if cfg != nil {
-		c.enabled = configer.Bool(cfg, configer.Path{"enabled"}, true)
 		c.secret = configer.String(cfg, configer.Path{"privateKeySecret"}, "")
 		c.peers = configer.String(cfg, configer.Path{"peers"}, "")
 		c.listen = configer.String(cfg, configer.Path{"listen"}, "")
@@ -237,7 +235,7 @@ func (c configuration) validate() error {
 }
 func (c configuration) values() map[string]any {
 	return map[string]any{
-		"enabled": c.enabled, "privateKeySecret": c.secret, "peers": c.peers, "listen": c.listen, "networks": c.networks,
+		"privateKeySecret": c.secret, "peers": c.peers, "listen": c.listen, "networks": c.networks,
 		"multicastInterfaces": c.multicastInterfaces,
 		"autoPeerEnabled":     c.autoPeerEnabled, "autoPeerSources": c.autoPeerSources, "autoPeerCountries": c.autoPeerCountries,
 		"autoPeerSchemes": c.autoPeerSchemes, "autoPeerFetchInterval": c.autoPeerFetchInterval,
@@ -249,7 +247,7 @@ func (c configuration) values() map[string]any {
 	}
 }
 func (c configuration) apply(values map[string]any) configuration {
-	for key, target := range map[string]*bool{"enabled": &c.enabled, "autoPeerEnabled": &c.autoPeerEnabled, "jumperEnabled": &c.jumperEnabled, "nodeInfoPrivacy": &c.nodeInfoPrivacy} {
+	for key, target := range map[string]*bool{"autoPeerEnabled": &c.autoPeerEnabled, "jumperEnabled": &c.jumperEnabled, "nodeInfoPrivacy": &c.nodeInfoPrivacy} {
 		if v, ok := formular.BoolValue(values[key]); ok {
 			*target = v
 		}
@@ -275,7 +273,6 @@ func (c configuration) apply(values map[string]any) configuration {
 }
 func (c configuration) block(problem string) formular.Block {
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
-		formular.CheckboxField("enabled", "Enabled", c.enabled),
 		nodekit.ConfigSecretNameField("privateKeySecret", "Identity key secret", c.secret, problem != "", problem),
 		nodekit.ConfigTextField("peers", "Peer URLs", c.peers, problem != "", problem, true),
 		nodekit.ConfigTextField("listen", "Listener URLs", c.listen, problem != "", problem, true),

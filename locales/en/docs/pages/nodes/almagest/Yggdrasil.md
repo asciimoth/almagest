@@ -18,11 +18,12 @@ Yggdrasil node.
 
 ## Settings
 
-**Enabled** starts or stops the mesh runtime. **Peer URLs** accepts persistent
-TCP or TLS peers, one URL per line, such as `tls://peer.example:443`. **Listener
-URLs** accepts local TCP or TLS listener addresses. Listeners are optional for
-outbound peers. The initial configuration does not select public peers or access
-the host network automatically.
+Use the node **On/Off** switch to start or stop the mesh runtime. The switch
+keeps ports, links, settings, and the identity key while Off. **Peer URLs**
+accepts persistent TCP or TLS peers, one URL per line, such as
+`tls://peer.example:443`. **Listener URLs** accepts local TCP or TLS listener
+addresses. Listeners are optional for outbound peers. The initial configuration
+does not select public peers or access the host network automatically.
 
 **Link-local interfaces** enables multicast discovery on the attached default
 Network. Enter a JSON array such as

@@ -21,6 +21,12 @@ const workspace = "main"
 func apply(e *e2etest.NodeE2E, id uint64, block string, values map[string]any) {
 	e.Engine.SendNodeFormularMsg(workspace, id, formular.FormApplyMessage{MessageBase: testkit.FormMessageBase(formular.MessageFormApply, id), BlockID: block, Values: values})
 }
+func setYggdrasilOn(e *e2etest.NodeE2E, id uint64, on bool) {
+	e.T.Helper()
+	if err := e.Engine.SetNodeOn(workspace, id, on); err != nil {
+		e.T.Fatal(err)
+	}
+}
 func field(e *e2etest.NodeE2E, id uint64, block, key string) string {
 	item, ok := e.MenuItem(id, block, key)
 	if !ok {
@@ -133,9 +139,9 @@ func TestYggdrasilMockNetworkLifecycle(t *testing.T) {
 					t.Fatal("rewiring changed identity")
 				}
 			}
-			apply(e, p.a, "config", map[string]any{"enabled": false})
+			setYggdrasilOn(e, p.a, false)
 			e.WaitNodeLabel(p.a, "disabled")
-			apply(e, p.a, "config", map[string]any{"enabled": true})
+			setYggdrasilOn(e, p.a, true)
 			e.WaitNodeLabel(p.a, "up")
 			p.check()
 			apply(e, p.a, "config", map[string]any{"peers": "invalid"})

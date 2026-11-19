@@ -1518,10 +1518,6 @@
     "blocks": {
       "config": {
         "items": {
-          "enabled": {
-            "label": "Lorem · Enabled",
-            "help": "Lorem · Start or stop this Yggdrasil node. Its identity stays the same when you enable it again."
-          },
           "privateKeySecret": {
             "label": "Lorem · Identity key secret",
             "help": "Lorem · Select a secret available to this node with a hexadecimal Ed25519 seed (32 bytes) or private key (64 bytes). Leave empty to create a new identity."

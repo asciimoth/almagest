@@ -69,15 +69,15 @@ func TestLinkLocalMulticastAutopeeringLifecycle(t *testing.T) {
 	firstNetwork := gonnect.DetachNetwork(source, nil, nil)
 	secondNetwork := gonnect.DetachNetwork(source, nil, nil)
 	defer func() { _ = firstNetwork.Close(); _ = secondNetwork.Close() }()
-	config := configuration{enabled: true, multicastInterfaces: `[{"regex":"^lo$","beacon":true,"listen":true}]`}
+	config := configuration{multicastInterfaces: `[{"regex":"^lo$","beacon":true,"listen":true}]`}
 	if err := config.validate(); err != nil {
 		t.Fatal(err)
 	}
 	var first, second runtimeState
 	defer first.close()
 	defer second.close()
-	a := desired{generation: 1, config: config, key: ed25519.NewKeyFromSeed(make([]byte, 32)), networks: map[string]nodekit.NetworkCloser{"default": firstNetwork}}
-	b := desired{generation: 1, config: config, key: ed25519.NewKeyFromSeed([]byte("12345678901234567890123456789012")), networks: map[string]nodekit.NetworkCloser{"default": secondNetwork}}
+	a := desired{generation: 1, on: true, config: config, key: ed25519.NewKeyFromSeed(make([]byte, 32)), networks: map[string]nodekit.NetworkCloser{"default": firstNetwork}}
+	b := desired{generation: 1, on: true, config: config, key: ed25519.NewKeyFromSeed([]byte("12345678901234567890123456789012")), networks: map[string]nodekit.NetworkCloser{"default": secondNetwork}}
 	if got := first.reconcile(a); got.state != "waiting for TUN" || first.multicast == nil {
 		t.Fatalf("first discovery did not start: %+v", got)
 	}
