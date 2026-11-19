@@ -10,6 +10,7 @@ import (
 func Classes(runtime nodekit.Runtime) []pasta.NodeClass {
 	return []pasta.NodeClass{
 		DebugErrorsWorkersClass{Runtime: runtime},
+		pulseClass{},
 		DebugKVClass{Runtime: runtime},
 		DebugLogNetworkClass{},
 		SandboxProbeClass{Runtime: runtime},

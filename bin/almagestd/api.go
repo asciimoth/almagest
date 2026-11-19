@@ -689,6 +689,19 @@ func (s *apiSession) handleEngineMessage(msg api.Message) (api.Message, error) {
 		s.engine.MoveNodes(req.Workspace, req.Positions)
 		return api.NewResponse(msg.ID, struct{}{})
 
+	case api.MethodEngineSetNodeOn:
+		req, err := decodePayload[api.SetNodeOnRequest](msg)
+		if err != nil {
+			return newRequestError(msg.ID, api.ErrorInvalidPayload, err.Error())
+		}
+		if req.On == nil {
+			return newRequestError(msg.ID, api.ErrorInvalidPayload, "on must be a boolean")
+		}
+		if err = s.engine.SetNodeOn(req.Workspace, req.ID, *req.On); err != nil {
+			return newRequestError(msg.ID, api.ErrorBadRequest, err.Error())
+		}
+		return api.NewResponse(msg.ID, struct{}{})
+
 	case api.MethodEngineSetNodeName:
 		req, err := decodePayload[api.SetNodeNameRequest](msg)
 		if err != nil {

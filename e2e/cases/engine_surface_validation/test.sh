@@ -230,6 +230,13 @@ for class in "${classes[@]}"; do
 		continue
 	fi
 	node="$(jq -er '.id' "$E2E_RUNTIME/add-${index}.json")"
+	if [[ "$class" == "almagest/DebugPulse" ]]; then
+		for on in true false; do
+			cli engine set-node-on --name "$name" --on "$on" >/dev/null
+			cli graph node --id "$node" | jq -e --argjson on "$on" '.snapshot.on == $on' >/dev/null \
+				|| fail "$class did not switch to $on"
+		done
+	fi
 	node_ids+=("$node")
 	node_classes+=("$class")
 	cli engine node-snapshot --id "$node" | jq -e --arg class "$class" \
@@ -411,7 +418,7 @@ for method in \
 	node_class_snapshot node_snapshot port_snapshot link_snapshot \
 	node_class_long_description add_node replace_node_with_placeholder add_link \
 	remove_node remove_nodes remove_nodes_by_class remove_link set_node_position \
-	move_nodes set_node_name remove_node_popup remove_node_popups \
+	move_nodes set_node_name set_node_on remove_node_popup remove_node_popups \
 	remove_node_popups_by_type copy paste send_inbox trigger_node undo redo \
 	send_node_formular_msg; do
 	expect_raw_failure "invalid-payload-${method}" "$method" '"wrong-type"'

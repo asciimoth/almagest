@@ -108,6 +108,87 @@ test("shared panel render sizes normal, placeholder, and pending nodes", () => {
     "a long label cannot widen a short title");
 });
 
+test("graph toggle widget sends the requested state and follows node updates", async () => {
+  const { context, canvas } = setup();
+  const graph = new context.LGraph();
+  const requests = [];
+  const model = { name: "Pulse", label: "off", left_ports: [], right_ports: [], position: "", class: "test/Pulse", on: false };
+  Object.assign(context, {
+    canvas, graph, computeGraphNodeSize, graphLabelHover: undefined,
+    snapshot: { nodes: {
+      1: model,
+      2: { ...model, name: "Other", on: undefined },
+      3: { ...model, name: "Placeholder", placeholder: true, on: true },
+      4: { ...model, name: "Trigger", class: "pasta/Trigger", on: true },
+    }, links: {}, ports: {} },
+    pendingNodePlacements: [], liteLinkToPasta: new Map(), PASTA_TRIGGER_CLASS: "pasta/Trigger",
+    DEFAULT_NODE_TITLE_COLOR: "#123456", localizedText: (_, fallback) => fallback,
+    selectedNodeIDs: () => [], cancelLiteGraphConnectionState() {}, updateSidekick() {}, scheduleSidekickUpdate() {},
+    typeColor: () => null, parsePosition: () => [0, 0],
+    tryBackend: (...args) => { requests.push(args); return Promise.resolve(true); },
+  });
+  runInContext(app.slice(app.indexOf("function registerLiteGraphNode()"), app.indexOf("function initGraph()")), context);
+  context.registerLiteGraphNode();
+  runInContext(app.slice(app.indexOf("function renderGraph()"), app.indexOf("function drawNodeLabel(")), context);
+  context.renderGraph();
+  const node = graph.getNodeById(1);
+  const widget = node.widgets[0];
+  assert.equal(widget.type, "pasta-toggle");
+  assert.equal(widget.value, false);
+  assert.equal(widget.options.preserveSelection, true);
+  assert.equal(graph.getNodeById(2).widgets, undefined);
+  assert.equal(graph.getNodeById(3).widgets[0].value, true);
+  assert.deepEqual(Array.from(graph.getNodeById(4).widgets, (entry) => entry.type), ["pasta-toggle", "button"]);
+  assert.ok(node.size[1] > graph.getNodeById(2).size[1], "the switch reserves a row above the label");
+
+  const drawing = [];
+  const ctx = {
+    save() {}, restore() {}, beginPath() {}, fill() {},
+    measureText(text) { return { width: text.length * 8 }; },
+    fillText(text, x, y) { drawing.push({ kind: "text", text, x, y }); },
+    roundRect(x, y, width, height) { drawing.push({ kind: "track", x, y, width, height }); },
+    arc(x, y, radius) { drawing.push({ kind: "thumb", x, y, radius }); },
+  };
+  widget.draw(ctx, node, node.size[0], 2, context.LiteGraph.NODE_WIDGET_HEIGHT);
+  assert.deepEqual(drawing.map((item) => item.kind), ["text", "track", "thumb"]);
+  assert.equal(drawing[0].text, "off");
+  assert.equal(drawing[0].x + (3 * 8 + 9 + drawing[1].width) / 2, node.size[0] / 2);
+
+  canvas.getCanvasWindow = () => ({});
+  widget.last_y = 2;
+  canvas.processNodeWidgets(node, [20, 10], { type: `${context.LiteGraph.pointerevents_method}down` });
+  canvas.processNodeWidgets(node, [20, 10], { type: `${context.LiteGraph.pointerevents_method}down` });
+  canvas.processNodeWidgets(node, [20, 10], { type: `${context.LiteGraph.pointerevents_method}up` });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][0], "setNodeOn");
+  assert.equal(requests[0][1].id, 1);
+  assert.equal(requests[0][1].on, true);
+  assert.equal(widget.value, true, "one click changes the visual state once");
+
+  context.snapshot.nodes[1] = { ...model, label: "on", on: true };
+  context.renderGraph();
+  assert.equal(graph.getNodeById(1).widgets[0].value, true);
+  const enabledWidget = graph.getNodeById(1).widgets[0];
+  enabledWidget.last_y = 2;
+  canvas.processNodeWidgets(graph.getNodeById(1), [20, 10], { type: `${context.LiteGraph.pointerevents_method}down` });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1][1].on, false);
+  assert.equal(enabledWidget.value, false);
+  context.snapshot.nodes[1] = { ...model, on: false };
+  context.renderGraph();
+  assert.equal(graph.getNodeById(1).widgets[0].value, false);
+  const failedWidget = graph.getNodeById(1).widgets[0];
+  failedWidget.last_y = 2;
+  context.tryBackend = (...args) => { requests.push(args); return Promise.resolve(null); };
+  canvas.processNodeWidgets(graph.getNodeById(1), [20, 10], { type: `${context.LiteGraph.pointerevents_method}down` });
+  assert.equal(failedWidget.value, true);
+  await Promise.resolve();
+  assert.equal(failedWidget.value, false, "a failed request restores the workspace state");
+  context.snapshot.nodes[1] = { ...model, on: undefined };
+  context.renderGraph();
+  assert.equal(graph.getNodeById(1).widgets, undefined);
+});
+
 test("daemon, web demo, and desktop entries use the shared panel graph", async () => {
   for (const entry of ["admin", "webdemo", "desktop"]) {
     const source = await readFile(new URL(`../public/build/${entry}.js`, import.meta.url), "utf8");

@@ -697,6 +697,28 @@ func TestEngineAPIDispatchCoreMethods(t *testing.T) {
 	}
 	nodeID := added.ID
 
+	for _, on := range []bool{true, false} {
+		call("set", string(api.MethodEngineSetNodeOn), api.SetNodeOnRequest{Workspace: almagest.MainWorkspace, ID: nodeID, On: &on})
+		resp := call("read", string(api.MethodEngineNodeSnapshot), api.IDRequest{Workspace: almagest.MainWorkspace, ID: nodeID})
+		state, err := api.DecodePayload[api.NodeSnapshotResponse](resp.Result)
+		if err != nil || state.Snapshot.On == nil || *state.Snapshot.On != on {
+			t.Fatalf("node snapshot = %s, error = %v, want on=%v", resp.Result, err, on)
+		}
+	}
+	for _, tc := range []struct {
+		payload any
+		code    api.ErrorCode
+	}{
+		{api.IDRequest{Workspace: almagest.MainWorkspace, ID: nodeID}, api.ErrorInvalidPayload},
+		{api.SetNodeOnRequest{Workspace: "missing", ID: nodeID, On: new(bool)}, api.ErrorBadRequest},
+		{api.SetNodeOnRequest{Workspace: almagest.MainWorkspace, ID: nodeID + 1, On: new(bool)}, api.ErrorBadRequest},
+	} {
+		resp, err := session.handleMessage(mustRequest(t, "invalid", api.SurfaceEngine, string(api.MethodEngineSetNodeOn), tc.payload))
+		if err != nil || resp.Error == nil || resp.Error.Code != tc.code {
+			t.Fatalf("invalid toggle response = %#v, error = %v", resp, err)
+		}
+	}
+
 	subscribe := call("2", string(api.MethodEngineSubscribeNotifications), api.WorkspaceRequest{Workspace: almagest.MainWorkspace})
 	sub, err := api.DecodePayload[api.SubscribeNotificationsResponse](subscribe.Result)
 	if err != nil || sub.SubscriptionID == 0 {
@@ -849,7 +871,7 @@ func (adminAPIBatchNodeClass) LongDescription() string {
 }
 
 func (adminAPIBatchNodeClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{}
+	return pasta.NodeClassParams{OnEnabled: true}
 }
 
 func (adminAPIBatchNodeClass) NewNode(configer.Config, ...*pasta.NodeClassState) (pasta.Node, error) {

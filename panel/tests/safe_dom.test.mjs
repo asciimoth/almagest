@@ -16,6 +16,7 @@ import {
   createKVValuePreview,
   createLogItem,
   createNodeNameForm,
+  syncNodeSwitch,
   createSecretTitle,
   createSecretValuePreview,
   createTLSCertPreview,
@@ -1074,4 +1075,37 @@ test("panel startup disables overlapping LiteGraph node UI", async () => {
   const compatibility = await readFile(new URL("../src/graph_canvas_compat.ts", import.meta.url), "utf8");
   assert.match(compatibility, /canvas\.processContextMenu\s*=.*=>/);
   assert.match(compatibility, /if \(pointerType === "touch" \|\| node \|\| event.button !== 2\) return;/);
+});
+
+test("the node switch precedes menu content and follows the confirmed state", () => {
+  const dom = installDOM();
+  const panel = document.querySelector("main");
+  const nameForm = panel.appendChild(createNodeNameForm("pulse"));
+  const menu = panel.appendChild(document.createElement("section"));
+  const requests = [];
+  const setOn = (on) => requests.push(on);
+  syncNodeSwitch(panel, false, setOn);
+  const label = nameForm.nextElementSibling;
+  assert.equal(label.nextElementSibling, menu);
+  assert.ok(label.matches("label.formular-field.formular-toggle-field"));
+  const input = label.querySelector('.formular-field-row > input.formular-toggle[role="switch"]');
+  assert.equal(input.labels[0].textContent, "On");
+  input.click();
+  assert.deepEqual(requests, [true]);
+  assert.equal(input.checked, false);
+  syncNodeSwitch(panel, true, setOn);
+  assert.equal(input.checked, true);
+  input.click();
+  assert.deepEqual(requests, [true, false]);
+  syncNodeSwitch(panel, undefined, setOn);
+  assert.deepEqual([...panel.children], [nameForm, menu]);
+  nameForm.elements.name.value = "unsaved name";
+  syncNodeSwitch(panel, false, setOn);
+  syncNodeSwitch(panel, true, setOn);
+  assert.equal(panel.querySelectorAll('[role="switch"]').length, 1);
+  assert.equal(nameForm.nextElementSibling.querySelector("input").checked, true);
+  assert.equal(nameForm.elements.name.value, "unsaved name");
+  assert.equal(menu.previousElementSibling, nameForm.nextElementSibling);
+  assert.deepEqual(requests, [true, false]);
+  dom.window.close();
 });

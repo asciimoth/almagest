@@ -1165,6 +1165,28 @@ func TestRunEngineSetNodeNameResolvesNameWithNewName(t *testing.T) {
 	}
 }
 
+func TestRunEngineSetNodeOnSendsFalse(t *testing.T) {
+	ft := &fakeTransport{reads: []api.Message{mustResponse(t, "1", struct{}{})}}
+	var stdout, stderr bytes.Buffer
+
+	err := run(context.Background(), []string{"engine", "set-node-on", "--id", "42", "--on", "false"}, nil, &stdout, &stderr, func(context.Context, endpoint) (apiTransport, error) {
+		return ft, nil
+	})
+	if err != nil {
+		t.Fatalf("run failed: %v\nstderr: %s", err, stderr.String())
+	}
+	if len(ft.writes) != 1 {
+		t.Fatalf("writes = %d, want mutation only", len(ft.writes))
+	}
+	req, err := api.DecodePayload[api.SetNodeOnRequest](ft.writes[0].Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.ID != 42 || req.On == nil || *req.On || ft.writes[0].Method != "set_node_on" {
+		t.Fatalf("payload = %#v, want ID 42 switched off", req)
+	}
+}
+
 func TestRunEngineSetNodeNameKeepsIDNameForm(t *testing.T) {
 	ft := &fakeTransport{reads: []api.Message{mustResponse(t, "1", struct{}{})}}
 	var stdout, stderr bytes.Buffer

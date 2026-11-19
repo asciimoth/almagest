@@ -37,6 +37,7 @@ const (
 	MethodEngineRemoveLink                 EngineMethod = "remove_link"
 	MethodEngineSetNodePosition            EngineMethod = "set_node_position"
 	MethodEngineMoveNodes                  EngineMethod = "move_nodes"
+	MethodEngineSetNodeOn                  EngineMethod = "set_node_on"
 	MethodEngineSetNodeName                EngineMethod = "set_node_name"
 	MethodEngineRemoveNodePopup            EngineMethod = "remove_node_popup"
 	MethodEngineRemoveNodePopups           EngineMethod = "remove_node_popups"
@@ -75,6 +76,7 @@ func EngineMethods() []string {
 		string(MethodEngineRemoveLink),
 		string(MethodEngineSetNodePosition),
 		string(MethodEngineMoveNodes),
+		string(MethodEngineSetNodeOn),
 		string(MethodEngineSetNodeName),
 		string(MethodEngineRemoveNodePopup),
 		string(MethodEngineRemoveNodePopups),
@@ -100,6 +102,7 @@ func IsEngineMutation(method string) bool {
 		MethodEngineRemoveLink,
 		MethodEngineSetNodePosition,
 		MethodEngineMoveNodes,
+		MethodEngineSetNodeOn,
 		MethodEngineSetNodeName,
 		MethodEngineRemoveNodePopup,
 		MethodEngineRemoveNodePopups,
@@ -180,6 +183,13 @@ type SetNodePositionRequest struct {
 type MoveNodesRequest struct {
 	Workspace string            `json:"workspace"`
 	Positions map[uint64]string `json:"positions"`
+}
+
+// SetNodeOnRequest sets an explicit position. On is required, including when false.
+type SetNodeOnRequest struct {
+	Workspace string `json:"workspace"`
+	ID        uint64 `json:"id"`
+	On        *bool  `json:"on"`
 }
 
 type SetNodeNameRequest struct {

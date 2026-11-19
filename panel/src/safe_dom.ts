@@ -228,6 +228,39 @@ function createClassPreviewPort(port: ClassPreviewPort, side: "left" | "right"):
   return row;
 }
 
+// Keep the switch outside the Formular subtree so live updates preserve menu edits.
+export function syncNodeSwitch(panel: HTMLElement, on: boolean | undefined, setOn: (on: boolean) => void): void {
+  let label = panel.querySelector<HTMLLabelElement>("[data-node-switch]");
+  if (on === undefined) {
+    label?.remove();
+    return;
+  }
+  if (!label) {
+    const nameForm = panel.querySelector("[data-node-name-form]");
+    if (!nameForm) return;
+    label = document.createElement("label");
+    label.className = "formular-field formular-toggle-field";
+    label.dataset.nodeSwitch = "";
+    const caption = textElement("span", t("node.switch.label", "On"), "formular-field-label");
+    const row = document.createElement("span");
+    row.className = "formular-field-row";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.className = "formular-toggle";
+    input.setAttribute("role", "switch");
+    input.addEventListener("change", () => {
+      const requested = input.checked;
+      // The snapshot is authoritative even if the request fails.
+      input.checked = !requested;
+      setOn(requested);
+    });
+    row.append(input);
+    label.append(caption, row);
+    nameForm.after(label);
+  }
+  label.querySelector("input")!.checked = on;
+}
+
 export function createNodeNameForm(name: string): HTMLFormElement {
   const form = document.createElement("form");
   form.className = "node-name-form";

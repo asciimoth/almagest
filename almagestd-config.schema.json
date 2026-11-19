@@ -166,6 +166,10 @@
           "$ref": "#/$defs/typeName",
           "description": "Workspace-owned primary type override. Omitted when it equals the class default and has no retained HuJSON comment."
         },
+        "On": {
+          "type": "boolean",
+          "description": "Stored switch position for a node with an enabled toggle."
+        },
         "Pos": {
           "type": "string",
           "description": "Workspace-owned opaque node position string used by the UI/workspace."

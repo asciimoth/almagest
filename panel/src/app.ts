@@ -51,6 +51,7 @@ import {
   createKVValuePreview,
   createLogItem,
   createNodeNameForm,
+  syncNodeSwitch,
   createSecretTitle,
   createSecretValuePreview,
   createTLSCertPreview,
@@ -436,6 +437,7 @@ type BackendResultMap = {
   removeLink: unknown;
   setNodePosition: unknown;
   moveNodes: unknown;
+  setNodeOn: boolean;
   setNodeName: boolean;
   removeNodePopup: unknown;
   removeNodePopups: unknown;
@@ -1365,6 +1367,9 @@ async function backend(method: BackendMethod, params: Record<string, unknown> = 
       return request("engine", "set_node_position", { workspace: "main", id: params.id, position: params.position });
     case "moveNodes":
       return request("engine", "move_nodes", { workspace: "main", positions: params.positions });
+    case "setNodeOn":
+      await request("engine", "set_node_on", { workspace: "main", id: params.id, on: params.on });
+      return true;
     case "setNodeName":
       await request("engine", "set_node_name", { workspace: "main", id: params.id, name: params.name });
       return true;
@@ -2061,6 +2066,57 @@ function fitLabelInNode(node: any, snapshot: NodeSnapshot): void {
 }
 
 function addNodeWidgets(node: any, id: number, nodeSnapshot: NodeSnapshot): void {
+  if (nodeSnapshot.on !== undefined) {
+    const currentOn = nodeSnapshot.on;
+    let pending = false;
+    const widget = {
+      type: "pasta-toggle",
+      name: localizedText("node.switch.label", "On"),
+      value: currentOn,
+      options: { preserveSelection: true },
+      draw(ctx: CanvasRenderingContext2D, _node: unknown, width: number, y: number, height: number): void {
+        const text = widget.value
+          ? localizedText("node.switch.on", "on")
+          : localizedText("node.switch.off", "off");
+        const trackWidth = 38;
+        const trackHeight = 20;
+        const gap = 9;
+        ctx.save();
+        ctx.font = "12px Arial";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const textWidth = ctx.measureText(text).width;
+        const left = (width - textWidth - gap - trackWidth) / 2;
+        const middle = y + height / 2;
+        ctx.fillStyle = "#cdd6f4";
+        ctx.fillText(text, left, middle);
+        const trackX = left + textWidth + gap;
+        ctx.fillStyle = widget.value ? "#89b4fa" : "#45475a";
+        ctx.beginPath();
+        ctx.roundRect(trackX, middle - trackHeight / 2, trackWidth, trackHeight, trackHeight / 2);
+        ctx.fill();
+        ctx.fillStyle = widget.value ? "#11111b" : "#cdd6f4";
+        ctx.beginPath();
+        ctx.arc(trackX + (widget.value ? trackWidth - 10 : 10), middle, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+      mouse(event: MouseEvent): boolean {
+        if (event.type !== `${LiteGraph.pointerevents_method}down` || pending) return false;
+        pending = true;
+        widget.value = !currentOn;
+        void tryBackend("setNodeOn", { id, on: widget.value }).then((result) => {
+          if (result === null && node.graph) {
+            widget.value = currentOn;
+            pending = false;
+            node.setDirtyCanvas(true, true);
+          }
+        });
+        return true;
+      },
+    };
+    node.addCustomWidget(widget);
+  }
   if (nodeSnapshot.class !== PASTA_TRIGGER_CLASS || nodeSnapshot.placeholder) return;
   node.addWidget("button", localizedText("node.trigger", "Trigger"), null, () => {
     void tryBackend("triggerNode", { id });
@@ -2284,8 +2340,15 @@ function currentSelectedNodeIDs(): number[] {
 
 function updateSidekick(): void {
   const ids = currentSelectedNodeIDs();
-  if (ids.length === 1) renderNodePanel(ids[0]!);
-  else renderClassPanel(ids.length);
+  if (ids.length !== 1) {
+    renderClassPanel(ids.length);
+    return;
+  }
+  const id = ids[0]!;
+  renderNodePanel(id);
+  syncNodeSwitch(el.sidekick, snapshot.nodes[String(id)]?.on, (on) => {
+    void tryBackend("setNodeOn", { id, on });
+  });
 }
 
 function scheduleSidekickUpdate(): void {

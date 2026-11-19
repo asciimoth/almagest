@@ -31,6 +31,26 @@ almagest-cli log watch
 Command names and output are not a stable scripting API during pre-alpha
 development. Check command help on the installed version.
 
+## Switch a node on or off
+
+If a node supports a switch, the **On** control appears on the graph node above
+its label and below the node name in its side menu. From the CLI, use the node
+name or ID.
+
+```sh
+almagest-cli engine set-node-on --name pulse --on true
+almagest-cli engine set-node-on --id 12 --on false
+```
+
+The engine API method `set_node_on` takes `workspace`, `id`, and a required
+boolean `on`. Node snapshots and updates include `on` while the switch is
+enabled. Repeating the same value has no effect. For a node with a disabled
+switch, Pasta stores the requested value for use if the node enables its switch.
+
+With debug nodes enabled, add `almagest/DebugPulse` and connect its Trigger
+output to a trigger input. Switch it on to send a pulse immediately and once per
+second. Switch it off to stop. Its graph label shows the pulse count.
+
 ## Run a configuration from standard input
 
 `almagestd` can also work as a foreground, configuration-driven command-line

@@ -19,6 +19,8 @@ export type NodePopup = {
 };
 
 export type NodeSnapshot = {
+  /** Absent when the node does not expose its switch. */
+  on?: boolean;
   class: string;
   name: string;
   primary_type: string;
@@ -449,6 +451,7 @@ function parseNodeClassPortSnapshot(input: unknown): NodeClassSnapshot["initial_
 
 function parseNodeSnapshot(input: unknown): NodeSnapshot | null {
   if (!isRecord(input)) return null;
+  if (input.on !== undefined && typeof input.on !== "boolean") return null;
   const leftPorts = parseIDArray(input.left_ports);
   const rightPorts = parseIDArray(input.right_ports);
   if (typeof input.class !== "string"
@@ -464,6 +467,7 @@ function parseNodeSnapshot(input: unknown): NodeSnapshot | null {
   const popups = parseNodePopups(input.popups);
   if (popups === undefined && input.popups !== undefined) return null;
   return {
+    ...(input.on === undefined ? {} : { on: input.on }),
     class: input.class,
     name: input.name,
     primary_type: input.primary_type,

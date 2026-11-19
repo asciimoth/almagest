@@ -62,6 +62,13 @@ function graphSnapshot(overrides = {}) {
   };
 }
 
+test("node snapshots preserve on, off, and absence of the switch", () => {
+  const parse = (fields) => parseWorkspaceSnapshot(graphSnapshot({ nodes: { 10: { ...node, ...fields } } }));
+  for (const on of [true, false]) assert.equal(parse({ on }).nodes[10].on, on);
+  assert.equal(Object.hasOwn(parse({}).nodes[10], "on"), false);
+  assert.equal(parse({ on: "false" }), null);
+});
+
 test("engine notification decoder validates nested graph data", () => {
   const hostileText = '<img src=x onerror="globalThis.__xss = true">';
   const event = parseEngineNotificationEvent({
@@ -321,4 +328,41 @@ test("clipboard helpers validate and place pasted nodes around target", () => {
   const positioned = JSON.parse(positionClipboardAt(data, [200, 300]));
   assert.equal(positioned.nodes[0].position, JSON.stringify({ x: 180, y: 280 }));
   assert.equal(positioned.nodes[1].position, JSON.stringify({ x: 220, y: 320 }));
+});
+
+test("live notifications replace a node's switch state across its lifecycle", () => {
+  let snapshot = emptySnapshot();
+  function receive(workspace_notification) {
+    const event = parseEngineNotificationEvent({
+      subscription_id: 1,
+      notification: { kind: "workspace", workspace_id: "main", workspace_notification },
+    });
+    assert.ok(event);
+    snapshot = applyNotification(snapshot, event.notification.workspace_notification);
+  }
+  receive({ kind: "node_added", id: 10, node: { ...node, on: false } });
+  assert.equal(snapshot.nodes[10].on, false);
+  receive({ kind: "node_updated", id: 10, node: { ...node, on: true } });
+  assert.equal(snapshot.nodes[10].on, true);
+  receive({ kind: "nodes_updated", nodes: { 10: node, 20: { ...node, on: false } } });
+  assert.equal(Object.hasOwn(snapshot.nodes[10], "on"), false);
+  assert.equal(snapshot.nodes[20].on, false);
+  receive({ kind: "node_removed", id: 20 });
+  assert.equal(snapshot.nodes[20], undefined);
+  receive({ kind: "workspace_snapshot", snapshot: graphSnapshot({ nodes: { 10: { ...node, on: false } } }) });
+  assert.equal(snapshot.nodes[10].on, false);
+});
+
+test("an invalid switch value rejects the whole live update", () => {
+  for (const on of [null, 0, "true"]) {
+    for (const update of [
+      { kind: "node_updated", id: 10, node: { ...node, on } },
+      { kind: "nodes_updated", nodes: { 10: { ...node, on: true }, 20: { ...node, on } } },
+    ]) {
+      assert.equal(parseEngineNotificationEvent({
+        subscription_id: 1,
+        notification: { kind: "workspace", workspace_id: "main", workspace_notification: update },
+      }), null);
+    }
+  }
 });

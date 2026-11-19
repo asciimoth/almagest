@@ -359,6 +359,25 @@ func runEngine(ctx context.Context, c *client, args []string, stdin io.Reader, s
 		}
 		payload := api.SetNodePositionRequest{Workspace: *workspace, ID: nodeID, Position: *position}
 		return requestPretty(ctx, c, api.SurfaceEngine, string(api.MethodEngineSetNodePosition), payload, stdout)
+	case "set-node-on":
+		fs := commandFlagSet("engine set-node-on", stderr)
+		workspace := fs.String("workspace", "main", "workspace name")
+		id := fs.Uint64("id", 0, "node ID")
+		name := fs.String("name", "", "node name")
+		on := fs.String("on", "", "required switch position (true or false)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		nodeID, err := resolveNodeSelector(ctx, c, *workspace, nodeSelectorFromFlags(fs, *id, 0, *name, false))
+		if err != nil {
+			return err
+		}
+		if *on != "true" && *on != "false" {
+			return fmt.Errorf("--on must be true or false")
+		}
+		value := *on == "true"
+		payload := api.SetNodeOnRequest{Workspace: *workspace, ID: nodeID, On: &value}
+		return requestPretty(ctx, c, api.SurfaceEngine, string(api.MethodEngineSetNodeOn), payload, stdout)
 	case "set-node-name":
 		fs := commandFlagSet("engine set-node-name", stderr)
 		workspace := fs.String("workspace", "main", "workspace name")
@@ -841,7 +860,7 @@ Snapshot commands:
 
 Mutation commands:
   add-node, replace-node-with-placeholder, add-link, remove-node, remove-nodes
-  remove-nodes-by-class, remove-link, set-node-position, set-node-name
+  remove-nodes-by-class, remove-link, set-node-position, set-node-name, set-node-on (--on true|false)
   remove-node-popup, remove-node-popups, remove-node-popups-by-type
   copy, paste, send-inbox, undo, redo, send-node-formular-msg
 

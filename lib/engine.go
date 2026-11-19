@@ -327,6 +327,8 @@ type PastaAPI interface {
 	// callbacks have returned. It does not wait for asynchronous work that a
 	// receiver starts. Do not call it from a workspace callback.
 	SendInboxesAndWait(workspace string, messages []pasta.InboxMessage) bool
+	// SetNodeOn stores the requested switch position and runs the Pasta toggle callback when enabled.
+	SetNodeOn(workspace string, id uint64, on bool) error
 	// Trigger invokes a node's explicit OnTrigger callback.
 	Trigger(workspace string, id uint64) error
 	TriggerLocked(workspace string, id uint64) error
@@ -992,6 +994,13 @@ func (e *engine) SendInboxesAndWait(workspace string, messages []pasta.InboxMess
 	case <-e.ctx.Done():
 		return false
 	}
+}
+
+func (e *engine) SetNodeOn(workspace string, id uint64, on bool) error {
+	if workspace != MainWorkspace {
+		return ErrNoWorkspace
+	}
+	return e.mainWorkspace.SetNodeOn(id, on)
 }
 
 func (e *engine) Trigger(workspace string, id uint64) error {

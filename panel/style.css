@@ -1649,6 +1649,10 @@ h1 {
   color: var(--text);
 }
 
+[data-node-switch] {
+  margin-bottom: 12px;
+}
+
 .node-name-form {
   display: grid;
   gap: 6px;

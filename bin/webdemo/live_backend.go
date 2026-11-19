@@ -349,6 +349,18 @@ func (b *Backend) handleEngine(msg api.Message) (api.Message, error) { //nolint:
 		}
 		b.engine.MoveNodes(req.Workspace, req.Positions)
 		return b.engineMutationResponse(msg.ID, struct{}{})
+	case api.MethodEngineSetNodeOn:
+		req, err := payload[api.SetNodeOnRequest](msg)
+		if err != nil {
+			return invalidPayload(msg.ID, err)
+		}
+		if req.On == nil {
+			return requestError(msg.ID, api.ErrorInvalidPayload, "on must be a boolean")
+		}
+		if err = b.engine.SetNodeOn(req.Workspace, req.ID, *req.On); err != nil {
+			return requestError(msg.ID, api.ErrorBadRequest, err.Error())
+		}
+		return b.engineMutationResponse(msg.ID, struct{}{})
 	case api.MethodEngineSetNodeName:
 		req, err := payload[api.SetNodeNameRequest](msg)
 		if err != nil {
