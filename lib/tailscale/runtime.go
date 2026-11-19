@@ -40,6 +40,7 @@ func (n *tailscaleNode) scheduleReconcile() {
 
 	req := tailscaleRuntimeRequest{
 		generation: generation,
+		on:         n.on,
 		config:     n.config,
 		controller: n.controller,
 		network:    n.network,
@@ -55,6 +56,9 @@ func (n *tailscaleNode) scheduleReconcile() {
 		}
 	}); err != nil {
 		cancel()
+		// Release the active client even when the worker quota is exhausted.
+		req.on = false
+		go func() { _, _ = n.reconcile(req) }()
 		n.pending = false
 		n.runtimeError = "start runtime worker: " + err.Error()
 	}
@@ -84,9 +88,9 @@ func (n *tailscaleNode) reconcile(req tailscaleRuntimeRequest) (tailscaleRuntime
 	result := tailscaleRuntimeResult{generation: req.generation, done: req.ctx.Done()}
 	controllerReady := wireguardnodes.WGCtrlIsReady(req.controller)
 	networkReady := nodekit.NetworkIsReady(req.network)
-	if !req.config.enabled || !controllerReady || !networkReady || req.tlsErr != "" {
+	if !req.on || !controllerReady || !networkReady || req.tlsErr != "" {
 		n.closeRuntimeLocked(req.controller)
-		if req.tlsErr != "" && req.config.enabled && controllerReady && networkReady {
+		if req.tlsErr != "" && req.on && controllerReady && networkReady {
 			result.err = errors.New("TLS config: " + req.tlsErr)
 		}
 		return result, true
@@ -222,7 +226,7 @@ func (n *tailscaleNode) closeRuntimeLocked(nextController wireguardnodes.WGCtrlA
 	controller := n.runtimeController
 	n.runtimeUnsubscribe = nil
 	n.runtimeClient = nil
-	n.runtimeController = nil
+	n.runtimeController = nextController
 	n.runtimeID = 0
 	if unsubscribe != nil {
 		unsubscribe()

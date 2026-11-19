@@ -36,8 +36,8 @@ func TestReconcileUsesControlNetworkAndWireGuardDefaultUDPForDirectPeers(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	result, send := node.reconcile(tailscaleRuntimeRequest{
 		generation: 1,
+		on:         true,
 		config: tailscaleConfig{
-			enabled:      true,
 			controlURL:   "https://control.example.test",
 			hostname:     "alpha",
 			confirmPeers: true,
@@ -218,6 +218,7 @@ func TestTailscaleStateWaitsForCurrentWireGuardConfig(t *testing.T) {
 	t.Cleanup(func() { _ = network.Close() })
 
 	node := &tailscaleNode{
+		on:              true,
 		config:          defaultTailscaleConfig(),
 		ctrlLink:        1,
 		netLink:         2,
@@ -477,4 +478,50 @@ func eventuallyTailscale(t *testing.T, check func() bool, message string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", message)
+}
+
+// lateStartingClient simulates a successful Start reply after Off cancels it.
+type lateStartingClient struct {
+	*tailscaleTestClient
+	started chan struct{}
+}
+
+func (c *lateStartingClient) Start(ctx context.Context) error {
+	close(c.started)
+	<-ctx.Done()
+	return nil
+}
+
+func TestTailscaleOffDuringStart(t *testing.T) {
+	client := &lateStartingClient{newTailscaleTestClient(wgotailscale.Snapshot{}), make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	controller := wgdevice.DetachDevice(tailscaleTestDevice(t))
+	network := gonnect.DetachNetwork(gonnect.NewLoopbackNetwork(), nil, nil)
+	defer func() { _ = network.Close() }()
+	node := &tailscaleNode{cache: &tailscaleCache{}, cancelRun: cancel, newClient: func(gonnect.Network, wgdevice.DeviceAPI, wgotailscale.Options) (Client, error) {
+		return client, nil
+	}}
+	defer node.stopRuntime()
+	done := make(chan bool, 1)
+	go func() {
+		_, publish := node.reconcile(tailscaleRuntimeRequest{on: true, controller: controller, network: network, nodeName: "alpha", ctx: ctx})
+		done <- publish
+	}()
+	select {
+	case <-client.started:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("client did not start")
+	}
+	node.generation.Add(1)
+	node.cancelCurrentRun()
+	select {
+	case publish := <-done:
+		if publish || !client.isClosed() || node.runtimeID != 0 {
+			t.Fatal("late Start installed or published a cancelled client")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client did not stop after cancellation")
+	}
 }

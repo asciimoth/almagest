@@ -62,7 +62,7 @@ func (TailscaleCtrlClass) LongDescription() string {
 	return "Connects an attached WireGuard device to a Tailscale control plane."
 }
 func (TailscaleCtrlClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: wireguardnodes.TypeWGCtrl, InitialPorts: []pasta.Port{
+	return pasta.NodeClassParams{On: true, OnEnabled: true, PrimaryType: wireguardnodes.TypeWGCtrl, InitialPorts: []pasta.Port{
 		dnsnodes.DNSPort("left", "DNS"),
 		wireguardnodes.WGCtrlPort("right", "WireGuard"),
 		nodekit.NetworkPort("right", "Network"),
@@ -70,7 +70,22 @@ func (TailscaleCtrlClass) DefaultNodeParams() pasta.NodeClassParams {
 	}}
 }
 
-func (c TailscaleCtrlClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
+func (c TailscaleCtrlClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClassState) (pasta.Node, error) {
+	// Older workspaces stored the menu checkbox under "enabled". Prefer the
+	// native switch when both keys exist, including an explicit Off.
+	if len(previous) > 0 && previous[0] != nil {
+		state := previous[0]
+		if !state.OnEnabled {
+			state.On, state.OnEnabled = true, true
+		}
+		if cfg != nil {
+			if on, ok := configer.BoolAt(cfg, configer.Path{"On"}); ok {
+				state.On = on
+			} else {
+				state.On = configer.Bool(cfg, configer.Path{fieldEnabled}, state.On)
+			}
+		}
+	}
 	newClient := c.NewClient
 	if newClient == nil {
 		newClient = func(network gonnect.Network, api wgdevice.DeviceAPI, options wgotailscale.Options) (Client, error) {
@@ -100,6 +115,7 @@ func (c TailscaleCtrlClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassSt
 type tailscaleNode struct {
 	nodekit.Base
 
+	on       bool
 	nodeName string
 	secrets  storage.SecretsStorage
 	kv       storage.KVManager
@@ -161,6 +177,7 @@ type tailscaleControllerClosed struct {
 
 type tailscaleRuntimeRequest struct {
 	generation uint64
+	on         bool
 	config     tailscaleConfig
 	controller wireguardnodes.WGCtrlAPI
 	network    nodekit.NetworkCloser
@@ -238,6 +255,12 @@ func (n *tailscaleNode) OnReady() error {
 	}
 	n.sendDNSAll()
 	n.sendFirewallAll()
+	return nil
+}
+
+// OnToggle reconciles the client with the current switch and graph inputs.
+func (n *tailscaleNode) OnToggle(on bool) error {
+	n.on = on
 	n.scheduleReconcile()
 	return nil
 }
@@ -398,7 +421,6 @@ func (n *tailscaleNode) OnSave(cfg configer.Config) error {
 		return err
 	}
 	return nodekit.SetConfigMap(cfg, map[string]any{
-		fieldEnabled:             n.config.enabled,
 		fieldControlURL:          n.config.controlURL,
 		fieldHostname:            n.config.hostname,
 		fieldAuthKeySecret:       n.config.authKeySecret,

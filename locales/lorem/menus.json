@@ -823,10 +823,6 @@
       },
       "config": {
         "items": {
-          "enabled": {
-            "label": "Lorem · Enabled",
-            "help": "Lorem · Connect to the control server and manage this node's Tailscale peers on the attached WireGuard node."
-          },
           "controlURL": {
             "label": "Lorem · Control URL",
             "help": "Lorem · Tailscale or Headscale coordination server URL. HTTP is only for trusted test networks."

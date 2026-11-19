@@ -9,7 +9,7 @@
 				"WireGuard -> [WireGuard A] WGCtrl",
 				"Network -> [Control Network A] Network"
 			],
-			"enabled": true,
+			"On": true,
 			"controlURL": "https://headscale.e2e.internal:18090",
 			"tlsConfig": "headscale",
 			"hostname": "alpha",

@@ -6,6 +6,10 @@ peers and relay path that it manages, so
 [WireGuard](@docs/node/almagest/WireGuard) peers from other sources can use the
 same device.
 
+The node starts On by default. Switch it Off to disconnect from the control
+server and withdraw its WireGuard configuration. Switch it On to reconnect with
+the current links and settings.
+
 ## Connections
 
 Connect [WireGuard](@port/right/WireGuard) to the control input. TailscaleCtrl

@@ -10,7 +10,7 @@
 				"Network -> [Control Network B] Network",
 				"Firewall -> [Tailnet Firewall B] Config"
 			],
-			"enabled": true,
+			"On": true,
 			"controlURL": "https://headscale.e2e.internal:18090",
 			"tlsConfig": "headscale",
 			"hostname": "beta",

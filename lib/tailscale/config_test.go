@@ -105,7 +105,7 @@ func TestTailscaleConfigDefaultsNormalizeAndValidate(t *testing.T) {
 		fieldConfirmPeers: true,
 		fieldListenPort:   65535,
 	}))
-	if !config.enabled || !config.confirmPeers || config.controlURL != "https://headscale.example.test" || config.hostname != "test-node" {
+	if !config.confirmPeers || config.controlURL != "https://headscale.example.test" || config.hostname != "test-node" {
 		t.Fatalf("normalized config = %#v", config)
 	}
 	if err := validateTailscaleConfig(config); err != nil {
@@ -159,6 +159,11 @@ func TestTailscalePeerConfirmationMenuControlsAndVisibility(t *testing.T) {
 	}
 	node := &tailscaleNode{config: defaultTailscaleConfig(), snapshot: wgotailscale.Snapshot{Peers: peers}}
 	configBlock := node.configBlock()
+	for _, item := range configBlock.Items {
+		if item.ID == fieldEnabled {
+			t.Fatal("config still contains the legacy switch")
+		}
+	}
 	confirmToggle := tailscaleTestBlockItem(t, configBlock, fieldConfirmPeers)
 	if enabled, ok := formular.BoolValue(confirmToggle.Value); !ok || enabled {
 		t.Fatalf("peer confirmation toggle = %#v, want false", confirmToggle.Value)
@@ -309,11 +314,11 @@ func TestTailscaleNodeConfigCommitBranches(t *testing.T) {
 	if node.formError != "" {
 		t.Fatalf("unchanged config form error = %q", node.formError)
 	}
-	if err := node.commitConfig(map[string]any{fieldEnabled: false}); err != nil {
+	if err := node.commitConfig(map[string]any{fieldEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if node.config.enabled {
-		t.Fatal("enabled config did not change")
+	if node.on {
+		t.Fatal("legacy menu field switched the node on")
 	}
 	menuID := pasta.NodeMenuID(node.ID)
 	_ = node.OnFormularMsg(formular.FormApplyMessage{MessageBase: formular.MessageBase{MenuID: "wrong"}, BlockID: "config"})

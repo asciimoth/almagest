@@ -26,7 +26,6 @@ const (
 )
 
 type tailscaleConfig struct {
-	enabled          bool
 	controlURL       string
 	hostname         string
 	authKeySecret    string
@@ -41,7 +40,6 @@ type tailscaleConfig struct {
 
 func defaultTailscaleConfig() tailscaleConfig {
 	return tailscaleConfig{
-		enabled:    true,
 		controlURL: wgotailscale.DefaultControlURL,
 	}
 }
@@ -51,7 +49,6 @@ func readTailscaleConfig(cfg configer.Config) tailscaleConfig {
 	if cfg == nil {
 		return out
 	}
-	out.enabled = configer.Bool(cfg, configer.Path{fieldEnabled}, out.enabled)
 	out.controlURL = configer.String(cfg, configer.Path{fieldControlURL}, out.controlURL)
 	out.hostname = configer.String(cfg, configer.Path{fieldHostname}, "")
 	out.authKeySecret = configer.String(cfg, configer.Path{fieldAuthKeySecret}, "")
@@ -75,9 +72,6 @@ func (c *tailscaleConfig) normalize() {
 }
 
 func applyTailscaleConfigValues(c *tailscaleConfig, values map[string]any) {
-	if value, ok := formular.BoolValue(values[fieldEnabled]); ok {
-		c.enabled = value
-	}
 	if value, ok := formular.StringValue(values[fieldControlURL]); ok {
 		c.controlURL = value
 	}

@@ -887,10 +887,6 @@
       },
       "config": {
         "items": {
-          "enabled": {
-            "label": "Enabled",
-            "help": "Connect to the control server and manage this node's Tailscale peers on the attached WireGuard node."
-          },
           "controlURL": {
             "label": "Control URL",
             "help": "Tailscale or Headscale coordination server URL. HTTP is only for trusted test networks."

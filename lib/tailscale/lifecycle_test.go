@@ -43,6 +43,7 @@ func TestTailscaleLinksAttachDetachReattach(t *testing.T) {
 		configer.NewMemory(map[string]any{
 			"tailscale": map[string]any{
 				"Class":         NodeTypeTailscaleCtrl,
+				"On":            false,
 				fieldControlURL: "https://control.example.test",
 				fieldHostname:   "alpha",
 			},
@@ -91,6 +92,18 @@ func TestTailscaleLinksAttachDetachReattach(t *testing.T) {
 	}
 	w.EmitEvent(wgPeerID, firstWGLink, wireguardnodes.WGCtrlPayload{API: firstController})
 	w.EmitEvent(networkPeerID, firstNetworkLink, nodekit.NetworkPayload{Network: firstNetwork})
+	// Restore Off with both inputs attached. The first On must use those inputs.
+	if factory.count() != 0 {
+		t.Fatal("started a client while Off")
+	}
+	setOn := func(on bool) {
+		t.Helper()
+		if err := w.SetNodeOn(node.ID, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setOn(true)
+	setOn(true)
 	eventuallyTailscale(t, func() bool { return factory.count() == 1 }, "first Tailscale client")
 	eventuallyTailscale(t, func() bool {
 		snapshot, ok := w.NodeSnapshot(node.ID)
@@ -160,6 +173,53 @@ func TestTailscaleLinksAttachDetachReattach(t *testing.T) {
 	if secondCall.options.TransportID != firstCall.options.TransportID {
 		t.Fatalf("transport ID changed across reattach: %q then %q", firstCall.options.TransportID, secondCall.options.TransportID)
 	}
+	eventuallyTailscale(t, func() bool {
+		snap, _ := w.NodeSnapshot(node.ID)
+		return len(snap.Popups) == 1
+	}, "replacement authentication popup")
+	w.Lock()
+	oldID := node.activeRuntimeID
+	w.Unlock()
+	setOn(false)
+	setOn(false)
+	eventuallyTailscale(t, func() bool { return factory.client(1).isClosed() }, "Off closes client")
+	w.SendInbox(pasta.InboxMessage{ReceiverNode: node.ID, Payload: tailscaleRuntimeEvent{
+		runtimeID: oldID, snapshot: factory.snapshot,
+	}})
+	w.SendNodeFormularMsg(node.ID, formular.FormApplyMessage{
+		MessageBase: formular.MessageBase{MenuID: pasta.NodeMenuID(node.ID)},
+		BlockID:     "config", Values: map[string]any{fieldHostname: "beta", fieldEnabled: true},
+	})
+	snap, _ := w.NodeSnapshot(node.ID)
+	if snap.Label != "disabled" || len(snap.Popups) != 0 || factory.count() != 2 {
+		t.Fatalf("Off after stale event and config edit: label=%q popups=%d clients=%d", snap.Label, len(snap.Popups), factory.count())
+	}
+	setOn(true)
+	eventuallyTailscale(t, func() bool { return factory.count() == 3 }, "reconnect")
+	if call := factory.clientCall(t, 2); call.options.Hostname != "beta" || call.controller != secondController || call.options.TransportID != secondCall.options.TransportID {
+		t.Fatal("restart did not use the edited hostname, attached controller and saved identity")
+	}
+
+	// Delay reconciliation so the second On supersedes the Off worker.
+	node.runtimeMu.Lock()
+	err = w.SetNodeOn(node.ID, false)
+	if err == nil {
+		err = w.SetNodeOn(node.ID, true)
+	}
+	node.runtimeMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventuallyTailscale(t, func() bool { return factory.count() == 4 && factory.client(2).isClosed() }, "rapid switch replaces client")
+
+	eventuallyTailscale(t, func() bool {
+		snap, _ := w.NodeSnapshot(node.ID)
+		return len(snap.Popups) == 1
+	}, "last client active")
+	runtime.spawner.reject.Store(true)
+	setOn(false)
+	eventuallyTailscale(t, func() bool { return factory.client(3).isClosed() }, "shutdown when a worker cannot start")
+
 }
 
 func TestTailscaleDNSAndFirewallOutputLinksDetachAndReattach(t *testing.T) {
@@ -367,9 +427,15 @@ func (r *tailscaleLifecycleRuntime) WorkerSpawner(uint64) nodekit.WorkerSpawner 
 }
 func (*tailscaleLifecycleRuntime) ObserveNodeSnapshot(uint64, pasta.NodeSnapshot) {}
 
-type tailscaleTestSpawner struct{ next atomic.Uint64 }
+type tailscaleTestSpawner struct {
+	next   atomic.Uint64
+	reject atomic.Bool
+}
 
 func (s *tailscaleTestSpawner) Spawn(worker func(), _ string) (uint64, error) {
+	if s.reject.Load() {
+		return 0, nodekit.ErrWorkerSpawnerUnavailable
+	}
 	id := s.next.Add(1)
 	go worker()
 	return id, nil
@@ -392,4 +458,50 @@ func (f *tailscaleTestClientFactory) clientCall(t *testing.T, index int) tailsca
 		t.Fatalf("client call index %d out of %d", index, len(f.calls))
 	}
 	return f.calls[index]
+}
+
+// Restore through Pasta so the test covers both its class defaults and the
+// migration hook. Save back into the same config to catch stale legacy keys.
+func TestTailscaleSwitchRestore(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		on     bool
+	}{
+		{"default on", nil, true},
+		{"legacy off", map[string]any{fieldEnabled: false}, false},
+		{"legacy on", map[string]any{fieldEnabled: true}, true},
+		{"native off wins", map[string]any{"On": false, fieldEnabled: true}, false},
+		{"native on wins", map[string]any{"On": true, fieldEnabled: false}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := map[string]any{"Class": NodeTypeTailscaleCtrl}
+			for key, value := range tc.fields {
+				fields[key] = value
+			}
+			cfg := configer.NewMemory(map[string]any{"vpn": fields})
+			for round := 0; round < 2; round++ {
+				class := &recordingTailscaleClass{}
+				w, err := pasta.WorkspaceFromConfig([]pasta.NodeClass{class}, cfg, logging.NewDebugLogFactory(8))
+				if err != nil {
+					t.Fatal(err)
+				}
+				node := class.onlyNode(t)
+				snap, _ := w.NodeSnapshot(node.ID)
+				if snap.On == nil || *snap.On != tc.on || node.on != tc.on {
+					t.Fatalf("round %d: switch=%v runtime requested=%v", round, snap.On, node.on)
+				}
+				if err := w.SaveConfig(cfg); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := cfg.Get(configer.Path{"vpn", fieldEnabled}); err == nil {
+					t.Fatal("saved legacy enabled key")
+				}
+				if on, ok := configer.BoolAt(cfg, configer.Path{"vpn", "On"}); !ok || on != tc.on {
+					t.Fatalf("saved On=(%v,%v)", on, ok)
+				}
+				w.Close()
+			}
+		})
+	}
 }

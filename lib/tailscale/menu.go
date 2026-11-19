@@ -124,7 +124,6 @@ func jsonTextField(item formular.Item) formular.Item {
 
 func (n *tailscaleNode) configBlock() formular.Block {
 	statusErr := n.formError != ""
-	enabled := nodekit.ConfigCheckbox(fieldEnabled, "Enabled", n.config.enabled)
 	controlURL := nodekit.ConfigTextField(fieldControlURL, "Control URL", n.config.controlURL, statusErr, n.formError, false)
 	hostname := nodekit.ConfigTextField(fieldHostname, "Hostname", n.config.hostname, statusErr, n.formError, false)
 	authKey := nodekit.ConfigSecretNameField(fieldAuthKeySecret, "Auth key secret", n.config.authKeySecret, statusErr, n.formError)
@@ -134,7 +133,6 @@ func (n *tailscaleNode) configBlock() formular.Block {
 	disableDERP := nodekit.ConfigCheckbox(fieldDisableDERP, "Disable DERP", n.config.disableDERP)
 	disableDiscovery := nodekit.ConfigCheckbox(fieldDisableDiscovery, "Disable discovery", n.config.disableDiscovery)
 	return formular.Block{ID: "config", Order: 20, Generation: 1, Form: true, Items: []formular.Item{
-		enabled,
 		controlURL,
 		hostname,
 		authKey,
@@ -266,7 +264,7 @@ func (n *tailscaleNode) handlePeerConfirmationResult(result tailscalePeerConfirm
 
 func (n *tailscaleNode) stateText() string {
 	switch {
-	case !n.config.enabled:
+	case !n.on:
 		return "disabled"
 	case n.formError != "":
 		return "error"
