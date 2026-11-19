@@ -193,10 +193,7 @@ certcat-ensure-generated:
 	@just certcat-fetch
 	go -C certcat run ./cmd/certcat-generate -manual data/manual.json -machine data/machine.json -out catalog_gen.go
 
-certcat-clean:
-	rm -f ./certcat/data/machine.json ./certcat/catalog_gen.go
-
-clean: certcat-clean
+clean:
 	rm -f ./almagestd ./cli ./almagest-subprogram-launcher
 
 # Remove rebuildable outputs and stale test resources. DAYS controls the age
