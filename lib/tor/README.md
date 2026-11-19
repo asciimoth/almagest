@@ -4,6 +4,14 @@
 right-directed `out` Network input. Its menu creates isolated Tor client
 Networks and listen-only v3 onion-service Networks.
 
+Pasta's native On/Off switch controls the runtime. New nodes start On. Off
+withdraws outputs and cancels startup, readiness, and outbound work. Process
+shutdown uses the same serialization as startup, outside the workspace lock. A
+rapid Off/On sequence starts only the latest desired runtime after the old
+process closes. Links, configuration, and saved secret selectors remain intact.
+Configuration and secret changes while Off do not start a process. Legacy
+`configuration.enabled` values migrate to `On`; an explicit `On` value wins.
+
 The node has no direct process or filesystem access. It requests the owner slot
 `tor`, template `tor`, and program `tor` from Almagest's `gobox` sandbox
 service. Obfs4 uses the additional program ID `obfs4`. Protected sandbox policy

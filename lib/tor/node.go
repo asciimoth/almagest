@@ -61,7 +61,7 @@ func (TorDriverClass) LongDescription() string {
 	return "Provides isolated Tor and onion-service networks."
 }
 func (TorDriverClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{
+	return pasta.NodeClassParams{On: true, OnEnabled: true, PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{
 		torNetworkPort("default"),
 		nodekit.NetworkPort("right", torOutboundPortName),
 	}}
@@ -88,11 +88,14 @@ func (c TorDriverClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClas
 	if err := validateTorDriverConfig(configuration); err != nil {
 		return nil, err
 	}
-	if torConfigGeneratesSecrets(configuration) && !nodekit.CanPersistNodeConfig(c.Runtime) {
-		return nil, errors.New("TorDriver cannot generate secrets because durable node configuration persistence is unavailable; configure explicit secret selectors")
-	}
+	on := true
 	if len(previous) > 0 && previous[0] != nil {
+		restoreTorSwitch(cfg, previous[0])
 		reconcileTorClassState(configuration, previous[0])
+		on = previous[0].On
+	}
+	if on && torConfigGeneratesSecrets(configuration) && !nodekit.CanPersistNodeConfig(c.Runtime) {
+		return nil, errors.New("TorDriver cannot generate secrets because durable node configuration persistence is unavailable; configure explicit secret selectors")
 	}
 	start := c.start
 	if start == nil {
@@ -110,9 +113,25 @@ func (c TorDriverClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClas
 	}, nil
 }
 
+// restoreTorSwitch migrates the old nested menu setting. An explicit Pasta On
+// value takes precedence. Old clipboard entries also gain the native switch.
+func restoreTorSwitch(cfg configer.Config, state *pasta.NodeClassState) {
+	if !state.OnEnabled {
+		state.On, state.OnEnabled = true, true
+	}
+	if cfg != nil {
+		if _, canonical := configer.BoolAt(cfg, configer.Path{"On"}); !canonical {
+			state.On = configer.Bool(cfg, configer.Path{torDriverConfigurationField, "enabled"}, state.On)
+		}
+	}
+}
+
 type torDriverNode struct {
 	nodekit.Base
 
+	// on follows OnToggle. Restored links arrive before the initial callback,
+	// so their events must not start Tor while the saved switch is Off.
+	on               bool
 	config           TorDriverConfig
 	start            torStartFactory
 	sandboxes        func(context.Context) (sandbox.OwnerSandboxes, error)
@@ -186,7 +205,15 @@ func (n *torDriverNode) OnReady() error {
 	if !nodekit.NetworkIsReady(n.currentOutboundNetwork()) {
 		n.RequestPort(n.outbound)
 	}
-	n.scheduleRebuild("workspace ready")
+	return nil
+}
+
+// OnToggle keeps the graph and desired configuration while replacing only the
+// Tor runtime. Shutdown runs outside the workspace lock and shares the startup
+// serialization, so a rapid Off/On sequence cannot overlap Tor processes.
+func (n *torDriverNode) OnToggle(on bool) error {
+	n.on = on
+	n.scheduleRuntime()
 	return nil
 }
 
@@ -199,7 +226,7 @@ func (n *torDriverNode) OnStop() {
 	close(n.persistStop)
 	n.outputs.CloseAll()
 	n.activeSources = nil
-	go n.closeRuntime()
+	n.closeRuntimeAsync()
 }
 
 func (n *torDriverNode) PreLinkAdd(port uint64, linkType, direction string) error {

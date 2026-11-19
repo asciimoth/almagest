@@ -1087,10 +1087,6 @@
       },
       "Tor settings": {
         "items": {
-          "enabled": {
-            "label": "Enabled",
-            "help": "Starts Tor and publishes configured outputs."
-          },
           "maxProxyConnections": {
             "label": "Maximum proxy connections",
             "help": "Zero uses the tor-driver default."

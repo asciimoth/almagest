@@ -191,7 +191,7 @@ func TestTorDriverMenuConfigurationSecretsAndNodeFeatures(t *testing.T) {
 		block string
 		field string
 	}{
-		{torSettingsBlockID, torFieldEnabled},
+		{torSettingsBlockID, torFieldMaxProxyConnections},
 		{torNetworksBlockID, torFieldNetworks},
 		{torServicesBlockID, torFieldServices},
 		{torClientAuthBlockID, torFieldClientAuthorizations},
@@ -211,7 +211,7 @@ func TestTorDriverMenuConfigurationSecretsAndNodeFeatures(t *testing.T) {
 	}
 
 	applyTorTestForm(t, test, torNode, torSettingsBlockID, map[string]any{
-		torFieldEnabled: true, torFieldMaxProxyConnections: 17,
+		torFieldMaxProxyConnections: 17,
 	}, 1)
 	applyTorTestForm(t, test, torNode, torPoliciesBlockID, map[string]any{
 		torFieldOutboundFailures: "latch",
@@ -1162,21 +1162,21 @@ func TestTorDriverRestoreRequiresPersistenceOnlyForEmptySecretSelectors(t *testi
 	}{
 		{
 			name: "generated service key",
-			config: TorDriverConfig{Enabled: true, Services: []TorDriverServiceConfig{{
+			config: TorDriverConfig{Services: []TorDriverServiceConfig{{
 				Name: "service", Ports: []uint16{80},
 			}}},
 			want: true,
 		},
 		{
 			name: "generated client authorization",
-			config: TorDriverConfig{Enabled: true, ClientAuthorizations: []TorDriverClientAuthConfig{{
+			config: TorDriverConfig{ClientAuthorizations: []TorDriverClientAuthConfig{{
 				Address: testOnionAddress(), Name: "client",
 			}}},
 			want: true,
 		},
 		{
 			name: "explicit selectors",
-			config: TorDriverConfig{Enabled: true,
+			config: TorDriverConfig{
 				Services:             []TorDriverServiceConfig{{Name: "service", Ports: []uint16{80}, KeySecret: "service-key"}},
 				ClientAuthorizations: []TorDriverClientAuthConfig{{Address: testOnionAddress(), Name: "client", PrivateKeySecret: "client-key"}},
 			},
@@ -1606,6 +1606,12 @@ func newTorTestEngine(t *testing.T) *torTestEngine {
 
 func newTorTestEngineWithOptions(t *testing.T, options ...almagest.BuildEngineOption) *torTestEngine {
 	t.Helper()
+	return newTorTestEngineWithConfig(t, configer.NewMemory(nil), options...)
+}
+
+// newTorTestEngineWithConfig restores saved switches before runtime activation.
+func newTorTestEngineWithConfig(t *testing.T, cfg configer.Config, options ...almagest.BuildEngineOption) *torTestEngine {
+	t.Helper()
 	factory := &fakeTorFactory{}
 	secrets := e2etest.NewSecretsStorage()
 	logf := logging.NewDebugLogFactory(1024)
@@ -1623,7 +1629,7 @@ func newTorTestEngineWithOptions(t *testing.T, options ...almagest.BuildEngineOp
 			return completedTorConfigPersistence(nil)
 		}),
 	}, options...)
-	engine, err := almagest.BuildEngine(context.Background(), configer.NewMemory(nil), logf, system, nil, nil, secrets, nil, []pasta.NodeClass{class, receivers}, pool, true, buildOptions...)
+	engine, err := almagest.BuildEngine(context.Background(), cfg, logf, system, nil, nil, secrets, nil, []pasta.NodeClass{class, receivers}, pool, true, buildOptions...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1676,6 +1682,7 @@ type fakeTorFactory struct {
 	initialOutboundUnavailable bool
 	startEntered               chan struct{}
 	startRelease               chan struct{}
+	startIgnoreCancellation    bool
 	startOnce                  sync.Once
 	setOutboundHook            func(gonnect.Network)
 	afterServiceSecret         func()
@@ -1688,8 +1695,8 @@ type fakeTorFactory struct {
 }
 
 func (f *fakeTorFactory) start(ctx context.Context, config tor.Config, deps tor.Dependencies) (torDriverBackend, error) {
-	driver := newFakeTorDriver(config, deps, !f.blockReadiness)
 	f.mu.Lock()
+	driver := newFakeTorDriver(config, deps, !f.blockReadiness)
 	if f.initialOutboundUnavailable && deps.Outbound != nil {
 		driver.state.Available = false
 	}
@@ -1704,14 +1711,18 @@ func (f *fakeTorFactory) start(ctx context.Context, config tor.Config, deps tor.
 	f.drivers = append(f.drivers, driver)
 	entered := f.startEntered
 	release := f.startRelease
+	ignoreCancellation := f.startIgnoreCancellation
 	f.mu.Unlock()
 	if entered != nil {
 		f.startOnce.Do(func() { close(entered) })
 	}
-	if release != nil {
+	if release != nil && ignoreCancellation {
+		<-release
+	} else if release != nil {
 		select {
 		case <-release:
 		case <-ctx.Done():
+			_ = driver.Close()
 			return nil, ctx.Err()
 		}
 	}
@@ -1764,6 +1775,7 @@ type fakeTorDriver struct {
 	ready               chan struct{}
 	readyOnce           sync.Once
 	closeOnce           sync.Once
+	closeHook           func()
 	closed              atomic.Bool
 	services            []*fakeTorService
 	setOutboundHook     func(gonnect.Network)
@@ -1958,6 +1970,9 @@ func (d *fakeTorDriver) Done() <-chan struct{} { return d.done }
 func (d *fakeTorDriver) Err() error            { return nil }
 func (d *fakeTorDriver) Close() error {
 	d.closeOnce.Do(func() {
+		if d.closeHook != nil {
+			d.closeHook()
+		}
 		d.closed.Store(true)
 		close(d.done)
 		close(d.events)
@@ -2084,7 +2099,20 @@ func (c *torReceiverClass) NewNode(configer.Config, ...*pasta.NodeClassState) (p
 	c.mu.Lock()
 	c.receivers = append(c.receivers, receiver)
 	c.mu.Unlock()
-	return receiver, nil
+	return &torRestorableReceiver{Receiver: receiver}, nil
+}
+
+// torRestorableReceiver reuses the saved port when a complete test graph is restored.
+type torRestorableReceiver struct {
+	*networktest.Receiver
+}
+
+func (n *torRestorableReceiver) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, class string, restored *pasta.NodeInitData, root, rootable, unique, menu bool) error {
+	if port := restoredRight(restored, 0); port != 0 {
+		n.ID, n.In = id, port
+		return nil
+	}
+	return n.Receiver.OnInit(w, logger, id, class, restored, root, rootable, unique, menu)
 }
 
 func (c *torReceiverClass) wait(t *testing.T, index int) *networktest.Receiver {

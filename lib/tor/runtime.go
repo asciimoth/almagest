@@ -112,6 +112,13 @@ type torPendingPersistence struct {
 }
 
 func (n *torDriverNode) scheduleRebuild(_ string) {
+	if !n.on {
+		return
+	}
+	n.scheduleRuntime()
+}
+
+func (n *torDriverNode) scheduleRuntime() {
 	if n.stopped {
 		return
 	}
@@ -127,20 +134,23 @@ func (n *torDriverNode) scheduleRebuild(_ string) {
 	n.activeID = 0
 	n.activeSources = nil
 	n.ready = false
-	n.pending = true
+	n.pending = n.on
 	n.terminal = false
 	n.outboundLatched = false
 	n.latchedRevision = 0
 	n.clearRuntimeError()
+	n.outboundState = tor.OutboundState{}
+	n.transport = tor.TransportEvent{}
 	n.bootstrap = tor.BootstrapEvent{}
 	n.services = make(map[string]torServiceStatus)
 	_ = n.updateLabel()
 	n.sendStatusBlock()
 
+	on := n.on
 	config := cloneTorDriverConfig(n.config)
 	nodeName := n.currentNodeName()
 	if err := n.SpawnWorker("TorDriver runtime reconcile", func() {
-		result, send := n.reconcile(ctx, generation, config, nodeName)
+		result, send := n.reconcile(ctx, generation, config, nodeName, on)
 		if send && n.W != nil {
 			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: result})
 		}
@@ -163,7 +173,7 @@ func (n *torDriverNode) cancelCurrentRun() {
 	}
 }
 
-func (n *torDriverNode) reconcile(ctx context.Context, generation uint64, config TorDriverConfig, nodeName string) (torStarted, bool) {
+func (n *torDriverNode) reconcile(ctx context.Context, generation uint64, config TorDriverConfig, nodeName string, on bool) (torStarted, bool) {
 	n.reconcileMu.Lock()
 	defer n.reconcileMu.Unlock()
 	if generation != n.generation.Load() || ctx.Err() != nil {
@@ -171,8 +181,10 @@ func (n *torDriverNode) reconcile(ctx context.Context, generation uint64, config
 	}
 	n.closeRuntime()
 	result := torStarted{generation: generation, nodeName: nodeName, config: config}
-	if !config.Enabled {
-		return result, true
+	if !on {
+		// Off was published synchronously. Do not send a config snapshot back:
+		// menu edits made during shutdown must remain the desired configuration.
+		return torStarted{}, false
 	}
 
 	runtime, updated, err := n.buildRuntime(ctx, generation, config, nodeName)
@@ -215,6 +227,11 @@ func (n *torDriverNode) reconcile(ctx context.Context, generation uint64, config
 
 func (n *torDriverNode) buildRuntime(ctx context.Context, generation uint64, config TorDriverConfig, nodeName string) (_ *torRuntime, updated TorDriverConfig, err error) {
 	updated = cloneTorDriverConfig(config)
+	// Settings can be edited while Off. Check persistence again before startup
+	// so enabling such a node cannot generate keys that it cannot retain.
+	if torConfigGeneratesSecrets(config) && !nodekit.CanPersistNodeConfig(n.Runtime) {
+		return nil, updated, errors.New("generated secrets require durable node configuration persistence; configure explicit secret selectors")
+	}
 	torConfig := config.torConfig()
 	sandboxes := n.sandboxes
 	if sandboxes == nil {
@@ -546,6 +563,19 @@ func (n *torDriverNode) sendRuntimeInbox(payload any) {
 	}
 }
 
+// closeRuntimeAsync shares startup serialization. A delayed cleanup must not
+// close a newer runtime or let a new process overlap a retiring process.
+func (n *torDriverNode) closeRuntimeAsync() {
+	generation := n.generation.Load()
+	go func() {
+		n.reconcileMu.Lock()
+		defer n.reconcileMu.Unlock()
+		if generation == n.generation.Load() {
+			n.closeRuntime()
+		}
+	}()
+}
+
 func (n *torDriverNode) closeRuntime() {
 	n.runtimeMu.Lock()
 	runtime := n.runtime
@@ -557,6 +587,10 @@ func (n *torDriverNode) closeRuntime() {
 }
 
 func (n *torDriverNode) applyOutbound(network nodekit.NetworkCloser) {
+	// Keep the latest input while Off without rearming a retiring runtime.
+	if !n.on {
+		return
+	}
 	n.ready = false
 	n.outputs.InvalidateAllLocked(n.W, n.ID)
 	if network == nil && !n.terminal {
@@ -741,7 +775,7 @@ func (n *torDriverNode) handleConfigPersisted(result torConfigPersisted) {
 	n.setRuntimeError("persist generated Tor secret selectors: "+result.err.Error(), false)
 	_ = n.updateLabel()
 	n.sendMenuSnapshot(false)
-	go n.closeRuntime()
+	n.closeRuntimeAsync()
 }
 
 func torConfigReferencesSecret(config TorDriverConfig, selector string) bool {

@@ -18,8 +18,8 @@ const torDriverConfigurationField = "configuration"
 
 // TorDriverConfig is the complete node-owned Tor configuration. It maps the
 // typed tor-driver API without exposing raw torrc text or executable paths.
+// Pasta owns the node's On state and saves it separately from these settings.
 type TorDriverConfig struct {
-	Enabled              bool                        `json:"enabled"`
 	Driver               TorDriverDaemonConfig       `json:"driver"`
 	Networks             []TorDriverNetworkConfig    `json:"networks"`
 	Services             []TorDriverServiceConfig    `json:"services,omitempty"`
@@ -91,7 +91,6 @@ type TorDriverClientAuthConfig struct {
 
 func defaultTorDriverConfig() TorDriverConfig {
 	return TorDriverConfig{
-		Enabled:  true,
 		Networks: []TorDriverNetworkConfig{{Name: "default"}},
 	}
 }
@@ -312,9 +311,6 @@ func validateTorDriverDaemonConfig(c TorDriverDaemonConfig) error {
 }
 
 func torConfigGeneratesSecrets(c TorDriverConfig) bool {
-	if !c.Enabled {
-		return false
-	}
 	for _, service := range c.Services {
 		if service.KeySecret == "" {
 			return true

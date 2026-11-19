@@ -1023,10 +1023,6 @@
       },
       "Tor settings": {
         "items": {
-          "enabled": {
-            "label": "Lorem · Enabled",
-            "help": "Lorem · Starts Tor and publishes configured outputs."
-          },
           "maxProxyConnections": {
             "label": "Lorem · Maximum proxy connections",
             "help": "Lorem · Zero uses the tor-driver default."

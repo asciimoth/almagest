@@ -45,7 +45,7 @@ func (n *torDriverNode) controlBlock() formular.Block {
 
 func (n *torDriverNode) stateText() string {
 	switch {
-	case !n.config.Enabled:
+	case !n.on:
 		return "disabled"
 	case n.formError != "":
 		return "error"

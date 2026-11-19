@@ -42,8 +42,8 @@
 			"Class": "almagest/TorDriver",
 			"Pos":   "{\"x\":790,\"y\":320}",
 			"Links": ["out -> [Direct Network] Network"],
+			"On": false,
 			"configuration": {
-				"enabled":  false,
 				"networks": [{"circuits": "connection", "name": "default"}],
 			},
 		},

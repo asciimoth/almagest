@@ -11,7 +11,7 @@ import (
 func TestTorMenuKeepsHostPolicyOutOfWorkspaceForm(t *testing.T) {
 	node := &torDriverNode{config: defaultTorDriverConfig()}
 	settings := node.settingsBlock()
-	if len(settings.Items) != 2 || settings.Items[0].ID != torFieldEnabled || settings.Items[1].ID != torFieldMaxProxyConnections {
+	if len(settings.Items) != 1 || settings.Items[0].ID != torFieldMaxProxyConnections {
 		t.Fatalf("node settings = %#v", settings.Items)
 	}
 	authorization := torClientAuthorizationTemplate()

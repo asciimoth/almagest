@@ -17,8 +17,8 @@
 			"Class": "almagest/TorDriver",
 			"Pos":   "{\"x\":244,\"y\":109}",
 			"Links": ["out -> [Tor Outbound Network] Network"],
+			"On": false,
 			"configuration": {
-				"enabled":  false,
 				"networks": [{"circuits": "connection", "name": "default"}],
 			},
 		},

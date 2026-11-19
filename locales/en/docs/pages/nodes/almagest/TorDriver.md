@@ -10,11 +10,23 @@ fallback. Without this connection, the node waits for a Network and does not
 supply a ready Tor Network. Avoid a routing loop in which [out](@port/right/out)
 depends on a Network from the same TorDriver.
 
-The default configuration is enabled and has one client Network named `default`.
-It supplies this Network as [Network default](@port/left/Network%20default).
-Each additional client Network adds a port named **Network _name_**. Each onion
-service adds a port named **Onion _name_**. Network and service names are not
-case-sensitive and must be unique.
+The node starts **On** and has one client Network named `default`. Use the
+node's **On/Off** switch to stop or start Tor. **Off** closes the Tor process,
+active connections, and listeners, and withdraws its Network outputs. It keeps
+the graph links, settings, and saved keys. **On** starts a new Tor process with
+the latest settings and outbound Network, then waits for readiness before it
+supplies outputs. Settings can be changed while the node is **Off**. **Restart
+Tor** and the node trigger have no effect while it is **Off**.
+
+Older saved graphs use `configuration.enabled`. This value is migrated to the
+node's `On` field on restore. If both fields exist, `On` takes precedence. The
+next save removes the old field.
+
+The node supplies this Network as
+[Network default](@port/left/Network%20default). Each additional client Network
+adds a port named **Network _name_**. Each onion service adds a port named
+**Onion _name_**. Network and service names are not case-sensitive and must be
+unique.
 
 ## Client Networks
 
@@ -173,8 +185,8 @@ DNS path.
     "Class": "almagest/TorDriver",
     "Pos": "{\"x\":261,\"y\":107}",
     "Links": ["out -> [Outside network] Network"],
+    "On": false,
     "configuration": {
-      "enabled": false,
       "networks": [
         {"name": "default"},
         {"name": "dns"},

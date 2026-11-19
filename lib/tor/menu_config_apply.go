@@ -44,7 +44,7 @@ func (n *torDriverNode) applyConfigForm(block string, values map[string]any) err
 		next.normalize()
 		err = validateTorDriverConfig(next)
 	}
-	if err == nil && torConfigGeneratesSecrets(next) && !nodekit.CanPersistNodeConfig(n.Runtime) {
+	if err == nil && n.on && torConfigGeneratesSecrets(next) && !nodekit.CanPersistNodeConfig(n.Runtime) {
 		err = errors.New("generated secrets require durable node configuration persistence; configure explicit secret selectors")
 	}
 	if err != nil {
@@ -76,14 +76,10 @@ func (n *torDriverNode) applyConfigForm(block string, values map[string]any) err
 }
 
 func applyTorSettings(config *TorDriverConfig, values map[string]any) error {
-	if err := torCheckKeys(values,
-		torFieldEnabled, torFieldMaxProxyConnections); err != nil {
+	if err := torCheckKeys(values, torFieldMaxProxyConnections); err != nil {
 		return err
 	}
 	var err error
-	if config.Enabled, err = torBool(values, torFieldEnabled); err != nil {
-		return err
-	}
 	config.Driver.MaxProxyConnections, err = torInt(values, torFieldMaxProxyConnections, 0, 65536)
 	return err
 }

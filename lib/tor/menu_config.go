@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	torFieldEnabled              = "enabled"
 	torFieldMaxProxyConnections  = "maxProxyConnections"
 	torFieldOutboundFailures     = "outboundFailures"
 	torFieldBandwidthRate        = "bandwidthRate"
@@ -50,7 +49,6 @@ func (n *torDriverNode) configBlocks() []formular.Block {
 func (n *torDriverNode) settingsBlock() formular.Block {
 	d := n.config.Driver
 	return torFormBlock(torSettingsBlockID, 30, false, false, []formular.Item{
-		n.torCheckbox(torSettingsBlockID, torFieldEnabled, "Enabled", n.config.Enabled),
 		n.torInt(torSettingsBlockID, torFieldMaxProxyConnections, "Maximum proxy connections", d.MaxProxyConnections, 0, 65536),
 	})
 }
