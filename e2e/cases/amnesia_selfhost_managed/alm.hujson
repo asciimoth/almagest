@@ -9,7 +9,7 @@
 			"Links": [
 				"Network -> [OutNetwork Amnesia] Network",
 			],
-			"enabled": true,
+			"On": true,
 			"connectionSecret": "amnesia-activation",
 			"serverCountryCode": "de",
 			"tlsConfig": "amnesia-tls",

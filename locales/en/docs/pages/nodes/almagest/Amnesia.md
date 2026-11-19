@@ -8,6 +8,12 @@ API requests, profile pre-connect traffic, and WireGuard UDP traffic. Connect
 DNS consumers to [DNS](@port/left/DNS) if they must resolve names through the
 VPN.
 
+The node starts On by default. Switch it Off to stop the VPN, withdraw its TUN
+configuration and DNS output, and cancel pending imports and retries. Switch it
+On to reconnect with the current links and settings. A service key can register
+a new WireGuard identity when you reconnect. The Amnezia installation UUID stays
+the same.
+
 ## Connection configuration
 
 Store one of these values in a secret, then select the secret in **Connection

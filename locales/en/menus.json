@@ -43,10 +43,6 @@
       },
       "config": {
         "items": {
-          "enabled": {
-            "label": "Enabled",
-            "help": "Create and keep an Amnezia connection while both ports are attached."
-          },
           "connectionSecret": {
             "label": "Connection secret",
             "help": "Secret name containing an Amnezia vpn:// URL or native WireGuard/AmneziaWG configuration."

@@ -325,7 +325,7 @@ write_capture_config() {
 			"gatewayURL":             "",
 			"gatewayPublicKeySecret": "",
 			"storageID":              "2f8080c876dc985f87f6b44969dda0cf2878276f7ce8d26b9cfd65d5f0474b69",
-			"enabled":                true,
+			"On":                true,
 			"connectionSecret":       "capture-amnesia-connection",
 			"serverCountryCode":      "ae"
 		},

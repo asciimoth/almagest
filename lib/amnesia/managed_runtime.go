@@ -26,6 +26,7 @@ import (
 func (n *managedAmnesiaNode) reconcile(req managedAmnesiaRuntimeRequest) (managedAmnesiaRuntimeResult, bool) {
 	n.managedMu.Lock()
 	defer n.managedMu.Unlock()
+	n.closeForOffLocked(req.offEpoch)
 	if req.generation != n.generation.Load() {
 		return managedAmnesiaRuntimeResult{}, false
 	}
@@ -38,7 +39,10 @@ func (n *managedAmnesiaNode) reconcile(req managedAmnesiaRuntimeRequest) (manage
 	}
 	result.installationUUID = uuid
 	result.persistent = persistent
-	if !req.config.enabled || req.config.connectionSecret == "" || !req.tunLinked {
+	if !req.on {
+		return result, true
+	}
+	if req.config.connectionSecret == "" || !req.tunLinked {
 		n.closeRuntimeLocked()
 		return result, true
 	}
@@ -724,6 +728,15 @@ func (n *managedAmnesiaNode) runtimeInstallationUUID(ctx context.Context) (strin
 	n.runtimeUUID = uuid
 	n.runtimePersistent = persistent
 	return uuid, persistent, nil
+}
+
+// A newer On worker can overtake an Off worker. Close the previous session
+// exactly once, before a worker can reuse its device or registration.
+func (n *managedAmnesiaNode) closeForOffLocked(epoch uint64) {
+	if epoch > n.closedEpoch {
+		n.closeRuntimeLocked()
+		n.closedEpoch = epoch
+	}
 }
 
 func (n *managedAmnesiaNode) closeRuntimeLocked() {

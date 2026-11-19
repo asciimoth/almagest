@@ -13,7 +13,7 @@
 			"gatewayURL": "https://amnesia.stack.test:18490",
 			"gatewayPublicKeySecret": "amnesia-gateway-public",
 			"storageID": "real-life-stack-amnesia",
-			"enabled": true,
+			"On": true,
 		},
 		"VTun Amnesia": {
 			"Class": "almagest/VTun",

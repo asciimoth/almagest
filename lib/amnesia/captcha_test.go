@@ -22,7 +22,7 @@ func TestManagedAmnesiaCaptchaAddsPopupAndTopMenuButton(t *testing.T) {
 	logFactory := logging.NewDebugLogFactory(64)
 	w := pasta.NewWorkspace(logFactory)
 	t.Cleanup(w.Close)
-	node := &managedAmnesiaNode{config: managedAmnesiaConfig{enabled: true, connectionSecret: "connection"}}
+	node := &managedAmnesiaNode{on: true, config: managedAmnesiaConfig{connectionSecret: "connection"}}
 	id, err := w.AddNode(node, NodeTypeAmnesia, "captcha test")
 	if err != nil {
 		t.Fatalf("add node: %v", err)
@@ -186,7 +186,7 @@ func TestManagedAmnesiaCaptchaResumesSameImportAndHandlesRefresh(t *testing.T) {
 			"connection": amnesiaTestActivationKey(t, "captcha"),
 		}},
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: func(wgoamnesia.ClientOptions) (Client, error) { return client, nil },
 		startImport: func(
@@ -205,6 +205,7 @@ func TestManagedAmnesiaCaptchaResumesSameImportAndHandlesRefresh(t *testing.T) {
 	}
 	t.Cleanup(node.stopRuntime)
 	req := managedAmnesiaRuntimeRequest{
+		on:     true,
 		config: node.config, tunLinked: true, tun: tunSource, network: network,
 		nodeName: "Amnesia", ctx: context.Background(),
 	}

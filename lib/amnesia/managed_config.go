@@ -13,7 +13,6 @@ import (
 // Amnezia client and WireGuard device. WireGuard keys and device settings are
 // deliberately absent because they are runtime-only profile data.
 type managedAmnesiaConfig struct {
-	enabled                bool
 	connectionSecret       string
 	serverCountryCode      string
 	tlsConfigName          string
@@ -22,16 +21,11 @@ type managedAmnesiaConfig struct {
 	storageID              string
 }
 
-func defaultManagedAmnesiaConfig() managedAmnesiaConfig {
-	return managedAmnesiaConfig{enabled: true}
-}
-
 func readManagedAmnesiaConfig(cfg configer.Config) managedAmnesiaConfig {
-	out := defaultManagedAmnesiaConfig()
+	var out managedAmnesiaConfig
 	if cfg == nil {
 		return out
 	}
-	out.enabled = configer.Bool(cfg, configer.Path{fieldEnabled}, out.enabled)
 	out.connectionSecret = configer.String(cfg, configer.Path{fieldConnectionSecret}, "")
 	out.serverCountryCode = configer.String(cfg, configer.Path{fieldServerCountryCode}, "")
 	out.tlsConfigName = nodekit.ReadTLSConfigName(cfg)
@@ -53,7 +47,6 @@ func (c *managedAmnesiaConfig) normalize() {
 
 func (c managedAmnesiaConfig) commonConfig() amnesiaConfig {
 	return amnesiaConfig{
-		enabled:                c.enabled,
 		connectionSecret:       c.connectionSecret,
 		serverCountryCode:      c.serverCountryCode,
 		tlsConfigName:          c.tlsConfigName,
@@ -64,9 +57,6 @@ func (c managedAmnesiaConfig) commonConfig() amnesiaConfig {
 }
 
 func applyManagedAmnesiaConfigValues(c *managedAmnesiaConfig, values map[string]any) {
-	if value, ok := formular.BoolValue(values[fieldEnabled]); ok {
-		c.enabled = value
-	}
 	if value, ok := formular.StringValue(values[fieldConnectionSecret]); ok {
 		c.connectionSecret = value
 	}

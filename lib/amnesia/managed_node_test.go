@@ -61,7 +61,6 @@ func TestAmnesiaClassHasOnlyManagedPortsAndMenuFields(t *testing.T) {
 		t.Fatalf("server country = %q, want de", node.config.serverCountryCode)
 	}
 	for _, id := range []string{
-		fieldEnabled,
 		fieldConnectionSecret,
 		fieldServerCountryCode,
 		nodekit.TLSConfigFieldID,
@@ -76,7 +75,7 @@ func TestAmnesiaClassHasOnlyManagedPortsAndMenuFields(t *testing.T) {
 			t.Errorf("managed secret field %q selector = %q, want %q", id, item.Selector, nodekit.SecretNameSelector)
 		}
 	}
-	for _, id := range []string{fieldConnectEvent, "reconnect", "privateKey", "peers"} {
+	for _, id := range []string{fieldEnabled, fieldConnectEvent, "reconnect", "privateKey", "peers"} {
 		if item, ok := amnesiaMenuItem(node.configBlock(), id); ok {
 			t.Errorf("unexpected managed config item %q = %#v", id, item)
 		}
@@ -154,12 +153,13 @@ func TestManagedAmnesiaRuntimeUsesEphemeralDeviceAndRotatesKey(t *testing.T) {
 	node := &managedAmnesiaNode{
 		secrets: secrets,
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: recorder.factory,
 	}
 	t.Cleanup(node.stopRuntime)
 	req := managedAmnesiaRuntimeRequest{
+		on:     true,
 		config: node.config, tunLinked: true, tun: tunSource, network: network,
 		nodeName: "Amnesia", ctx: context.Background(),
 	}
@@ -312,7 +312,7 @@ func TestManagedAmnesiaRuntimeKeepsSuccessfulNegotiationAcrossStaleGeneration(t 
 			"connection": amnesiaTestActivationKey(t, "3a9e71c4d860f2b5"),
 		}},
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: recorder.factory,
 	}
@@ -323,6 +323,7 @@ func TestManagedAmnesiaRuntimeKeepsSuccessfulNegotiationAcrossStaleGeneration(t 
 		node.generation.Add(1)
 	}
 	req := managedAmnesiaRuntimeRequest{
+		on:         true,
 		generation: node.generation.Add(1), config: node.config, tunLinked: true,
 		tun: tunSource, network: network, nodeName: "Amnesia", ctx: context.Background(),
 	}
@@ -360,12 +361,13 @@ func TestManagedAmnesiaRuntimeKeepsPreparedProfileWhenTunGoesDownDuringReconcile
 			"connection": amnesiaTestActivationKey(t, "c7d1408a5e3f926b"),
 		}},
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: recorder.factory,
 	}
 	t.Cleanup(node.stopRuntime)
 	req := managedAmnesiaRuntimeRequest{
+		on:     true,
 		config: node.config, tunLinked: true, tun: tunSource, network: network,
 		nodeName: "Amnesia", ctx: context.Background(),
 	}
@@ -455,12 +457,13 @@ func TestManagedAmnesiaRuntimeKeepsProfileAcrossCarrierReplacement(t *testing.T)
 			"connection": amnesiaTestActivationKey(t, "61b8e30f4a9d725c"),
 		}},
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: recorder.factory,
 	}
 	t.Cleanup(node.stopRuntime)
 	req := managedAmnesiaRuntimeRequest{
+		on:     true,
 		config: node.config, tunLinked: true, tun: tunSource,
 		networkLinked: true, network: firstNetwork,
 		nodeName: "Amnesia", ctx: context.Background(),
@@ -574,12 +577,13 @@ func TestManagedAmnesiaRuntimeReattachesTunAfterStaleActivation(t *testing.T) {
 			"connection": amnesiaTestActivationKey(t, "d4a7601e9c3b825f"),
 		}},
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: recorder.factory,
 	}
 	t.Cleanup(node.stopRuntime)
 	req := managedAmnesiaRuntimeRequest{
+		on:     true,
 		config: node.config, tunLinked: true, tun: tunSource, network: network,
 		nodeName: "Amnesia", ctx: context.Background(),
 	}
@@ -675,12 +679,13 @@ func TestManagedAmnesiaRuntimeKeepsProfileAfterStaleTunSetupFailure(t *testing.T
 			"connection": amnesiaTestActivationKey(t, "95e2c70a4f1d638b"),
 		}},
 		config: managedAmnesiaConfig{
-			enabled: true, connectionSecret: "connection", serverCountryCode: "de",
+			connectionSecret: "connection", serverCountryCode: "de",
 		},
 		newClient: recorder.factory,
 	}
 	t.Cleanup(node.stopRuntime)
 	req := managedAmnesiaRuntimeRequest{
+		on:     true,
 		config: node.config, tunLinked: true, tun: tunSource, network: network,
 		nodeName: "Amnesia", ctx: context.Background(),
 	}

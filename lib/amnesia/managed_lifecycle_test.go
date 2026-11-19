@@ -193,7 +193,7 @@ func TestManagedAmnesiaRecoveryRepublishesProfileTunConfig(t *testing.T) {
 			}
 			class := &recordingManagedAmnesiaClass{base: AmnesiaClass{Runtime: runtime}}
 			w, err := pasta.WorkspaceFromConfig(
-				[]pasta.NodeClass{class}, managedAmnesiaLifecycleConfig("amnesia recovery"),
+				[]pasta.NodeClass{class}, managedAmnesiaEnabledLifecycleConfig("amnesia recovery"),
 				logging.NewDebugLogFactory(64),
 			)
 			if err != nil {
@@ -289,6 +289,17 @@ func TestManagedAmnesiaRetriesTransientImportFailure(t *testing.T) {
 	})
 	node := class.onlyNode(t)
 
+	attachManagedAmnesiaInputs(t, w, node)
+
+	waitManagedAmnesiaNodeLabel(t, w, node.ID, "up")
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("Amnesia import attempts = %d, want 2", got)
+	}
+}
+
+// attachManagedAmnesiaInputs supplies live graph payloads without a remote VPN.
+func attachManagedAmnesiaInputs(t *testing.T, w *pasta.Workspace, node *managedAmnesiaNode) *managedAmnesiaLinkPeer {
+	t.Helper()
 	tunProvider := &managedAmnesiaLinkPeer{}
 	tunProviderID, err := w.AddNode(tunProvider, "test/AmnesiaTunProvider", "tun provider")
 	if err != nil {
@@ -324,11 +335,7 @@ func TestManagedAmnesiaRetriesTransientImportFailure(t *testing.T) {
 	w.EmitEvent(networkProviderID, networkLink, nodekit.NetworkPayload{Network: network})
 	tunSource, _ := newManagedAmnesiaLifecycleTun(t)
 	w.EmitEvent(tunProviderID, tunLink, nodekit.TunPayload{Tun: tunSource})
-
-	waitManagedAmnesiaNodeLabel(t, w, node.ID, "up")
-	if got := attempts.Load(); got != 2 {
-		t.Fatalf("Amnesia import attempts = %d, want 2", got)
-	}
+	return tunProvider
 }
 
 type managedAmnesiaImportErrorClient struct {
@@ -578,7 +585,7 @@ func TestManagedAmnesiaDNSLinkAndCountryChangeLifecycle(t *testing.T) {
 	}
 	class := &recordingManagedAmnesiaClass{base: AmnesiaClass{Runtime: runtime}}
 	w, err := pasta.WorkspaceFromConfig(
-		[]pasta.NodeClass{class}, managedAmnesiaLifecycleConfig("amnesia DNS"),
+		[]pasta.NodeClass{class}, managedAmnesiaEnabledLifecycleConfig("amnesia DNS"),
 		logging.NewDebugLogFactory(256),
 	)
 	if err != nil {

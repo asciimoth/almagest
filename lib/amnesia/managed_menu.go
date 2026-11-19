@@ -64,7 +64,6 @@ func amnesiaMTUSourceText(status amnesiaProfileStatus) string {
 
 func (n *managedAmnesiaNode) configBlock() formular.Block {
 	statusErr := n.formError != ""
-	enabled := nodekit.ConfigCheckbox(fieldEnabled, "Enabled", n.config.enabled)
 	connection := nodekit.ConfigSecretNameField(
 		fieldConnectionSecret, "Connection secret", n.config.connectionSecret,
 		statusErr, n.formError,
@@ -82,7 +81,6 @@ func (n *managedAmnesiaNode) configBlock() formular.Block {
 		statusErr, n.formError,
 	)
 	return formular.Block{ID: "config", Order: 20, Generation: 1, Form: true, Items: []formular.Item{
-		enabled,
 		connection,
 		country,
 		nodekit.TLSConfigSelectorItem(&n.Base, n.config.tlsConfigName, n.tlsConfigErr),

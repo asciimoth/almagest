@@ -47,14 +47,33 @@ func (AmnesiaClass) LongDescription() string {
 	return "Connects to an Amnezia VPN and owns its tunnel runtime."
 }
 func (AmnesiaClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: wireguardnodes.TypeWGCtrl, InitialPorts: []pasta.Port{
-		nodekit.TunPort("left", "Tun"),
-		dnsnodes.DNSPort("left", "DNS"),
-		nodekit.NetworkPort("right", "Network"),
-	}}
+	return pasta.NodeClassParams{
+		On: true, OnEnabled: true,
+		PrimaryType: wireguardnodes.TypeWGCtrl,
+		InitialPorts: []pasta.Port{
+			nodekit.TunPort("left", "Tun"),
+			dnsnodes.DNSPort("left", "DNS"),
+			nodekit.NetworkPort("right", "Network"),
+		},
+	}
 }
 
-func (c AmnesiaClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
+func (c AmnesiaClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClassState) (pasta.Node, error) {
+	// Older workspaces stored the menu checkbox under "enabled". Prefer the
+	// native switch when both keys exist, including an explicit Off.
+	if len(previous) > 0 && previous[0] != nil {
+		state := previous[0]
+		if !state.OnEnabled {
+			state.On, state.OnEnabled = true, true
+		}
+		if cfg != nil {
+			if on, ok := configer.BoolAt(cfg, configer.Path{"On"}); ok {
+				state.On = on
+			} else {
+				state.On = configer.Bool(cfg, configer.Path{fieldEnabled}, state.On)
+			}
+		}
+	}
 	newClient := c.NewClient
 	if newClient == nil {
 		newClient = func(options wgoamnesia.ClientOptions) (Client, error) {
@@ -112,6 +131,8 @@ type managedAmnesiaNode struct {
 	newClient   ClientFactory
 	startImport managedAmnesiaImportStarter
 
+	on          bool
+	offEpoch    uint64 // Workspace-owned count of Off callbacks.
 	generation  atomic.Uint64
 	cancelMu    sync.Mutex
 	cancelRun   context.CancelFunc
@@ -120,6 +141,7 @@ type managedAmnesiaNode struct {
 	retryCancel chan struct{}
 
 	managedMu   sync.Mutex
+	closedEpoch uint64 // Last Off handled under managedMu.
 	nodeStore   storage.KVStore
 	ephemeralID string
 
@@ -162,6 +184,8 @@ type managedAmnesiaNode struct {
 }
 
 type managedAmnesiaRuntimeRequest struct {
+	on                 bool
+	offEpoch           uint64
 	generation         uint64
 	config             managedAmnesiaConfig
 	tunLinked          bool
@@ -256,7 +280,19 @@ func (n *managedAmnesiaNode) OnReady() error {
 	n.sendTunConfig()
 	n.RequestPort(n.tunp)
 	n.RequestPort(n.netp)
-	n.scheduleReconcile(true)
+	return nil
+}
+
+// OnToggle starts the first reconcile after Pasta restores the links. Keep
+// accepting input updates while Off so the next On uses current payloads.
+func (n *managedAmnesiaNode) OnToggle(on bool) error {
+	n.on = on
+	if !on {
+		n.offEpoch++
+		n.captchaResponse = nil
+	}
+	n.cancelRetry()
+	n.startReconcile(true)
 	return nil
 }
 
@@ -469,7 +505,6 @@ func (n *managedAmnesiaNode) OnSave(cfg configer.Config) error {
 		return err
 	}
 	return nodekit.SetConfigMap(cfg, map[string]any{
-		fieldEnabled:                n.config.enabled,
 		fieldConnectionSecret:       n.config.connectionSecret,
 		fieldServerCountryCode:      n.config.serverCountryCode,
 		nodekit.TLSConfigFieldID:    n.config.tlsConfigName,
@@ -597,6 +632,9 @@ func (n *managedAmnesiaNode) currentNodeName() string {
 }
 
 func (n *managedAmnesiaNode) scheduleReconcile(invalidate bool) {
+	if !n.on {
+		return
+	}
 	n.cancelRetry()
 	n.startReconcile(invalidate)
 }
@@ -633,6 +671,8 @@ func (n *managedAmnesiaNode) startReconcile(invalidate bool) {
 	_ = n.updateLabel()
 	n.sendStatusBlock()
 	request := managedAmnesiaRuntimeRequest{
+		on:         n.on,
+		offEpoch:   n.offEpoch,
 		generation: generation,
 		config:     n.config, tunLinked: n.tunLink != 0, tun: n.tun,
 		networkLinked: n.netLink != 0, network: n.network,
@@ -649,6 +689,17 @@ func (n *managedAmnesiaNode) startReconcile(invalidate bool) {
 		}
 	}); err != nil {
 		cancel()
+		if !request.on {
+			// Shutdown must still release a live device if the spawner cannot
+			// accept work. An On worker can handle this epoch first.
+			go func() {
+				n.managedMu.Lock()
+				n.closeForOffLocked(request.offEpoch)
+				n.managedMu.Unlock()
+				n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: managedAmnesiaRuntimeResult{generation: generation}})
+			}()
+			return
+		}
 		n.W.SendInboxLocked(pasta.InboxMessage{ReceiverNode: n.ID, Payload: managedAmnesiaRuntimeResult{
 			generation: generation,
 			err:        err,
@@ -792,7 +843,7 @@ func (n *managedAmnesiaNode) scheduleRetry(generation uint64) {
 }
 
 func (n *managedAmnesiaNode) handleRetry(msg managedAmnesiaRetry) {
-	if msg.generation != n.generation.Load() {
+	if !n.on || msg.generation != n.generation.Load() {
 		return
 	}
 	n.startReconcile(true)
@@ -874,7 +925,9 @@ func (n *managedAmnesiaNode) refreshDNSLink(link uint64) {
 
 func (n *managedAmnesiaNode) stateText() string {
 	switch {
-	case !n.config.enabled:
+	case !n.on && n.pending:
+		return "stopping"
+	case !n.on:
 		return "disabled"
 	case n.formError != "" || n.runtimeError != "":
 		return "error"
