@@ -76,11 +76,11 @@ func TestSysnetDebugMenusReflectUnavailableCapabilities(t *testing.T) {
 	}
 	runtime := &tunSplitterTestRuntime{sys: system}
 
-	regular := &tunNode{NodeBase: NodeBase{Runtime: runtime}, config: defaultTunNodeConfig()}
+	regular := &tunNode{NodeBase: NodeBase{Runtime: runtime}}
 	regularName := mustBlockItem(t, regular.configBlock(), "name")
 	assertUnavailableMenuItem(t, regularName, "missing dependency")
 
-	defaultNode := &defaultTunNode{NodeBase: NodeBase{Runtime: runtime}, config: defaultDefaultTunConfig()}
+	defaultNode := &defaultTunNode{NodeBase: NodeBase{Runtime: runtime}}
 	block := defaultNode.configBlock()
 	assertUnavailableMenuItem(t, mustBlockItem(t, block, "name"), "missing dependency")
 	assertUnavailableMenuItem(t, mustBlockItem(t, block, "include"), "missing dependency")
@@ -101,7 +101,6 @@ func TestSysnetDebugUnknownNamedCapabilityKeepsExplicitAttemptEditable(t *testin
 	}
 	node := &tunNode{
 		NodeBase: NodeBase{Runtime: &tunSplitterTestRuntime{sys: system}},
-		config:   defaultTunNodeConfig(),
 	}
 	item := mustBlockItem(t, node.configBlock(), "name")
 	if item.Readonly {
@@ -189,7 +188,6 @@ func TestSysnetDebugRuleMenusUseExactRoutingContext(t *testing.T) {
 	}
 	node := &defaultTunNode{
 		NodeBase: NodeBase{Runtime: &tunSplitterTestRuntime{sys: system}},
-		config:   defaultDefaultTunConfig(),
 	}
 	if got, want := ruleTypes(node.routingRuleCapabilities("include")), []string{"include-only"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("include rule types = %#v, want %#v", got, want)

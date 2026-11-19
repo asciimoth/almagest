@@ -33,7 +33,7 @@ func (n *defaultTunNode) closeDefaultTun(notify bool) {
 }
 
 func (n *defaultTunNode) configureDefaultTun() error {
-	if !n.config.enabled {
+	if !n.on {
 		if n.dtun != nil && n.hasEffective && len(n.effective.TunAddrs) == 0 {
 			if addrs, err := n.System().GetTunAddrs(n.dtun); err == nil {
 				n.resumeAddrs = slices.Clone(addrs)
@@ -356,6 +356,12 @@ func defaultTunSourceRoutes(routes []TunSourceRoute) []sysnet.TunSourceRoute {
 }
 
 func (n *defaultTunNode) verifyDefaultTunOpts(opts sysnet.DefaultTunOpts) error {
+	if opts.MTU < 0 {
+		return errors.New("MTU must not be negative")
+	}
+	if len(opts.Exclude) > 0 && len(opts.Include) > 0 {
+		return errors.New("exclude and include rules are mutually exclusive")
+	}
 	if n.System() == nil {
 		return errors.New("no sysnet system")
 	}

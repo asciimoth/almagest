@@ -27,13 +27,14 @@ func (DefaultTunClass) LongDescription() string {
 	return "Provides the system default TUN endpoint."
 }
 func (DefaultTunClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{Unique: true, PrimaryType: TypeTun, InitialPorts: []pasta.Port{
+	return pasta.NodeClassParams{On: true, OnEnabled: true, Unique: true, PrimaryType: TypeTun, InitialPorts: []pasta.Port{
 		TunPort("right", "Tun"),
 		dnsnodes.DNSPort("right", "DNS"),
 	}}
 }
-func (c DefaultTunClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
-	config := defaultDefaultTunConfig()
+func (c DefaultTunClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClassState) (pasta.Node, error) {
+	restoreSystemTunSwitch(cfg, previous)
+	var config defaultTunConfig
 	config.read(cfg)
 	return &defaultTunNode{NodeBase: NodeBase{Runtime: c.Runtime}, config: config}, nil
 }
@@ -50,6 +51,8 @@ type defaultTunNode struct {
 	dnsLink     uint64
 	dnsProvider dns.Interface
 
+	// on follows OnToggle. During restore, links can arrive before the first callback.
+	on      bool
 	config  defaultTunConfig
 	portCfg TunConfigByLink
 
@@ -83,11 +86,14 @@ func (n *defaultTunNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint
 }
 
 func (n *defaultTunNode) OnReady() error {
-	if err := n.configureDefaultTun(); err != nil {
-		return nil
-	}
 	n.RequestPort(n.dnsp)
-	n.sendAll()
+	return nil
+}
+
+func (n *defaultTunNode) OnToggle(on bool) error {
+	n.on = on
+	// Configuration errors appear in the menu and can be repaired on this node.
+	_ = n.configureDefaultTun()
 	return nil
 }
 
@@ -238,7 +244,6 @@ func (n *defaultTunNode) OnSave(cfg configer.Config) error {
 		return err
 	}
 	return nodekit.SetConfigMap(cfg, map[string]any{
-		"enabled":   n.config.enabled,
 		"name":      n.config.name,
 		"tunAddrs":  n.config.tunAddrs,
 		"tunRoutes": n.config.tunRoutes,
@@ -252,9 +257,6 @@ func (n *defaultTunNode) OnSave(cfg configer.Config) error {
 
 func (n *defaultTunNode) applyConfigForm(values map[string]any) error {
 	next := n.config
-	if value, ok := formular.BoolValue(values["enabled"]); ok {
-		next.enabled = value
-	}
 	if value, ok := formular.StringValue(values["name"]); ok {
 		next.name = value
 	}

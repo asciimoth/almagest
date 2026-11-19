@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestDefaultTunRestoreMinimalPathTransfersAfterNativeDeviceReplacement(t *te
 	})
 
 	sink := restoredNodeByName(t, e, "20 sink")
-	waitForDefaultTunRebuild(t, sys)
+	waitForDefaultTunStartupConfig(t, sys)
 	replaceDefaultTunNativeDevice(t, sinks, sys, sink)
 	output := sinks.tun(t, sink)
 
@@ -60,7 +61,7 @@ func TestDefaultTunRestoreComplexJoinedSplitPathTransfersAfterNativeDeviceReplac
 	e.WaitNodeLabel(exitJoiner, "joined default + 1 secondary")
 	_ = providers.peer(t, entrySecondary)
 	_ = providers.peer(t, exitSecondary)
-	waitForDefaultTunRebuild(t, sys)
+	waitForDefaultTunStartupConfig(t, sys)
 	replaceDefaultTunNativeDevice(t, sinks, sys, hostSink)
 	output := sinks.tun(t, hostSink)
 
@@ -77,7 +78,7 @@ func TestDefaultTunRestoreMinimalSplitPathRecoversAfterStartupReadFailure(t *tes
 	trigger := make(chan struct{})
 	var triggerOnce sync.Once
 	releaseFailure := func() { triggerOnce.Do(func() { close(trigger) }) }
-	t.Cleanup(releaseFailure)
+	defer releaseFailure() // Unblock the reader before engine cleanup on a failed assertion.
 	e, _, sinks, sys := newRestoredDefaultTunTopologyE2E(t, map[string]any{
 		"00 default tun": map[string]any{
 			"Class": NodeTypeDefaultTun,
@@ -96,7 +97,7 @@ func TestDefaultTunRestoreMinimalSplitPathRecoversAfterStartupReadFailure(t *tes
 		return &failFirstDefaultTunRead{Tun: source, trigger: trigger, failedSignal: failed}
 	})
 
-	waitForDefaultTunRebuild(t, sys)
+	waitForDefaultTunStartupConfig(t, sys)
 	hostSink := restoredNodeByName(t, e, "20 host sink")
 	initialPayloads := sinks.payloadCount(hostSink)
 	releaseFailure()
@@ -118,7 +119,7 @@ func TestDefaultTunRestoreComplexJoinedSplitPathRecoversAfterStartupReadFailure(
 	trigger := make(chan struct{})
 	var triggerOnce sync.Once
 	releaseFailure := func() { triggerOnce.Do(func() { close(trigger) }) }
-	t.Cleanup(releaseFailure)
+	defer releaseFailure() // Unblock the reader before engine cleanup on a failed assertion.
 	e, providers, sinks, sys := newRestoredDefaultTunTopologyE2E(
 		t,
 		restoredDefaultTunComplexNodes(),
@@ -137,7 +138,7 @@ func TestDefaultTunRestoreComplexJoinedSplitPathRecoversAfterStartupReadFailure(
 	e.WaitNodeLabel(exitJoiner, "joined default + 1 secondary")
 	_ = providers.peer(t, entrySecondary)
 	_ = providers.peer(t, exitSecondary)
-	waitForDefaultTunRebuild(t, sys)
+	waitForDefaultTunStartupConfig(t, sys)
 	initialEntryPayloads := sinks.payloadCount(entryBranch)
 	initialHostPayloads := sinks.payloadCount(hostSink)
 	releaseFailure()
@@ -169,7 +170,7 @@ func TestDefaultTunRestoreGeneratedGraphDepthsTransferAfterNativeDeviceReplaceme
 				e.WaitNodeLabel(restoredNodeByName(t, e, name), "joined default + 1 secondary")
 				_ = providers.peer(t, restoredNodeByName(t, e, name+" secondary"))
 			}
-			waitForDefaultTunRebuild(t, sys)
+			waitForDefaultTunStartupConfig(t, sys)
 			sink := restoredNodeByName(t, e, "99 host sink")
 			replaceDefaultTunNativeDevice(t, sinks, sys, sink)
 			output := sinks.tun(t, sink)
@@ -211,7 +212,7 @@ func TestDefaultTunRestoreDeepGraphSurvivesRepeatedSameSourceMTUChanges(t *testi
 		e.WaitNodeLabel(restoredNodeByName(t, e, name), "joined default + 1 secondary")
 		_ = providers.peer(t, restoredNodeByName(t, e, name+" secondary"))
 	}
-	waitForDefaultTunRebuild(t, sys)
+	waitForDefaultTunStartupConfig(t, sys)
 	sink := restoredNodeByName(t, e, "99 host sink")
 	output := sinks.tun(t, sink)
 	publicTun := sys.lastTun()
@@ -635,9 +636,13 @@ func restoredNodeByName(t *testing.T, e *NodeE2E, name string) uint64 {
 	return id
 }
 
-func waitForDefaultTunRebuild(t *testing.T, sys *recordingDefaultTunSystem) {
+func waitForDefaultTunStartupConfig(t *testing.T, sys *recordingDefaultTunSystem) {
 	t.Helper()
 	Eventually(t, func() bool {
-		return sys.buildCount() >= 2 && sys.lastPeer() != nil
-	}, "restored DefaultTun rebuild")
+		// A restored link can supply its settings before the first OnToggle,
+		// so the first build can already include the downstream configuration.
+		opts := sys.lastOpts()
+		return opts.MTU == 1300 && slices.Contains(opts.TunAddrs, "10.221.0.2/32") &&
+			slices.Contains(opts.TunRoutes, "0.0.0.0/0") && sys.lastPeer() != nil
+	}, "restored downstream DefaultTun configuration")
 }

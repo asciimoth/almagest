@@ -29,33 +29,46 @@ func (TunClass) LongDescription() string {
 	return "Provides a system TUN endpoint."
 }
 func (TunClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: TypeTun, InitialPorts: []pasta.Port{
+	return pasta.NodeClassParams{On: true, OnEnabled: true, PrimaryType: TypeTun, InitialPorts: []pasta.Port{
 		TunPort("right", "Tun"),
 	}}
 }
-func (c TunClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
-	config := defaultTunNodeConfig()
+func (c TunClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClassState) (pasta.Node, error) {
+	restoreSystemTunSwitch(cfg, previous)
+	var config tunNodeConfig
 	config.read(cfg)
 	return &tunNode{NodeBase: NodeBase{Runtime: c.Runtime}, config: config}, nil
 }
 
+// restoreSystemTunSwitch migrates the old menu setting into Pasta's switch
+// before links are restored. Pasta supplies On from the saved graph, clipboard,
+// or undo record. Old clipboard entries and placeholders lack switch metadata.
+func restoreSystemTunSwitch(cfg configer.Config, previous []*pasta.NodeClassState) {
+	if len(previous) == 0 || previous[0] == nil {
+		return
+	}
+	state := previous[0]
+	if !state.OnEnabled {
+		state.On, state.OnEnabled = true, true
+	}
+	if cfg != nil {
+		if _, canonical := configer.BoolAt(cfg, configer.Path{"On"}); !canonical {
+			state.On = configer.Bool(cfg, configer.Path{"enabled"}, state.On)
+		}
+	}
+}
+
 type tunNodeConfig struct {
-	enabled   bool
 	name      string
 	tunAddrs  string
 	tunRoutes string
 	mtu       int
 }
 
-func defaultTunNodeConfig() tunNodeConfig {
-	return tunNodeConfig{enabled: true}
-}
-
 func (c *tunNodeConfig) read(cfg configer.Config) {
 	if cfg == nil {
 		return
 	}
-	c.enabled = configer.Bool(cfg, configer.Path{"enabled"}, c.enabled)
 	c.name = configer.String(cfg, configer.Path{"name"}, c.name)
 	c.tunAddrs = configer.String(cfg, configer.Path{"tunAddrs"}, c.tunAddrs)
 	c.tunRoutes = configer.String(cfg, configer.Path{"tunRoutes"}, c.tunRoutes)
@@ -88,6 +101,8 @@ type tunNode struct {
 
 	tunp uint64
 
+	// on follows OnToggle. During restore, links can arrive before the first callback.
+	on      bool
 	config  tunNodeConfig
 	portCfg TunConfigByLink
 
@@ -117,11 +132,10 @@ func (n *tunNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ s
 	return nil
 }
 
-func (n *tunNode) OnReady() error {
-	if err := n.configureTun(); err != nil {
-		return nil
-	}
-	n.sendAll()
+func (n *tunNode) OnToggle(on bool) error {
+	n.on = on
+	// Configuration errors appear in the menu and can be repaired on this node.
+	_ = n.configureTun()
 	return nil
 }
 
@@ -208,7 +222,6 @@ func (n *tunNode) OnSave(cfg configer.Config) error {
 		return err
 	}
 	return nodekit.SetConfigMap(cfg, map[string]any{
-		"enabled":   n.config.enabled,
 		"name":      n.config.name,
 		"tunAddrs":  n.config.tunAddrs,
 		"tunRoutes": n.config.tunRoutes,
@@ -218,9 +231,6 @@ func (n *tunNode) OnSave(cfg configer.Config) error {
 
 func (n *tunNode) applyConfigForm(values map[string]any) error {
 	next := n.config
-	if value, ok := formular.BoolValue(values["enabled"]); ok {
-		next.enabled = value
-	}
 	if value, ok := formular.StringValue(values["name"]); ok {
 		next.name = value
 	}
@@ -268,25 +278,18 @@ func (n *tunNode) validateConfigField(msg formular.FieldValidateMessage) error {
 		return nil
 	}
 	next.normalize()
-	return n.validateConfig(next)
+	return n.verifyTunOpts(next.opts())
 }
 
 func (n *tunNode) validateEnabledConfig(config tunNodeConfig) error {
-	if !config.enabled {
+	if !n.on {
 		return nil
-	}
-	return n.validateConfig(config)
-}
-
-func (n *tunNode) validateConfig(config tunNodeConfig) error {
-	if config.mtu < 0 {
-		return errors.New("MTU must not be negative")
 	}
 	return n.verifyTunOpts(config.opts())
 }
 
 func (n *tunNode) configureTun() error {
-	if !n.config.enabled {
+	if !n.on {
 		if n.tun != nil && n.hasEffective && len(n.effective.TunAddrs) == 0 {
 			if addrs, err := n.System().GetTunAddrs(n.tun); err == nil {
 				n.resumeAddrs = slices.Clone(addrs)
@@ -427,6 +430,9 @@ func (n *tunNode) effectiveTunOpts() sysnet.TunOpts {
 }
 
 func (n *tunNode) verifyTunOpts(opts sysnet.TunOpts) error {
+	if opts.MTU < 0 {
+		return errors.New("MTU must not be negative")
+	}
 	if n.System() == nil {
 		return errors.New("no sysnet system")
 	}
@@ -468,7 +474,7 @@ func (n *tunNode) closeTun(notify bool) {
 }
 
 func (n *tunNode) updateLabel() error {
-	if !n.config.enabled {
+	if !n.on {
 		return n.SetLabel("disabled")
 	}
 	if n.formError != "" {
@@ -526,7 +532,6 @@ func (n *tunNode) configBlock() formular.Block {
 		))
 	}
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
-		configCheckbox("enabled", "Enabled", n.config.enabled),
 		name,
 		defaultTunStringListField("tunAddrs", "TUN addrs", splitDefaultTunList(n.config.tunAddrs)),
 		defaultTunStringListField("tunRoutes", "TUN routes", splitDefaultTunList(n.config.tunRoutes)),

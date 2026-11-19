@@ -9,11 +9,12 @@ when the active platform backend supports a system default TUN.
 
 ## Temporary disable
 
-Clear **Enabled** in the node menu and apply the settings to turn the node off.
-This removes its system interface, restores system DNS, and removes its routing
-and process-selection rules. The node, graph links, settings, and received TUN
-configuration stay in place. Select **Enabled** and apply to start it again. The
-disabled state is saved and survives a restart.
+Use the **On/Off** switch on the graph or below the node name in the side menu.
+Switching **Off** immediately removes the host interface, its routes, and its
+process rules. It also restores system DNS. The graph keeps the links and
+settings. Switch **On** to recreate the interface with the current settings. New
+nodes start **On**. Saved graphs restore the switch position, including the old
+`enabled` setting.
 
 ## TUN configuration
 

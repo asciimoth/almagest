@@ -17,9 +17,11 @@ func TestTunRapidRewireIgnoresStaleConfigCompletion(t *testing.T) {
 	sys := tuntest.NewRecordingSystem()
 	sys.DisableDynTun = true
 	runtime := tunTestRuntime{ctx: context.Background(), sys: sys}
+	if err := w.AddNodeClass(TunClass{Runtime: runtime}); err != nil {
+		t.Fatal(err)
+	}
 	provider := &tunLifecycleTestNode{tunNode: &tunNode{
 		NodeBase: NodeBase{Runtime: runtime},
-		config:   defaultTunNodeConfig(),
 	}}
 	providerID, err := w.AddNode(provider, NodeTypeTun, "tun")
 	if err != nil {

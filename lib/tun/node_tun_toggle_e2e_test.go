@@ -6,7 +6,6 @@ import (
 
 	"github.com/asciimoth/almagest/lib/testkit"
 	"github.com/asciimoth/configer/configer"
-	"github.com/asciimoth/formular"
 )
 
 func TestSystemTunToggleE2ESaveRestore(t *testing.T) {
@@ -78,9 +77,10 @@ func TestDefaultTunToggleE2ERestoresHTTPFlow(t *testing.T) {
 }
 
 func toggleSystemTunE2E(e *NodeE2E, node uint64, enabled bool) {
-	e.Engine.SendNodeFormularMsg(E2EWorkspace, node, formular.FormApplyMessage{
-		MessageBase: FormMessageBase(formular.MessageFormApply, node), BlockID: "config", Values: map[string]any{"enabled": enabled},
-	})
+	e.T.Helper()
+	if err := e.Engine.SetNodeOn(E2EWorkspace, node, enabled); err != nil {
+		e.T.Fatal(err)
+	}
 }
 
 func TestSystemTunToggleE2ERestoresPackets(t *testing.T) {

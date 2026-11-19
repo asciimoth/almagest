@@ -1,7 +1,6 @@
 package tunnodes
 
 import (
-	"errors"
 	"slices"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 )
 
 type defaultTunConfig struct {
-	enabled   bool
 	name      string
 	tunAddrs  string
 	tunRoutes string
@@ -24,15 +22,10 @@ type defaultTunConfig struct {
 	include   []sysnet.Rule
 }
 
-func defaultDefaultTunConfig() defaultTunConfig {
-	return defaultTunConfig{enabled: true}
-}
-
 func (c *defaultTunConfig) read(cfg configer.Config) {
 	if cfg == nil {
 		return
 	}
-	c.enabled = configer.Bool(cfg, configer.Path{"enabled"}, c.enabled)
 	c.name = configer.String(cfg, configer.Path{"name"}, c.name)
 	c.tunAddrs = configer.String(cfg, configer.Path{"tunAddrs"}, c.tunAddrs)
 	c.tunRoutes = configer.String(cfg, configer.Path{"tunRoutes"}, c.tunRoutes)
@@ -54,21 +47,10 @@ func (c *defaultTunConfig) normalize() {
 }
 
 func (n *defaultTunNode) validateEnabledConfig(config defaultTunConfig) error {
-	if !config.enabled {
+	if !n.on {
 		return nil
 	}
-	return n.validateConfig(config)
-}
-
-func (n *defaultTunNode) validateConfig(config defaultTunConfig) error {
-	if config.mtu < 0 {
-		return errors.New("MTU must not be negative")
-	}
-	if len(config.exclude) > 0 && len(config.include) > 0 {
-		return errors.New("exclude and include rules are mutually exclusive")
-	}
-	opts := config.defaultTunOpts()
-	return n.verifyDefaultTunOpts(opts)
+	return n.verifyDefaultTunOpts(config.defaultTunOpts())
 }
 
 func splitDefaultTunList(value string) []string {
@@ -129,7 +111,8 @@ func mergeDefaultTunStringLists(a, b []string) []string {
 }
 
 func mergeDefaultTunMTU(a, b int) int {
-	if a <= 0 {
+	// Only zero is unspecified. Keep a negative configured MTU for validation.
+	if a == 0 {
 		return b
 	}
 	if b <= 0 {

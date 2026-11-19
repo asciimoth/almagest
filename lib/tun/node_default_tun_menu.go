@@ -9,7 +9,7 @@ import (
 )
 
 func (n *defaultTunNode) updateLabel() error {
-	if !n.config.enabled {
+	if !n.on {
 		return n.SetLabel("disabled")
 	}
 	if n.formError != "" {
@@ -93,7 +93,6 @@ func (n *defaultTunNode) configBlock() formular.Block {
 		}).Capability)
 	}
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
-		configCheckbox("enabled", "Enabled", n.config.enabled),
 		name,
 		defaultTunStringListField("tunAddrs", "TUN addrs", splitDefaultTunList(n.config.tunAddrs)),
 		defaultTunStringListField("tunRoutes", "TUN routes", splitDefaultTunList(n.config.tunRoutes)),
@@ -131,7 +130,7 @@ func (n *defaultTunNode) validateConfigField(msg formular.FieldValidateMessage) 
 		return nil
 	}
 	next.normalize()
-	return n.validateConfig(next)
+	return n.verifyDefaultTunOpts(next.defaultTunOpts())
 }
 
 func (n *defaultTunNode) validateNestedConfigField(msg formular.FieldValidateMessage) error {
