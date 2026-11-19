@@ -89,14 +89,14 @@ transports.
 When a Unix admin socket connection fails with permission denied, the Rust
 backend compares the session groups with the account database groups. It checks
 whether the new groups permit socket writes and directory traversal. This is a
-best-effort check of Unix mode permissions; it does not diagnose ACLs or security
-policies. The frontend receives only a `relogin_required` signal. Reminder
-translations are packaged with the app so they work without daemon access.
+best-effort check of Unix mode permissions; it does not diagnose ACLs or
+security policies. The frontend receives only a `relogin_required` signal.
+Reminder translations are packaged with the app so they work without daemon
+access.
 
 To check the popup manually, close any running app instance, then run
-`just app-debug relogin`. This starts the app with
-`--debug-relogin-required` and shows the reminder without starting an admin
-connection or retry worker.
+`just app-debug relogin`. This starts the app with `--debug-relogin-required`
+and shows the reminder without starting an admin connection or retry worker.
 
 ## Nix Dependency Hashes
 
