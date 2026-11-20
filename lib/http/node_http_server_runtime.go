@@ -118,7 +118,7 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 		}
 		body := cfg.response
 		if body == "" {
-			body = "Debug http server response"
+			body = DefaultHTTPServerResponse
 		}
 		handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			logger.Debugf("%s %s", r.Method, r.URL.String())

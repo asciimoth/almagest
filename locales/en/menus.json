@@ -464,6 +464,10 @@
           },
           "port": {
             "label": "Port"
+          },
+          "response": {
+            "label": "Response",
+            "placeholder": "Debug http server response"
           }
         }
       },

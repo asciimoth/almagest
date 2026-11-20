@@ -40,8 +40,6 @@ func (n *httpServerNode) sendLogsBlock() {
 }
 
 func (n *httpServerNode) listenBlock() formular.Block {
-	readonly := n.listenReadonly()
-
 	return formular.Block{ID: "listen", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
 		{
 			Type:  formular.ItemField,
@@ -50,7 +48,7 @@ func (n *httpServerNode) listenBlock() formular.Block {
 			Field: &formular.Field{
 				Kind:     formular.FieldText,
 				Value:    n.host,
-				Readonly: readonly,
+				Readonly: n.PortHasLinks(n.hostp),
 			},
 		},
 		{
@@ -60,7 +58,19 @@ func (n *httpServerNode) listenBlock() formular.Block {
 			Field: &formular.Field{
 				Kind:     formular.FieldInt,
 				Value:    n.port,
-				Readonly: readonly,
+				Readonly: n.PortHasLinks(n.portp),
+			},
+		},
+		{
+			Type:  formular.ItemField,
+			ID:    "response",
+			Label: "Response",
+			Field: &formular.Field{
+				Kind:        formular.FieldText,
+				Value:       n.response,
+				Placeholder: DefaultHTTPServerResponse,
+				Readonly:    n.PortHasLinks(n.in),
+				Multiline:   true,
 			},
 		},
 	}}
@@ -72,9 +82,4 @@ func (n *httpServerNode) logsBlock() formular.Block {
 
 func (n *httpServerNode) appendLog(level, text string) {
 	appendCappedLog(&n.logs, 40, level, text)
-}
-
-// Reports if node menu should be in readonly state
-func (n *httpServerNode) listenReadonly() bool {
-	return n.PortHasLinks(n.hostp) || n.PortHasLinks(n.portp)
 }

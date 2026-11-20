@@ -60,3 +60,11 @@ func (n *httpServerNode) setPortNoRefresh(port int) bool {
 	n.port = port
 	return true
 }
+
+func (n *httpServerNode) setResponseNoRefresh(value string) bool {
+	if n.response == value {
+		return false
+	}
+	n.response = value
+	return true
+}

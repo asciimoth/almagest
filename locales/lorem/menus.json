@@ -464,6 +464,10 @@
           },
           "port": {
             "label": "Lorem · Port"
+          },
+          "response": {
+            "label": "Lorem · Response",
+            "placeholder": "Debug http server response"
           }
         }
       },

@@ -10,8 +10,9 @@ import (
 const (
 	NodeTypeHTTPServer = "almagest/HttpServer"
 
-	DefaultHTTPServerHost = "127.0.0.1"
-	DefaultHTTPServerPort = 8080
+	DefaultHTTPServerHost     = "127.0.0.1"
+	DefaultHTTPServerPort     = 8080
+	DefaultHTTPServerResponse = "Debug http server response"
 )
 
 type HTTPServerClass struct {
@@ -131,10 +132,10 @@ func (n *httpServerNode) PreLinkAdd(port uint64, linkType, portDirection string)
 
 func (n *httpServerNode) OnLinkAdd(link, port uint64, _, _ string) error {
 	switch port {
-	case n.netp, n.in:
+	case n.netp:
 		std.RequestLocked(n.W, n.ID, link)
 
-	case n.hostp, n.portp:
+	case n.in, n.hostp, n.portp:
 		n.sendListenBlock()
 		std.RequestLocked(n.W, n.ID, link)
 	}
@@ -148,7 +149,7 @@ func (n *httpServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error
 		n.network = nil
 		n.restartWorker()
 
-	case n.hostp, n.portp:
+	case n.in, n.hostp, n.portp:
 		n.sendListenBlock()
 	}
 
@@ -170,8 +171,10 @@ func (n *httpServerNode) OnEvent(event pasta.Event, linkType string, _ []string,
 		switch event.ReceiverPort {
 		case n.in:
 			if value, ok := std.StringFromPayload(event.Payload); ok {
-				n.response = value
-				n.restartWorker()
+				if n.setResponseNoRefresh(value) {
+					n.restartWorker()
+				}
+				n.sendListenBlock()
 			}
 
 		case n.hostp:
@@ -210,19 +213,18 @@ func (n *httpServerNode) OnFormularMsg(message any) error {
 		return nil
 	}
 
-	if n.listenReadonly() {
-		n.sendListenBlock()
-		return nil
-	}
-
 	changed := false
 
-	if value, ok := std.StringFromPayload(msg.Values["host"]); ok {
+	if value, ok := std.StringFromPayload(msg.Values["host"]); ok && !n.PortHasLinks(n.hostp) {
 		changed = n.setHostNoRefresh(value) || changed
 	}
 
-	if value, ok := std.IntFromPayload(msg.Values["port"]); ok {
+	if value, ok := std.IntFromPayload(msg.Values["port"]); ok && !n.PortHasLinks(n.portp) {
 		changed = n.setPortNoRefresh(value) || changed
+	}
+
+	if value, ok := std.StringFromPayload(msg.Values["response"]); ok && !n.PortHasLinks(n.in) {
+		changed = n.setResponseNoRefresh(value) || changed
 	}
 
 	if changed {
