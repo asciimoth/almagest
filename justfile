@@ -23,6 +23,7 @@ test-cycles:
   @python3 ./scripts/test-cycles.py
 
 test-cycles-harness:
+  bash ./scripts/cleanup_test.sh
   bash ./scripts/with-test-tmp.sh python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
 certcat-test: certcat-ensure-generated
@@ -196,11 +197,13 @@ certcat-ensure-generated:
 clean:
 	rm -f ./almagestd ./cli ./almagest-subprogram-launcher
 
-# Remove rebuildable outputs and stale test resources. DAYS controls the age
-# limit for retained artifacts and obsolete WinVM files; use 0 to remove all
-# inactive retained files. The default keeps the last seven days of evidence.
-cleanup days='7': clean
-  ./scripts/cleanup.sh {{quote(days)}}
+# Remove inactive artifacts and obsolete test images.
+cleanup: clean
+  ./scripts/cleanup.sh
+
+# Also clear rebuildable outputs and tagged test images.
+cleanup-all: clean
+  ./scripts/cleanup.sh --all
 
 build-web:
   cd panel && npm ci && npm run build

@@ -7,14 +7,14 @@ source "$repo_root/e2e/lib/case_scheduler.sh"
 image="${E2E_IMAGE:-almagest-e2e:local}"
 coverage_enabled="${E2E_COVERAGE:-0}"
 coverage_dir="${E2E_COVERAGE_DIR:-$repo_root/e2e/coverage}"
-coverpkg="${E2E_COVERPKG:-github.com/asciimoth/almagest/bin/...,github.com/asciimoth/almagest/lib/...,github.com/asciimoth/almagest/certcat/...}"
 jobs="${E2E_JOBS:-4}"
 fail_fast="${E2E_FAIL_FAST:-1}"
 failure_log_root="${E2E_FAILURE_LOG_ROOT:-$repo_root/artifacts/e2e}"
 build_attempts="${E2E_BUILD_ATTEMPTS:-10}"
 build_retry_delay="${E2E_BUILD_RETRY_DELAY:-1}"
 build_retry_max_delay="${E2E_BUILD_RETRY_MAX_DELAY:-60}"
-image_input_label="io.almagest.e2e.input-sha256"
+# shellcheck disable=SC1091 source=e2e/lib/image_cache.sh
+source "$repo_root/e2e/lib/image_cache.sh"
 random_seed="${E2E_RANDOM_SEED:-}"
 slowest_count=15
 prepare_only=0
@@ -93,36 +93,6 @@ docker_build_with_retry() {
 	done
 }
 
-hash_image_inputs() {
-	local path
-	{
-		find .dockerignore go.work bin certcat lib e2e \
-			-path e2e/coverage -prune -o \
-			\( -type f -o -type l \) -print0 \
-			| sort -z \
-			| while IFS= read -r -d '' path; do
-				printf '%s\0' "$path" "$(stat -c '%f' "$path")"
-				if [[ -L "$path" ]]; then
-					printf '%s\0' "$(readlink "$path")"
-				else
-					sha256sum --zero "$path"
-				fi
-			done
-	} | sha256sum | cut -d ' ' -f 1
-}
-
-image_matches_inputs() {
-	local image_name="$1"
-	local input_hash="$2"
-	local image_hash
-
-	image_hash="$(docker image inspect \
-		--format "{{ index .Config.Labels \"$image_input_label\" }}" \
-		"$image_name" 2>/dev/null || true)"
-	[[ "$image_hash" == "$input_hash" ]]
-}
-
-build_args=()
 coverage_inputs=()
 if [[ "$coverage_enabled" == "1" ]]; then
 	if ((prepare_only == 0)); then
@@ -131,10 +101,6 @@ if [[ "$coverage_enabled" == "1" ]]; then
 		rm -f "$coverage_dir/coverage.out" "$coverage_dir/functions.txt" "$coverage_dir/summary.txt" "$coverage_dir/total.txt"
 		mkdir -p "$coverage_dir/raw"
 	fi
-	build_args=(
-		--build-arg E2E_COVERAGE=1
-		--build-arg "E2E_COVERPKG=$coverpkg"
-	)
 	echo "==> e2e coverage output: $coverage_dir"
 fi
 
@@ -177,23 +143,13 @@ fi
 for case_index in "${!cases[@]}"; do
 	case_name="${cases[$case_index]}"
 	echo "==> e2e: preparing $case_name"
-	case_image="$image"
-	case_build_args=("${build_args[@]}")
-	if [[ -f "e2e/cases/$case_name/docker-build-args" ]]; then
-		case_image="$image-$case_name"
-		while IFS= read -r build_arg; do
-			[[ -z "$build_arg" || "$build_arg" == \#* ]] && continue
-			case_build_args+=(--build-arg "$build_arg")
-		done <"e2e/cases/$case_name/docker-build-args"
-	fi
+	set_case_image_args "$case_name" "$coverage_enabled" "$image"
 	if ((skip_build == 0)) && [[ -z "${built_images[$case_image]:-}" ]]; then
-		case_input_hash="$({
-			printf '%s\0' "$source_input_hash"
-			printf '%s\0' "${case_build_args[@]}"
-		} | sha256sum | cut -d ' ' -f 1)"
+		case_input_hash="$(case_image_hash "$source_input_hash")"
 		if [[ "${E2E_REBUILD:-0}" != "1" ]] && image_matches_inputs "$case_image" "$case_input_hash"; then
 			echo "==> e2e: reusing unchanged image $case_image"
 		else
+			# shellcheck disable=SC2154 # The cache helper sets the image label and build arguments.
 			docker_build_with_retry "${case_build_args[@]}" \
 				--label "$image_input_label=$case_input_hash" \
 				-f e2e/Dockerfile -t "$case_image" .
@@ -272,6 +228,8 @@ cleanup() {
 	if ((exit_status != 0)) && [[ -z "$retained_log_dir" ]]; then
 		mkdir -p "$failure_log_root"
 		retained_log_dir="$(mktemp -d "$failure_log_root/run-XXXXXXXX")"
+		exec {failure_lock_fd}>"$retained_log_dir/run.lock"
+		flock -n "$failure_lock_fd"
 		echo "==> e2e: failure logs: $retained_log_dir" >&2
 	fi
 	# Remove containers before waiting for their runner processes. A runner can be

@@ -4,6 +4,7 @@
 import argparse
 import collections
 import datetime
+import fcntl
 import json
 import math
 import os
@@ -576,7 +577,9 @@ def main():
         parser.error(str(error))
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, runner.signal)
-    return runner.run()
+    with (runner.session / "run.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return runner.run()
 
 
 if __name__ == "__main__":

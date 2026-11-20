@@ -8,6 +8,8 @@ declare -A running=()
 resource_root=${TEST_RESOURCE_ROOT:-$repo_root/artifacts/test-resources}
 mkdir -p -- "$resource_root"
 resource_dir=$(mktemp -d "$resource_root/run-XXXXXXXX")
+exec {resource_lock_fd}>"$resource_dir/run.lock"
+flock -n "$resource_lock_fd"
 resource_work_dir=$(mktemp -d "${TMPDIR:-/tmp}/alm-resources.XXXXXX")
 python3 "$repo_root/dev/winvm/tools/host-resources.py" \
 	--output "$resource_work_dir/host-resources.jsonl" --interval 2 \
