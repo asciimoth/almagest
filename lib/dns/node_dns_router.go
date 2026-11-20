@@ -270,10 +270,7 @@ func (n *dnsRouterNode) OnFormularMsg(message any) error {
 }
 
 func (n *dnsRouterNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return cfg.Set(configer.Path{DNSRouterRulesField}, n.rulesText)
+	return nodekit.SaveConfigMap(cfg, map[string]any{DNSRouterRulesField: n.rulesText}, map[string]any{DNSRouterRulesField: ""})
 }
 
 func (n *dnsRouterNode) applyConfigForm(values map[string]any) error {

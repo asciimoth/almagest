@@ -417,21 +417,7 @@ func (n *tailscaleNode) OnFormularMsg(message any) error {
 }
 
 func (n *tailscaleNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		fieldControlURL:          n.config.controlURL,
-		fieldHostname:            n.config.hostname,
-		fieldAuthKeySecret:       n.config.authKeySecret,
-		fieldEphemeral:           n.config.ephemeral,
-		fieldConfirmPeers:        n.config.confirmPeers,
-		fieldListenPort:          n.config.listenPort,
-		fieldDisableDERP:         n.config.disableDERP,
-		fieldDisableDiscovery:    n.config.disableDiscovery,
-		nodekit.TLSConfigFieldID: n.config.tlsConfigName,
-		fieldStorageID:           n.config.storageID,
-	})
+	return nodekit.SaveConfigMap(cfg, n.config.values(), defaultTailscaleConfig().values())
 }
 
 func (n *tailscaleNode) commitConfig(values map[string]any) error {

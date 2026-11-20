@@ -51,6 +51,19 @@ type wireGuardPeerConfig struct {
 	amneziaWG        wireGuardAmneziaConfig
 }
 
+func (c wireGuardConfig) values() map[string]any {
+	return map[string]any{
+		"privateKeySecret":           c.privateKeySecret,
+		"listenPort":                 c.listenPort,
+		"batchSize":                  c.batchSize,
+		"ownedIPs":                   c.ownedIPs,
+		"dns":                        c.dns,
+		wireGuardAmneziaEnabledField: c.amneziaWGEnabled,
+		"amneziaWG":                  wireGuardAmneziaConfigMap(c.amneziaWG),
+		"peers":                      wireGuardPeersConfig(c.peers),
+	}
+}
+
 func defaultWireGuardConfig() wireGuardConfig {
 	return wireGuardConfig{amneziaWG: defaultWireGuardAmneziaConfig()}
 }

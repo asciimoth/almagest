@@ -260,12 +260,12 @@ func (n *fetchAddrNode) OnFormularMsg(message any) error {
 }
 
 func (n *fetchAddrNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"provider":  n.provider,
 		"tlsConfig": n.tlsConfigName,
+	}, map[string]any{
+		"provider":  normalizeFetchAddrProvider(DefaultFetchAddrProvider, n.providers),
+		"tlsConfig": "",
 	})
 }
 

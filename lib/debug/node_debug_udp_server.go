@@ -173,7 +173,7 @@ func (n *udpPingServerNode) OnFormularMsg(message any) error {
 }
 
 func (n *udpPingServerNode) OnSave(cfg configer.Config) error {
-	return saveUDPPingConfig(cfg, n.cfg)
+	return saveUDPPingConfig(cfg, n.cfg, true)
 }
 
 func (n *udpPingServerNode) afterConfigChanged() {

@@ -32,6 +32,19 @@ type amnesiaConfig struct {
 	storageID              string
 }
 
+func (c amnesiaConfig) values() map[string]any {
+	return map[string]any{
+		fieldEnabled:                c.enabled,
+		fieldConnectionSecret:       c.connectionSecret,
+		fieldServerCountryCode:      c.serverCountryCode,
+		fieldConnectEvent:           c.connectEvent,
+		nodekit.TLSConfigFieldID:    c.tlsConfigName,
+		fieldGatewayURL:             c.gatewayURL,
+		fieldGatewayPublicKeySecret: c.gatewayPublicKeySecret,
+		fieldStorageID:              c.storageID,
+	}
+}
+
 func defaultAmnesiaConfig() amnesiaConfig {
 	return amnesiaConfig{enabled: true}
 }

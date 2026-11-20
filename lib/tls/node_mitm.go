@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	gonnecttls "github.com/asciimoth/gonnect/tls"
@@ -182,14 +183,18 @@ func (n *tlsMITMNode) OnFormularMsg(message any) error {
 	return nil
 }
 
+func (c tlsMITMConfig) values() map[string]any {
+	return map[string]any{
+		fieldTLSConfig:       c.tlsConfigName,
+		fieldSniffBufferSize: c.sniffBufferSize,
+		fieldLeafTTLSeconds:  c.leafTTLSeconds,
+		fieldFilterMode:      c.filterMode,
+		fieldFilterRules:     c.filterRules,
+	}
+}
+
 func (n *tlsMITMNode) OnSave(cfg configer.Config) error {
-	return saveNodeConfig(cfg, map[string]any{
-		fieldTLSConfig:       n.config.tlsConfigName,
-		fieldSniffBufferSize: n.config.sniffBufferSize,
-		fieldLeafTTLSeconds:  n.config.leafTTLSeconds,
-		fieldFilterMode:      n.config.filterMode,
-		fieldFilterRules:     n.config.filterRules,
-	})
+	return nodekit.SaveConfigMap(cfg, n.config.values(), readTLSMITMConfig(nil).values())
 }
 
 func (n *tlsMITMNode) requestNetwork() {

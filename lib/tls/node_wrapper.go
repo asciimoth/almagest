@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	gonnecttls "github.com/asciimoth/gonnect/tls"
@@ -184,15 +185,19 @@ func (n *tlsWrapperNode) OnFormularMsg(message any) error {
 	return nil
 }
 
+func (c tlsWrapperConfig) values() map[string]any {
+	return map[string]any{
+		fieldTLSConfig:        c.tlsConfigName,
+		fieldClientServerName: c.clientServerName,
+		fieldClientALPN:       c.clientALPN,
+		fieldServerName:       c.serverName,
+		fieldServerALPN:       c.serverALPN,
+		fieldLeafTTLSeconds:   c.leafTTLSeconds,
+	}
+}
+
 func (n *tlsWrapperNode) OnSave(cfg configer.Config) error {
-	return saveNodeConfig(cfg, map[string]any{
-		fieldTLSConfig:        n.config.tlsConfigName,
-		fieldClientServerName: n.config.clientServerName,
-		fieldClientALPN:       n.config.clientALPN,
-		fieldServerName:       n.config.serverName,
-		fieldServerALPN:       n.config.serverALPN,
-		fieldLeafTTLSeconds:   n.config.leafTTLSeconds,
-	})
+	return nodekit.SaveConfigMap(cfg, n.config.values(), readTLSWrapperConfig(nil).values())
 }
 
 func (n *tlsWrapperNode) requestNetwork() {

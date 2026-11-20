@@ -8,6 +8,7 @@ import (
 
 	cmdrunner "github.com/asciimoth/almagest/bin/almagestd/command"
 	"github.com/asciimoth/almagest/bin/almagestd/daemonservices"
+	"github.com/asciimoth/almagest/lib/nodekit"
 	tornodes "github.com/asciimoth/almagest/lib/tor"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -324,13 +325,11 @@ func (n *commandNode) OnFormularMsg(message any) error {
 }
 
 func (n *commandNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	if n.command == "" {
-		return nil
-	}
-	return cfg.Set(configer.Path{commandNodeCommandField}, n.command)
+	return nodekit.SaveConfigMap(cfg, map[string]any{
+		commandNodeCommandField: n.command,
+	}, map[string]any{
+		commandNodeCommandField: "",
+	})
 }
 
 func (n *commandNode) applyConfigForm(values map[string]any) error {

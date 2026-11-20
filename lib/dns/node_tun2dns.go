@@ -197,11 +197,10 @@ func (n *tun2DNSNode) OnFormularMsg(message any) error {
 }
 
 func (n *tun2DNSNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		Tun2DNSRequestTimeoutMSField: n.requestTimeoutMS,
+	}, map[string]any{
+		Tun2DNSRequestTimeoutMSField: 0,
 	})
 }
 

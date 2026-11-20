@@ -201,14 +201,15 @@ assert_socks_body 1082 127.0.0.1 8081 stable
 # links. Removing the position must have the same property.
 python3 - /tmp/config-edit-stage1-canonical.hujson /tmp/config-edit-position.hujson <<'PY'
 import pathlib
+import re
 import sys
 
 source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-marker = '"Stable Mock": {"Class": "almagest/MockNetwork", "allowAnyHost": true}'
-replacement = '"Stable Mock": {"Class": "almagest/MockNetwork", "Pos": "120 240", "allowAnyHost": true}'
-if source.count(marker) != 1:
+pattern = r'("Stable Mock"\s*:\s*\{\s*"Class"\s*:\s*"almagest/MockNetwork")'
+source, count = re.subn(pattern, r'\1, "Pos": "120 240"', source)
+if count != 1:
     raise SystemExit("stable mock marker was not found exactly once")
-pathlib.Path(sys.argv[2]).write_text(source.replace(marker, replacement, 1), encoding="utf-8")
+pathlib.Path(sys.argv[2]).write_text(source, encoding="utf-8")
 PY
 cli config apply --revision "$revision_stage1" /tmp/config-edit-position.hujson \
 	>/tmp/config-edit-position-result.json

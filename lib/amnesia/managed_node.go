@@ -501,17 +501,7 @@ func (n *managedAmnesiaNode) OnFormularMsg(message any) error {
 }
 
 func (n *managedAmnesiaNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		fieldConnectionSecret:       n.config.connectionSecret,
-		fieldServerCountryCode:      n.config.serverCountryCode,
-		nodekit.TLSConfigFieldID:    n.config.tlsConfigName,
-		fieldGatewayURL:             n.config.gatewayURL,
-		fieldGatewayPublicKeySecret: n.config.gatewayPublicKeySecret,
-		fieldStorageID:              n.config.storageID,
-	})
+	return nodekit.SaveConfigMap(cfg, n.config.values(), readManagedAmnesiaConfig(nil).values())
 }
 
 func (n *managedAmnesiaNode) commitConfig(values map[string]any) error {

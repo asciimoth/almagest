@@ -239,16 +239,20 @@ func (n *meshNamesNode) OnFormularMsg(message any) error {
 }
 
 func (n *meshNamesNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		MeshNamesRequestTimeoutMSField:      n.requestTimeoutMS,
 		MeshNamesDisableMeshnameField:       n.disableMeshname,
 		MeshNamesDisableMeshipField:         n.disableMeship,
 		MeshNamesDisablePKYggField:          n.disablePKYgg,
 		MeshNamesDisableYggField:            n.disableYgg,
 		MeshNamesDisableIPv6LiteralNetField: n.disableIPv6LiteralNet,
+	}, map[string]any{
+		MeshNamesRequestTimeoutMSField:      0,
+		MeshNamesDisableMeshnameField:       false,
+		MeshNamesDisableMeshipField:         false,
+		MeshNamesDisablePKYggField:          false,
+		MeshNamesDisableYggField:            false,
+		MeshNamesDisableIPv6LiteralNetField: false,
 	})
 }
 

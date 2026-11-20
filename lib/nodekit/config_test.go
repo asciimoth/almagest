@@ -62,3 +62,29 @@ func (c *recordingConfig) Set(path configer.Path, value any) error {
 	c.setValues[path[0]] = value
 	return nil
 }
+
+func TestSaveConfigMapPreservesExplicitDefaults(t *testing.T) {
+	cfg := configer.NewMemory(map[string]any{
+		"Class": "test/Example", "explicit": nil, "stale": true,
+	})
+	values := map[string]any{
+		"explicit": false, "implicit": []string{"a"}, "changed": 1, "required": "",
+	}
+	defaults := map[string]any{"explicit": false, "implicit": []string{"a"}, "changed": 0}
+	want := map[string]any{"Class": "test/Example", "explicit": false, "changed": 1, "required": ""}
+	for range 2 {
+		if err := SaveConfigMap(cfg, values, defaults); err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Snapshot(); !reflect.DeepEqual(got, configer.NewMemory(want).Snapshot()) {
+			t.Fatalf("saved %#v, want %#v", got, want)
+		}
+	}
+	values["changed"] = 0
+	if err := SaveConfigMap(cfg, values, defaults); err != nil {
+		t.Fatal(err)
+	}
+	if got := configer.Int(cfg, configer.Path{"changed"}, -1); got != 0 {
+		t.Fatalf("reset field = %v", got)
+	}
+}

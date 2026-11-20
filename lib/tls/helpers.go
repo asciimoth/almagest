@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -334,23 +333,6 @@ func formApplyBool(values map[string]any, key string, fallback bool) bool {
 		return value
 	}
 	return fallback
-}
-
-func saveNodeConfig(cfg configer.Config, values map[string]any) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		if err := cfg.Set(configer.Path{key}, values[key]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func emitWrappedNetwork(

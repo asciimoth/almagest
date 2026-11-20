@@ -2,6 +2,7 @@ package tunnodes_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -621,7 +622,6 @@ func (f vtunSpooferE2EFixture) assertSavedConfig(cfg configer.Config, vtunName, 
 		{configer.Path{"nodes", spooferName, "icmpLimit"}, 1.5},
 		{configer.Path{"nodes", spooferName, "tcpSendBufferSize"}, 4096},
 		{configer.Path{"nodes", spooferName, "tcpReceiveBufferSize"}, 4096},
-		{configer.Path{"nodes", spooferName, "congestionControlAlg"}, ""},
 		{configer.Path{"nodes", spooferName, "disableNagle"}, true},
 		{configer.Path{"nodes", spooferName, "disableTCPModRecBuff"}, true},
 		{configer.Path{"nodes", spooferName, "tcpKeepAlive"}, true},
@@ -639,6 +639,9 @@ func (f vtunSpooferE2EFixture) assertSavedConfig(cfg configer.Config, vtunName, 
 		if !sameConfigValue(got, entry.value) {
 			f.T.Fatalf("saved config %v = %#v (%T), want %#v (%T)", entry.path, got, got, entry.value, entry.value)
 		}
+	}
+	if _, err := cfg.Get(configer.Path{"nodes", spooferName, "congestionControlAlg"}); !errors.Is(err, configer.ErrNotFound) {
+		f.T.Fatalf("expected the default congestionControlAlg to be omitted, got %v", err)
 	}
 }
 

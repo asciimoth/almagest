@@ -230,13 +230,14 @@ func (n *socksClientNode) OnFormularMsg(message any) error {
 }
 
 func (n *socksClientNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"proxyURL":       n.proxyURL,
 		"passwordSecret": n.passwordSecret,
 		"tlsConfig":      n.tlsConfigName,
+	}, map[string]any{
+		"proxyURL":       DefaultSocksClientProxyURL,
+		"passwordSecret": "",
+		"tlsConfig":      "",
 	})
 }
 

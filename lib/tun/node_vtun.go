@@ -207,21 +207,22 @@ func (n *vtunNode) OnFormularMsg(message any) error {
 }
 
 func (n *vtunNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
+	return nodekit.SaveConfigMap(cfg, n.config.configMap(), defaultVTunConfig().configMap())
+}
+
+func (c vtunConfig) configMap() map[string]any {
+	return map[string]any{
+		"name":       c.name,
+		"localAddrs": c.localAddrs,
+		"dnsServers": c.dnsServers,
+		"mtu":        c.mtu,
+		"endpointCh": c.endpointCh,
+		"eventCh":    c.eventCh,
+		// "mwo":            c.mwo,
+		// "mro":            c.mro,
+		"noLoopbackAddr": c.noLoopbackAddr,
+		"disableSACK":    c.disableSACK,
 	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		"name":       n.config.name,
-		"localAddrs": n.config.localAddrs,
-		"dnsServers": n.config.dnsServers,
-		"mtu":        n.config.mtu,
-		"endpointCh": n.config.endpointCh,
-		"eventCh":    n.config.eventCh,
-		// "mwo":            n.config.mwo,
-		// "mro":            n.config.mro,
-		"noLoopbackAddr": n.config.noLoopbackAddr,
-		"disableSACK":    n.config.disableSACK,
-	})
 }
 
 func (n *vtunNode) applyConfigForm(values map[string]any) error {

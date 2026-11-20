@@ -9,7 +9,6 @@ import (
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/gonnect/sysnet"
-	"github.com/asciimoth/pasta/pasta"
 )
 
 type localProxyConfig struct {
@@ -45,13 +44,14 @@ func (c localProxyConfig) validate() error {
 }
 
 func saveLocalProxyConfig(cfg configer.Config, config localProxyConfig) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
+	return nodekit.SaveConfigMap(cfg, localProxyConfigValues(config), localProxyConfigValues(defaultLocalProxyConfig()))
+}
+
+func localProxyConfigValues(config localProxyConfig) map[string]any {
 	values := socksServerConfigValues(config.server)
 	values["exclude"] = localProxyRulesConfig(config.exclude)
 	values["include"] = localProxyRulesConfig(config.include)
-	return nodekit.SetConfigMap(cfg, values)
+	return values
 }
 
 func localProxyConfigWithValues(current localProxyConfig, values map[string]any) localProxyConfig {

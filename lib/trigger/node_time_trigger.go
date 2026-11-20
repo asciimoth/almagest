@@ -226,16 +226,17 @@ func (n *timeTriggerNode) OnFormularMsg(message any) error {
 	return nil
 }
 
-func (n *timeTriggerNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
+func (c timeTriggerConfig) values() map[string]any {
+	return map[string]any{
+		"mode":        c.mode,
+		"interval":    c.interval,
+		"dailyTime":   c.dailyTime,
+		"emitOnReady": c.emitOnReady,
 	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		"mode":        n.config.mode,
-		"interval":    n.config.interval,
-		"dailyTime":   n.config.dailyTime,
-		"emitOnReady": n.config.emitOnReady,
-	})
+}
+
+func (n *timeTriggerNode) OnSave(cfg configer.Config) error {
+	return nodekit.SaveConfigMap(cfg, n.config.values(), defaultTimeTriggerConfig().values())
 }
 
 func (n *timeTriggerNode) applyConfigForm(values map[string]any) error {

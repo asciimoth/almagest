@@ -21,6 +21,17 @@ type managedAmnesiaConfig struct {
 	storageID              string
 }
 
+func (c managedAmnesiaConfig) values() map[string]any {
+	return map[string]any{
+		fieldConnectionSecret:       c.connectionSecret,
+		fieldServerCountryCode:      c.serverCountryCode,
+		nodekit.TLSConfigFieldID:    c.tlsConfigName,
+		fieldGatewayURL:             c.gatewayURL,
+		fieldGatewayPublicKeySecret: c.gatewayPublicKeySecret,
+		fieldStorageID:              c.storageID,
+	}
+}
+
 func readManagedAmnesiaConfig(cfg configer.Config) managedAmnesiaConfig {
 	var out managedAmnesiaConfig
 	if cfg == nil {

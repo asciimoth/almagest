@@ -708,7 +708,9 @@ func TestTorDriverToggleMigratesLegacyClipboard(t *testing.T) {
 			config := entry["config"].(map[string]any)
 			delete(config, "On")
 			if legacy != nil {
-				config[torDriverConfigurationField].(map[string]any)["enabled"] = legacy
+				config[torDriverConfigurationField] = map[string]any{
+					"enabled": legacy,
+				}
 			}
 			data, err := json.Marshal(clip)
 			if err != nil {

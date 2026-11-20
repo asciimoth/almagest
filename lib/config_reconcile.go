@@ -86,7 +86,9 @@ func (e *engine) ReconcileConfig(cfg configer.Config) (ConfigReconcileResult, er
 		return ConfigReconcileResult{}, err
 	}
 
-	currentRoot := configer.NewMemory(nil)
+	// Save against the requested keys so an explicit default compares equal
+	// to the same value in the live node. Work on a copy of the document.
+	currentRoot := configer.NewMemory(desiredRoot.Snapshot())
 	if err := e.mainWorkspace.SaveConfig(currentRoot); err != nil {
 		return ConfigReconcileResult{}, fmt.Errorf("save current workspace config: %w", err)
 	}

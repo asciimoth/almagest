@@ -213,28 +213,29 @@ func (n *spooferNode) OnFormularMsg(message any) error {
 }
 
 func (n *spooferNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
+	return nodekit.SaveConfigMap(cfg, n.config.configMap(), defaultSpooferConfig().configMap())
+}
+
+func (c spooferConfig) configMap() map[string]any {
+	return map[string]any{
+		"mtu":                  c.mtu,
+		"queueLength":          c.queueLength,
+		"disableSACK":          c.disableSACK,
+		"ttl":                  c.ttl,
+		"icmpBurst":            c.icmpBurst,
+		"icmpLimit":            c.icmpLimit,
+		"tcpSendBufferSize":    c.tcpSendBufferSize,
+		"tcpReceiveBufferSize": c.tcpReceiveBufferSize,
+		"congestionControlAlg": c.congestionControlAlg,
+		"disableNagle":         c.disableNagle,
+		"disableTCPModRecBuff": c.disableTCPModRecBuff,
+		"tcpKeepAlive":         c.tcpKeepAlive,
+		"tcpKeepAliveIdle":     c.tcpKeepAliveIdle,
+		"tcpKeepAliveInterval": c.tcpKeepAliveInterval,
+		"tcpKeepAliveCount":    c.tcpKeepAliveCount,
+		"tcpForwardWnd":        c.tcpForwardWnd,
+		"tcpForwardAttempts":   c.tcpForwardAttempts,
 	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		"mtu":                  n.config.mtu,
-		"queueLength":          n.config.queueLength,
-		"disableSACK":          n.config.disableSACK,
-		"ttl":                  n.config.ttl,
-		"icmpBurst":            n.config.icmpBurst,
-		"icmpLimit":            n.config.icmpLimit,
-		"tcpSendBufferSize":    n.config.tcpSendBufferSize,
-		"tcpReceiveBufferSize": n.config.tcpReceiveBufferSize,
-		"congestionControlAlg": n.config.congestionControlAlg,
-		"disableNagle":         n.config.disableNagle,
-		"disableTCPModRecBuff": n.config.disableTCPModRecBuff,
-		"tcpKeepAlive":         n.config.tcpKeepAlive,
-		"tcpKeepAliveIdle":     n.config.tcpKeepAliveIdle,
-		"tcpKeepAliveInterval": n.config.tcpKeepAliveInterval,
-		"tcpKeepAliveCount":    n.config.tcpKeepAliveCount,
-		"tcpForwardWnd":        n.config.tcpForwardWnd,
-		"tcpForwardAttempts":   n.config.tcpForwardAttempts,
-	})
 }
 
 func (n *spooferNode) applyConfigForm(values map[string]any) error {

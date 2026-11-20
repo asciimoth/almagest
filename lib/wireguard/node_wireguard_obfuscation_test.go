@@ -2,6 +2,7 @@ package wireguardnodes
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -105,6 +106,7 @@ func TestWireGuardDisabledPeerObfuscationUsesDefaultOverride(t *testing.T) {
 
 func TestWireGuardLegacyObfuscationConfigMigration(t *testing.T) {
 	legacyAWG := wireGuardTestAmneziaConfig()
+	legacyAWG.initiationPackets = defaultWireGuardAmneziaConfig().initiationPackets
 	legacy := defaultWireGuardConfig()
 	legacy.read(configer.NewMemory(map[string]any{
 		"amneziaWG": wireGuardAmneziaConfigMap(legacyAWG),
@@ -120,6 +122,20 @@ func TestWireGuardLegacyObfuscationConfigMigration(t *testing.T) {
 	}))
 	if explicitlyDisabled.amneziaWGEnabled {
 		t.Fatal("explicitly disabled node AWG profile was enabled")
+	}
+
+	saved := configer.NewMemory(map[string]any{})
+	node := &wireGuardNode{config: explicitlyDisabled}
+	if err := node.OnSave(saved); err != nil {
+		t.Fatalf("save disabled AWG profile: %v", err)
+	}
+	if _, err := saved.Get(configer.Path{"amneziaWG", "initiationPackets"}); !errors.Is(err, configer.ErrNotFound) {
+		t.Fatalf("default AWG initiation packets lookup error = %v, want ErrNotFound", err)
+	}
+	restored := defaultWireGuardConfig()
+	restored.read(saved)
+	if restored.amneziaWGEnabled || restored.amneziaWG != explicitlyDisabled.amneziaWG {
+		t.Fatal("save and restore changed the disabled AWG profile")
 	}
 
 	_, publicKey := wireGuardTestKeyPair(t, 203)

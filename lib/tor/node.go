@@ -354,10 +354,18 @@ func (n *torDriverNode) OnTrigger() error {
 }
 
 func (n *torDriverNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
+	current := configer.NewMemory(nil)
+	if err := configer.Marshal(current, n.config); err != nil {
 		return err
 	}
-	return configer.Marshal(cfg.View(configer.Path{torDriverConfigurationField}), n.config)
+	defaults := configer.NewMemory(nil)
+	if err := configer.Marshal(defaults, defaultTorDriverConfig()); err != nil {
+		return err
+	}
+	return nodekit.SaveConfigMap(cfg,
+		map[string]any{torDriverConfigurationField: current.Snapshot()},
+		map[string]any{torDriverConfigurationField: defaults.Snapshot()},
+	)
 }
 
 func (n *torDriverNode) handleSecretChanged(msg storage.SecretValueChanged) {

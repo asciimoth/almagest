@@ -3,17 +3,17 @@ package httpnodes
 import (
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
-	"github.com/asciimoth/pasta/pasta"
 )
 
 func (n *httpServerNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"host":     n.host,
 		"port":     n.port,
 		"response": n.response,
+	}, map[string]any{
+		"host":     DefaultHTTPServerHost,
+		"port":     DefaultHTTPServerPort,
+		"response": "",
 	})
 }
 

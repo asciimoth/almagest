@@ -1,6 +1,7 @@
 package dnsnodes_test
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -45,8 +46,8 @@ func TestDNSServerPortsMenuAndSaveConfigE2E(t *testing.T) {
 	if got := configer.String(nodeCfg, configer.Path{dnsnodes.DNSServerNetworkField}, ""); got != "udp4" {
 		t.Fatalf("saved network = %q, want udp4", got)
 	}
-	if got := configer.String(nodeCfg, configer.Path{dnsnodes.DNSServerHostField}, ""); got != "127.0.0.1" {
-		t.Fatalf("saved host = %q, want 127.0.0.1", got)
+	if _, err := nodeCfg.Get(configer.Path{dnsnodes.DNSServerHostField}); !errors.Is(err, configer.ErrNotFound) {
+		t.Fatalf("expected the default field to be omitted, got %v", err)
 	}
 	if got := configer.Int(nodeCfg, configer.Path{dnsnodes.DNSServerPortField}, 0); got != port {
 		t.Fatalf("saved port = %d, want %d", got, port)

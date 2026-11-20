@@ -2,13 +2,42 @@ package tornodes
 
 import (
 	"encoding/base64"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/asciimoth/configer/configer"
 	sandbox "github.com/asciimoth/gobox"
 	tor "github.com/asciimoth/tor-driver"
 )
+
+func TestTorDriverSaveKeepsExplicitDefaultsAndRestoresImplicitDefaults(t *testing.T) {
+	config := defaultTorDriverConfig()
+	config.Driver.MaxProxyConnections = 12
+	node := &torDriverNode{config: config}
+	saved := configer.NewMemory(map[string]any{
+		torDriverConfigurationField: map[string]any{
+			"driver": map[string]any{"strictNodes": false},
+		},
+	})
+	if err := node.OnSave(saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saved.Get(configer.Path{torDriverConfigurationField, "networks"}); !errors.Is(err, configer.ErrNotFound) {
+		t.Fatalf("default network config lookup error = %v, want ErrNotFound", err)
+	}
+	if value, err := saved.Get(configer.Path{torDriverConfigurationField, "driver", "strictNodes"}); err != nil || value != false {
+		t.Fatalf("explicit strictNodes = %#v, %v; want false", value, err)
+	}
+	restored, err := (TorDriverClass{}).NewNode(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.(*torDriverNode).config; !reflect.DeepEqual(got, config) {
+		t.Fatalf("restored config = %#v, want %#v", got, config)
+	}
+}
 
 func TestTorDriverConfigMapsDaemonFeatures(t *testing.T) {
 	fingerprints := []string{

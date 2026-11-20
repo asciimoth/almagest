@@ -258,13 +258,15 @@ func (n *dnsCacheNode) OnFormularMsg(message any) error {
 }
 
 func (n *dnsCacheNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	defaults := defaultDNSCacheConfig()
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		dnsCacheStorageNameField:      n.config.storageName,
 		dnsCacheReverseLookupsField:   n.config.reverseLookups,
 		dnsCacheStorageWriteOnlyField: n.config.writeOnly,
+	}, map[string]any{
+		dnsCacheStorageNameField:      defaults.storageName,
+		dnsCacheReverseLookupsField:   defaults.reverseLookups,
+		dnsCacheStorageWriteOnlyField: defaults.writeOnly,
 	})
 }
 

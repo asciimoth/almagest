@@ -75,14 +75,6 @@ func TestTLSConfigParsingHelpers(t *testing.T) {
 	if !formApplyBool(values, "bool", false) || !formApplyBool(values, "missing", true) {
 		t.Fatal("formApplyBool returned an incorrect result")
 	}
-
-	cfg := configer.NewMemory(nil)
-	if err := saveNodeConfig(cfg, map[string]any{"b": 2, "a": 1}); err != nil {
-		t.Fatal(err)
-	}
-	if got := configer.Int(cfg, configer.Path{"a"}, 0); got != 1 {
-		t.Fatalf("saved a = %d", got)
-	}
 }
 
 func TestTLSNodeValidationAndSaveBranches(t *testing.T) {
@@ -98,8 +90,26 @@ func TestTLSNodeValidationAndSaveBranches(t *testing.T) {
 	if wrapper.formErr == "" {
 		t.Fatal("wrapper accepted empty server name")
 	}
-	if err := wrapper.OnSave(configer.NewMemory(nil)); err != nil {
+	cfg := configer.NewMemory(map[string]any{fieldClientALPN: "", "stale": true})
+	if err := wrapper.OnSave(cfg); err != nil {
 		t.Fatal(err)
+	}
+	saved := cfg.Snapshot().(map[string]any)
+	for key, want := range map[string]any{
+		fieldClientALPN: "",
+		fieldServerName: "",
+	} {
+		if got := saved[key]; got != want {
+			t.Errorf("saved %s = %#v, want %#v", key, got, want)
+		}
+	}
+	if got := configer.Int(cfg, configer.Path{fieldLeafTTLSeconds}, -1); got != 1 {
+		t.Errorf("saved leafTTLSeconds = %d, want 1", got)
+	}
+	for _, key := range []string{fieldServerALPN, "stale"} {
+		if got, present := saved[key]; present {
+			t.Errorf("saved %s = %#v, want key absent", key, got)
+		}
 	}
 	_ = wrapper.OnInbox(pasta.InboxMessage{Payload: "ignored"})
 	_ = wrapper.OnFormularMsg("ignored")

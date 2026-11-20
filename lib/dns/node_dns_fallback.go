@@ -275,11 +275,10 @@ func (n *dnsFallbackNode) OnFormularMsg(message any) error {
 }
 
 func (n *dnsFallbackNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		DNSFallbackAttemptTimeoutMSField: n.attemptTimeoutMS,
+	}, map[string]any{
+		DNSFallbackAttemptTimeoutMSField: 0,
 	})
 }
 

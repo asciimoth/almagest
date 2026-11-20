@@ -2,6 +2,7 @@ package dnsnodes_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -44,8 +45,8 @@ func TestDnsCachePortsMenuAndSaveConfigE2E(t *testing.T) {
 	if got := configer.String(nodeCfg, configer.Path{dnsnodes.DNSCacheStorageNameField}, ""); got != "shared" {
 		t.Fatalf("saved storageName = %q, want shared", got)
 	}
-	if got := configer.Bool(nodeCfg, configer.Path{dnsnodes.DNSCacheReverseLookupsField}, false); !got {
-		t.Fatal("saved reverseLookups = false, want true")
+	if _, err := nodeCfg.Get(configer.Path{dnsnodes.DNSCacheReverseLookupsField}); !errors.Is(err, configer.ErrNotFound) {
+		t.Fatalf("expected the default field to be omitted, got %v", err)
 	}
 	if got := configer.Bool(nodeCfg, configer.Path{dnsnodes.DNSCacheStorageWriteOnlyField}, false); !got {
 		t.Fatal("saved writeOnly = false, want true")

@@ -9,7 +9,6 @@ import (
 
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
-	"github.com/asciimoth/pasta/pasta"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
@@ -126,14 +125,16 @@ func defaultDNSServerHostForNetwork(network string) string {
 }
 
 func (n *dnsServerNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		DNSServerNetworkField:          n.config.network,
 		DNSServerHostField:             n.config.host,
 		DNSServerPortField:             n.config.port,
 		DNSServerRequestTimeoutMSField: n.config.requestTimeoutMS,
+	}, map[string]any{
+		DNSServerNetworkField:          DefaultDNSServerNetwork,
+		DNSServerHostField:             DefaultDNSServerHost,
+		DNSServerPortField:             DefaultDNSServerPort,
+		DNSServerRequestTimeoutMSField: 0,
 	})
 }
 

@@ -19,7 +19,14 @@ import (
 const workspace = "main"
 
 func apply(e *e2etest.NodeE2E, id uint64, block string, values map[string]any) {
-	e.Engine.SendNodeFormularMsg(workspace, id, formular.FormApplyMessage{MessageBase: testkit.FormMessageBase(formular.MessageFormApply, id), BlockID: block, Values: values})
+	e.T.Helper()
+	if !e.Engine.SendNodeFormularMsgAndWait(workspace, id, formular.FormApplyMessage{
+		MessageBase: testkit.FormMessageBase(formular.MessageFormApply, id),
+		BlockID:     block,
+		Values:      values,
+	}) {
+		e.T.Fatalf("form message for block %q was not delivered", block)
+	}
 }
 func setYggdrasilOn(e *e2etest.NodeE2E, id uint64, on bool) {
 	e.T.Helper()

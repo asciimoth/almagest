@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -134,6 +135,16 @@ func FirewallConfigValue(cfg *gonnect.FirewallConfig) any {
 		return map[string]any{}
 	}
 	return value
+}
+
+// SaveFirewallConfig keeps explicit empty policy fields when saving a node.
+func SaveFirewallConfig(cfg configer.Config, key string, policy *gonnect.FirewallConfig) error {
+	defaults := map[string]any{"exclude": []any{}, "include": []any{}, "responseTTL": ""}
+	values := maps.Clone(defaults)
+	if err := json.Unmarshal([]byte(FormatFirewallConfigJSON(policy)), &values); err != nil {
+		return err
+	}
+	return SaveConfigMap(cfg, map[string]any{key: values}, map[string]any{key: defaults})
 }
 
 // FormatFirewallConfigJSON returns the canonical policy as indented JSON for

@@ -12,6 +12,7 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 
 	"github.com/asciimoth/almagest/lib/logging"
+	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
 const configReconcileTestClassName = "test/ConfigReconcile"
@@ -71,10 +72,7 @@ func (n *configReconcileTestNode) OnStop() {
 func (*configReconcileTestNode) PreLinkAdd(uint64, string, string) error { return nil }
 
 func (n *configReconcileTestNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return cfg.Set(configer.Path{"value"}, n.value)
+	return nodekit.SaveConfigMap(cfg, map[string]any{"value": n.value}, map[string]any{"value": ""})
 }
 
 func TestEngineReconcileConfigReinitializesOnlyAffectedGraphParts(t *testing.T) {

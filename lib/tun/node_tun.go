@@ -218,14 +218,16 @@ func (n *tunNode) OnFormularMsg(message any) error {
 }
 
 func (n *tunNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"name":      n.config.name,
 		"tunAddrs":  n.config.tunAddrs,
 		"tunRoutes": n.config.tunRoutes,
 		"mtu":       n.config.mtu,
+	}, map[string]any{
+		"name":      "",
+		"tunAddrs":  "",
+		"tunRoutes": "",
+		"mtu":       0,
 	})
 }
 

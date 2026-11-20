@@ -3,6 +3,7 @@ package networknodes
 import (
 	"fmt"
 
+	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/gonnect"
@@ -179,10 +180,7 @@ func (n *remapperNode) OnFormularMsg(message any) error {
 }
 
 func (n *remapperNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return cfg.Set(configer.Path{RemapperRulesField}, n.rulesText)
+	return nodekit.SaveConfigMap(cfg, map[string]any{RemapperRulesField: n.rulesText}, map[string]any{RemapperRulesField: ""})
 }
 
 func (n *remapperNode) applyConfigForm(values map[string]any) error {

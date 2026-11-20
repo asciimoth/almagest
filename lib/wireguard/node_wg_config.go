@@ -14,6 +14,8 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 	wgdevice "github.com/asciimoth/wgo/device"
+
+	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
 const (
@@ -278,10 +280,10 @@ func (n *wgConfigNode) OnFormularMsg(message any) error {
 }
 
 func (n *wgConfigNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return cfg.Set(configer.Path{"peers"}, wireGuardPeersConfig(n.peers))
+	return nodekit.SaveConfigMap(cfg,
+		map[string]any{"peers": wireGuardPeersConfig(n.peers)},
+		map[string]any{"peers": wireGuardPeersConfig(nil)},
+	)
 }
 
 func (n *wgConfigNode) commitPeersForm(peers []wireGuardPeerConfig) error {

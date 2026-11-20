@@ -44,7 +44,7 @@ func packageNodeClasses(runtime *engine, _ bool) []pasta.NodeClass {
 		tunnodes.VTunClass{Runtime: runtime},
 		wireguardnodes.WireGuardClass{Runtime: runtime},
 		wireguardnodes.WGConfigClass{Runtime: runtime},
-		std.StringConstantClass{},
-		std.ObjectConstantClass{},
+		withStdConfigDefaults(std.StringConstantClass{}),
+		withStdConfigDefaults(std.ObjectConstantClass{}),
 	}
 }

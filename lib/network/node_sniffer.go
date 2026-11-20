@@ -268,12 +268,12 @@ func (n *snifferNode) OnFormularMsg(message any) error {
 }
 
 func (n *snifferNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		snifferRulesField:               n.rulesText,
 		snifferDNSCacheStorageNameField: n.dnsCacheStorageName,
+	}, map[string]any{
+		snifferRulesField:               "",
+		snifferDNSCacheStorageNameField: "",
 	})
 }
 

@@ -2,6 +2,7 @@ package triggernodes_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -73,7 +74,6 @@ func TestTimeTriggerNodeValidationApplyAndSave(t *testing.T) {
 	for key, want := range map[string]any{
 		"mode":        triggernodes.TimeTriggerModeInterval,
 		"interval":    "30ms",
-		"dailyTime":   "00:00",
 		"emitOnReady": true,
 	} {
 		got, err := cfg.Get(configer.Path{"nodes", "timer", key})
@@ -83,6 +83,9 @@ func TestTimeTriggerNodeValidationApplyAndSave(t *testing.T) {
 		if got != want {
 			t.Fatalf("saved key %s = %#v, want %#v", key, got, want)
 		}
+	}
+	if got, err := cfg.Get(configer.Path{"nodes", "timer", "dailyTime"}); !errors.Is(err, configer.ErrNotFound) {
+		t.Errorf("saved dailyTime = %#v, error %v, want default omitted", got, err)
 	}
 }
 

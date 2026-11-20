@@ -334,13 +334,14 @@ func (n *dnsClientNode) OnFormularMsg(message any) error {
 }
 
 func (n *dnsClientNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		"servers":                      slices.Clone(n.config.servers),
+	return nodekit.SaveConfigMap(cfg, map[string]any{
+		"servers":                      append([]string{}, n.config.servers...),
 		"tlsConfig":                    n.config.tlsConfigName,
 		DNSClientRequestTimeoutMSField: n.config.requestTimeoutMS,
+	}, map[string]any{
+		"servers":                      []string{},
+		"tlsConfig":                    "",
+		DNSClientRequestTimeoutMSField: 0,
 	})
 }
 

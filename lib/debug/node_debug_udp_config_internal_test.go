@@ -73,7 +73,7 @@ func TestUDPPingConfigReadFormAndSave(t *testing.T) {
 		t.Fatal("empty form changed config")
 	}
 	stored := configer.NewMemory(map[string]any{"Class": "keep", "obsolete": true})
-	if err := saveUDPPingConfig(stored, cfg); err != nil {
+	if err := saveUDPPingConfig(stored, cfg, false); err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]string{

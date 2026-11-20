@@ -10,7 +10,6 @@ import (
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
-	"github.com/asciimoth/pasta/pasta"
 	ss "golang.getoutline.org/sdk/transport/shadowsocks"
 )
 
@@ -107,10 +106,7 @@ func (c shadowsocksConfig) configBlock(errText string, server bool) formular.Blo
 	}}
 }
 func saveShadowsocksConfig(cfg configer.Config, c shadowsocksConfig) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, c.values())
+	return nodekit.SaveConfigMap(cfg, c.values(), defaultShadowsocksConfig().values())
 }
 func (c shadowsocksConfig) listenAddress() string {
 	host, port, err := net.SplitHostPort(c.address)

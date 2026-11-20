@@ -8,7 +8,6 @@ import (
 
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
-	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 )
 
@@ -224,11 +223,12 @@ func applyUDPPingForm(cfg *udpPingConfig, values map[string]any, server bool) bo
 	return before != *cfg
 }
 
-func saveUDPPingConfig(cfg configer.Config, value udpPingConfig) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+func saveUDPPingConfig(cfg configer.Config, value udpPingConfig, server bool) error {
+	return nodekit.SaveConfigMap(cfg, value.configMap(), readUDPPingConfig(nil, server).configMap())
+}
+
+func (value udpPingConfig) configMap() map[string]any {
+	return map[string]any{
 		"network":     value.network,
 		"socket_mode": value.socketMode,
 		"local_host":  value.localHost,
@@ -237,7 +237,7 @@ func saveUDPPingConfig(cfg configer.Config, value udpPingConfig) error {
 		"remote_port": value.remotePort,
 		"payload":     value.payload,
 		"timeout_ms":  int(value.timeout / time.Millisecond),
-	})
+	}
 }
 
 func (n *udpPingServerNode) updateLabel() error {

@@ -194,12 +194,12 @@ func (n *dnsQueryNode) onButtonPress(msg formular.ButtonPressMessage) error {
 }
 
 func (n *dnsQueryNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"name": n.name,
 		"type": n.qtype,
+	}, map[string]any{
+		"name": DefaultDNSQueryName,
+		"type": DefaultDNSQueryType,
 	})
 }
 

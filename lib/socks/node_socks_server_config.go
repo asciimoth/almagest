@@ -11,7 +11,6 @@ import (
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
-	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/socksgo/protocol"
 )
 
@@ -100,10 +99,7 @@ func (c socksServerConfig) hasListener() bool {
 }
 
 func saveSocksServerConfig(cfg configer.Config, config socksServerConfig) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, socksServerConfigValues(config))
+	return nodekit.SaveConfigMap(cfg, socksServerConfigValues(config), socksServerConfigValues(defaultSocksServerConfig()))
 }
 
 func socksServerConfigValues(config socksServerConfig) map[string]any {

@@ -38,6 +38,21 @@ type tailscaleConfig struct {
 	storageID        string
 }
 
+func (c tailscaleConfig) values() map[string]any {
+	return map[string]any{
+		fieldControlURL:          c.controlURL,
+		fieldHostname:            c.hostname,
+		fieldAuthKeySecret:       c.authKeySecret,
+		fieldEphemeral:           c.ephemeral,
+		fieldConfirmPeers:        c.confirmPeers,
+		fieldListenPort:          c.listenPort,
+		fieldDisableDERP:         c.disableDERP,
+		fieldDisableDiscovery:    c.disableDiscovery,
+		nodekit.TLSConfigFieldID: c.tlsConfigName,
+		fieldStorageID:           c.storageID,
+	}
+}
+
 func defaultTailscaleConfig() tailscaleConfig {
 	return tailscaleConfig{
 		controlURL: wgotailscale.DefaultControlURL,

@@ -547,19 +547,12 @@ func (n *wireGuardNode) OnInbox(message pasta.InboxMessage) error {
 	return nil
 }
 func (n *wireGuardNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
+	defaults := defaultWireGuardConfig().values()
+	if !n.config.amneziaWG.isDefault() {
+		// Legacy configs infer enabled from custom parameters when the switch is absent.
+		delete(defaults, wireGuardAmneziaEnabledField)
 	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
-		"privateKeySecret":           n.config.privateKeySecret,
-		"listenPort":                 n.config.listenPort,
-		"batchSize":                  n.config.batchSize,
-		"ownedIPs":                   n.config.ownedIPs,
-		"dns":                        n.config.dns,
-		wireGuardAmneziaEnabledField: n.config.amneziaWGEnabled,
-		"amneziaWG":                  wireGuardAmneziaConfigMap(n.config.amneziaWG),
-		"peers":                      wireGuardPeersConfig(n.config.peers),
-	})
+	return nodekit.SaveConfigMap(cfg, n.config.values(), defaults)
 }
 func (n *wireGuardNode) applyConfigForm(values map[string]any) error {
 	next := n.config.clone()

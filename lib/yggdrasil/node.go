@@ -347,10 +347,7 @@ func (n *node) sendTunConfig() {
 	}
 }
 func (n *node) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, n.config.values())
+	return nodekit.SaveConfigMap(cfg, n.config.values(), readConfig(nil).values())
 }
 func (n *node) OnFormularMsg(message any) error {
 	switch msg := message.(type) {

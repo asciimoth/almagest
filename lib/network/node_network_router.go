@@ -340,12 +340,12 @@ func (n *networkRouterNode) OnFormularMsg(message any) error {
 }
 
 func (n *networkRouterNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		NetworkRouterRulesField:               n.rulesText,
 		NetworkRouterDNSCacheStorageNameField: n.dnsCacheStorageName,
+	}, map[string]any{
+		NetworkRouterRulesField:               "",
+		NetworkRouterDNSCacheStorageNameField: "",
 	})
 }
 

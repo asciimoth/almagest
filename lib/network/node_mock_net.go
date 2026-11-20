@@ -92,11 +92,10 @@ func (n *mockNetNode) OnFormularMsg(message any) error {
 }
 
 func (n *mockNetNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"allowAnyHost": n.config.allowAnyHost,
+	}, map[string]any{
+		"allowAnyHost": defaultMockNetConfig().allowAnyHost,
 	})
 }
 

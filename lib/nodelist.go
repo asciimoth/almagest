@@ -12,6 +12,8 @@ func nodeClasses(engine *engine, isDebug bool) []pasta.NodeClass {
 	classes := packageNodeClasses(engine, isDebug)
 
 	// Add pasta standard lib classes
-	classes = append(classes, std.StdClasses()...)
+	for _, class := range std.StdClasses() {
+		classes = append(classes, withStdConfigDefaults(class))
+	}
 	return classes
 }

@@ -410,19 +410,23 @@ func (n *tunSplitterNode) OnFormularMsg(message any) error {
 }
 
 func (n *tunSplitterNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
 	if n.automatic {
-		return nil
+		return nodekit.SaveConfigMap(cfg, nil, nil)
 	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		tunSplitterRulesField:               n.rulesText,
 		"ruleCacheTTL":                      durationMilliseconds(n.routingConfig.ruleCacheTTL),
 		"ruleCacheMaxEntries":               n.routingConfig.ruleCacheMaxEntries,
 		"routeCacheTTL":                     durationMilliseconds(n.routingConfig.routeCacheTTL),
 		"routeCacheMaxEntries":              n.routingConfig.routeCacheMaxEntries,
 		tunSplitterDNSCacheStorageNameField: n.routingConfig.dnsCacheStorageName,
+	}, map[string]any{
+		tunSplitterRulesField:               "",
+		"ruleCacheTTL":                      0,
+		"ruleCacheMaxEntries":               0,
+		"routeCacheTTL":                     0,
+		"routeCacheMaxEntries":              0,
+		tunSplitterDNSCacheStorageNameField: "",
 	})
 }
 

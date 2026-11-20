@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	gonnecttls "github.com/asciimoth/gonnect/tls"
@@ -169,14 +170,18 @@ func (n *tlsTerminatorNode) OnFormularMsg(message any) error {
 	return nil
 }
 
+func (c tlsTerminatorConfig) values() map[string]any {
+	return map[string]any{
+		fieldSniffBufferSize:   c.sniffBufferSize,
+		fieldLeafTTLSeconds:    c.leafTTLSeconds,
+		fieldUseSNIHostname:    c.useSNIHostname,
+		fieldServerALPN:        c.nextProtos,
+		fieldDestinationRemaps: c.destinationRemaps,
+	}
+}
+
 func (n *tlsTerminatorNode) OnSave(cfg configer.Config) error {
-	return saveNodeConfig(cfg, map[string]any{
-		fieldSniffBufferSize:   n.config.sniffBufferSize,
-		fieldLeafTTLSeconds:    n.config.leafTTLSeconds,
-		fieldUseSNIHostname:    n.config.useSNIHostname,
-		fieldServerALPN:        n.config.nextProtos,
-		fieldDestinationRemaps: n.config.destinationRemaps,
-	})
+	return nodekit.SaveConfigMap(cfg, n.config.values(), readTLSTerminatorConfig(nil).values())
 }
 
 func (n *tlsTerminatorNode) requestNetwork() {

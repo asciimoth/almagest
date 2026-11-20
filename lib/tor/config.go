@@ -19,35 +19,37 @@ const torDriverConfigurationField = "configuration"
 // TorDriverConfig is the complete node-owned Tor configuration. It maps the
 // typed tor-driver API without exposing raw torrc text or executable paths.
 // Pasta owns the node's On state and saves it separately from these settings.
+// Keep zero values in this struct and its Driver member so saves can preserve
+// explicit defaults from the destination document.
 type TorDriverConfig struct {
 	Driver               TorDriverDaemonConfig       `json:"driver"`
 	Networks             []TorDriverNetworkConfig    `json:"networks"`
-	Services             []TorDriverServiceConfig    `json:"services,omitempty"`
-	ClientAuthorizations []TorDriverClientAuthConfig `json:"clientAuthorizations,omitempty"`
+	Services             []TorDriverServiceConfig    `json:"services"`
+	ClientAuthorizations []TorDriverClientAuthConfig `json:"clientAuthorizations"`
 }
 
 // TorDriverDaemonConfig maps node-controlled Tor network policy. Host process
 // policy, process timeouts, and logging policy are not workspace configuration.
 type TorDriverDaemonConfig struct {
-	MaxProxyConnections int               `json:"maxProxyConnections,omitempty"`
-	OutboundFailures    string            `json:"outboundFailures,omitempty"`
-	BandwidthRate       uint64            `json:"bandwidthRate,omitempty"`
-	BandwidthBurst      uint64            `json:"bandwidthBurst,omitempty"`
-	ConnectionPadding   string            `json:"connectionPadding,omitempty"`
-	CircuitPadding      string            `json:"circuitPadding,omitempty"`
-	ReachableORPorts    []uint16          `json:"reachableORPorts,omitempty"`
-	MaxPendingCircuits  uint16            `json:"maxPendingCircuits,omitempty"`
-	NumCPUs             uint16            `json:"numCPUs,omitempty"`
-	ClientIP            string            `json:"clientIP,omitempty"`
-	OnionTraffic        string            `json:"onionTraffic,omitempty"`
-	EntryNodes          []string          `json:"entryNodes,omitempty"`
-	ExitNodes           []string          `json:"exitNodes,omitempty"`
-	ExcludeNodes        []string          `json:"excludeNodes,omitempty"`
-	ExcludeExitNodes    []string          `json:"excludeExitNodes,omitempty"`
-	StrictNodes         bool              `json:"strictNodes,omitempty"`
-	UseBridges          bool              `json:"useBridges,omitempty"`
-	EnableObfs4         bool              `json:"enableObfs4,omitempty"`
-	Bridges             []TorDriverBridge `json:"bridges,omitempty"`
+	MaxProxyConnections int               `json:"maxProxyConnections"`
+	OutboundFailures    string            `json:"outboundFailures"`
+	BandwidthRate       uint64            `json:"bandwidthRate"`
+	BandwidthBurst      uint64            `json:"bandwidthBurst"`
+	ConnectionPadding   string            `json:"connectionPadding"`
+	CircuitPadding      string            `json:"circuitPadding"`
+	ReachableORPorts    []uint16          `json:"reachableORPorts"`
+	MaxPendingCircuits  uint16            `json:"maxPendingCircuits"`
+	NumCPUs             uint16            `json:"numCPUs"`
+	ClientIP            string            `json:"clientIP"`
+	OnionTraffic        string            `json:"onionTraffic"`
+	EntryNodes          []string          `json:"entryNodes"`
+	ExitNodes           []string          `json:"exitNodes"`
+	ExcludeNodes        []string          `json:"excludeNodes"`
+	ExcludeExitNodes    []string          `json:"excludeExitNodes"`
+	StrictNodes         bool              `json:"strictNodes"`
+	UseBridges          bool              `json:"useBridges"`
+	EnableObfs4         bool              `json:"enableObfs4"`
+	Bridges             []TorDriverBridge `json:"bridges"`
 }
 
 // TorDriverBridge is one plain or obfs4 bridge.

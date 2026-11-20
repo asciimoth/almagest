@@ -310,13 +310,7 @@ func (n *tunFirewallNode) OnFormularMsg(message any) error {
 }
 
 func (n *tunFirewallNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return cfg.Set(
-		configer.Path{TunFirewallRulesField},
-		nodekit.FirewallConfigValue(n.menuConfig),
-	)
+	return nodekit.SaveFirewallConfig(cfg, TunFirewallRulesField, n.menuConfig)
 }
 
 func (n *tunFirewallNode) acceptObjectConfig(event pasta.Event) error {

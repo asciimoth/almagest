@@ -324,14 +324,16 @@ func (n *httpClientNode) onButtonPress(msg formular.ButtonPressMessage) error {
 }
 
 func (n *httpClientNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"url":       n.url,
 		"method":    n.method,
 		"body":      n.body,
 		"tlsConfig": n.tlsConfigName,
+	}, map[string]any{
+		"url":       DefaultHTTPClientURL,
+		"method":    DefaultHTTPClientMethod,
+		"body":      "",
+		"tlsConfig": "",
 	})
 }
 

@@ -240,10 +240,7 @@ func (n *defaultTunNode) OnFormularMsg(message any) error {
 }
 
 func (n *defaultTunNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return nodekit.SetConfigMap(cfg, map[string]any{
+	return nodekit.SaveConfigMap(cfg, map[string]any{
 		"name":      n.config.name,
 		"tunAddrs":  n.config.tunAddrs,
 		"tunRoutes": n.config.tunRoutes,
@@ -252,6 +249,15 @@ func (n *defaultTunNode) OnSave(cfg configer.Config) error {
 		"strict":    n.config.strict,
 		"exclude":   defaultTunRulesConfig(n.config.exclude),
 		"include":   defaultTunRulesConfig(n.config.include),
+	}, map[string]any{
+		"name":      "",
+		"tunAddrs":  "",
+		"tunRoutes": "",
+		"mtu":       0,
+		"dnsIP":     "",
+		"strict":    false,
+		"exclude":   []map[string]string{},
+		"include":   []map[string]string{},
 	})
 }
 

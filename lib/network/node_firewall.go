@@ -218,13 +218,7 @@ func (n *networkFirewallNode) OnFormularMsg(message any) error {
 }
 
 func (n *networkFirewallNode) OnSave(cfg configer.Config) error {
-	if err := pasta.DeleteNodeOwnedConfigKeys(cfg); err != nil {
-		return err
-	}
-	return cfg.Set(
-		configer.Path{NetworkFirewallRulesField},
-		nodekit.FirewallConfigValue(n.menuConfig),
-	)
+	return nodekit.SaveFirewallConfig(cfg, NetworkFirewallRulesField, n.menuConfig)
 }
 
 func (n *networkFirewallNode) acceptObjectConfig(event pasta.Event) error {
