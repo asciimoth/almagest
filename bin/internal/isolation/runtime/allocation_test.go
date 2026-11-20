@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -116,6 +118,86 @@ func TestOpenResourceAcceptedCompletionSurvivesCallerCancellation(t *testing.T) 
 	time.Sleep(20 * time.Millisecond)
 	if got := releases.Load(); got != 0 {
 		t.Fatalf("caller cancellation released %d accepted resources", got)
+	}
+}
+
+func TestOpenResourceReconcilesUncertainCompletion(t *testing.T) {
+	for _, canceled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("canceled=%t", canceled), func(t *testing.T) {
+			started, queried := make(chan struct{}), make(chan struct{})
+			closed := make(chan protocol.ResourceRef, 1)
+			var queryOnce sync.Once
+			var committed atomic.Bool
+			var receipt atomic.Pointer[protocol.ResourceResult]
+			c := allocationTestClient(t, func(ctx context.Context, op protocol.Operation, body json.RawMessage) (any, error) {
+				switch op {
+				case protocol.OperationOpenSocket:
+					var req protocol.OpenSocketRequest
+					if err := transport.Decode(body, &req); err != nil {
+						return nil, err
+					}
+					ref := protocol.ResourceRef{ID: protocol.ResourceID{3}, SessionID: req.Meta.SessionID, Type: protocol.ResourceListener, GraphEpoch: req.Meta.GraphEpoch, Generation: 1}
+					receipt.Store(&protocol.ResourceResult{MutationResult: protocol.MutationResult{OperationID: req.Meta.OperationID, Outcome: protocol.OutcomeCommitted, CurrentResource: ref}, Resource: ref})
+					close(started)
+					if canceled {
+						<-ctx.Done()
+					}
+					return protocol.ResourceResult{MutationResult: protocol.MutationResult{OperationID: req.Meta.OperationID, Outcome: protocol.OutcomeUncertain, Code: "recovery"}}, nil
+				case protocol.OperationGetOperationResult:
+					var req protocol.OperationResultRequest
+					if err := transport.Decode(body, &req); err != nil {
+						return nil, err
+					}
+					queryOnce.Do(func() { close(queried) })
+					if committed.Load() {
+						return *receipt.Load(), nil
+					}
+					return protocol.ResourceResult{MutationResult: protocol.MutationResult{OperationID: req.OperationID, Outcome: protocol.OutcomeUncertain, Code: "recovery"}}, nil
+				case protocol.OperationCloseResource:
+					var req protocol.ResourceRequest
+					if err := transport.Decode(body, &req); err != nil {
+						return nil, err
+					}
+					closed <- req.Resource
+					return protocol.MutationResult{OperationID: req.Meta.OperationID, Outcome: protocol.OutcomeCommitted, CurrentResource: req.Resource}, nil
+				default:
+					return nil, protocol.ErrUnsupportedOperation
+				}
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.openResource(ctx, protocol.OperationOpenSocket, protocol.OpenSocketRequest{Meta: c.meta(true)})
+				done <- err
+			}()
+			<-started
+			if canceled {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if canceled && !errors.Is(err, context.Canceled) || !canceled && err != nil {
+					t.Fatalf("open result: %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("open did not return promptly")
+			}
+			select {
+			case <-queried:
+			case <-time.After(time.Second):
+				t.Fatal("uncertain open was not reconciled")
+			}
+			committed.Store(true)
+			select {
+			case ref := <-closed:
+				if ref != receipt.Load().Resource {
+					t.Fatalf("closed resource = %+v, want %+v", ref, receipt.Load().Resource)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("late committed listener was not closed")
+			}
+		})
 	}
 }
 

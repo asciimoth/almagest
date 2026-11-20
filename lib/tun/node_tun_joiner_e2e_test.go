@@ -764,12 +764,14 @@ func readUntilTunPacketAsync(source tun.Tun, want []byte, maxReads int) <-chan e
 
 func assertMatchedTunPacketResult(t *testing.T, result <-chan error, scenario string) {
 	t.Helper()
+	// Deep graphs allocate packet buffers in several workers. With the race
+	// detector, the first transfer can take longer than two seconds.
 	select {
 	case err := <-result:
 		if err != nil {
 			t.Fatalf("%s tun Read: %v", scenario, err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("timed out waiting for %s packet", scenario)
 	}
 }

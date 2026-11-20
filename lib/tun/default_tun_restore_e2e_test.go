@@ -533,23 +533,44 @@ func assertTunPacketEventuallyTransferred(t *testing.T, from, to tun.Tun, packet
 
 	deadline := time.NewTimer(10 * time.Second)
 	defer deadline.Stop()
-	retry := time.NewTicker(10 * time.Millisecond)
-	defer retry.Stop()
-	for {
-		writeTunPacket(t, from, packet)
-		select {
-		case got := <-resultCh:
-			if got.err != nil {
-				t.Fatalf("tun Read: %v", got.err)
+	stop := make(chan struct{})
+	defer close(stop)
+	writeErr := make(chan error, 1)
+	go func() {
+		retry := time.NewTicker(10 * time.Millisecond)
+		defer retry.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
 			}
-			if !bytes.Equal(got.packet, packet) {
-				t.Fatalf("transferred packet = %v, want %v", got.packet, packet)
+			// A deep graph can apply backpressure after the reader gets its
+			// packet. Keep a blocked probe write out of the assertion's select.
+			// Engine cleanup closes the source and releases any pending write.
+			if err := writeOneTunPacket(from, packet); err != nil {
+				writeErr <- err
+				return
 			}
-			return
-		case <-deadline.C:
-			t.Fatal("timed out waiting for transferred tun packet after replacement")
-		case <-retry.C:
+			select {
+			case <-stop:
+				return
+			case <-retry.C:
+			}
 		}
+	}()
+	select {
+	case got := <-resultCh:
+		if got.err != nil {
+			t.Fatalf("tun Read: %v", got.err)
+		}
+		if !bytes.Equal(got.packet, packet) {
+			t.Fatalf("transferred packet = %v, want %v", got.packet, packet)
+		}
+	case err := <-writeErr:
+		t.Fatalf("tun Write: %v", err)
+	case <-deadline.C:
+		t.Fatal("timed out waiting for transferred tun packet after replacement")
 	}
 }
 

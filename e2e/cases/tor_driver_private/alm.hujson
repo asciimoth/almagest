@@ -33,7 +33,7 @@
 			"Pos": "{\"x\":440,\"y\":500}",
 			"configuration": {
 				"enabled": true,
-				"driver": {},
+				"driver": {"numCPUs": 2},
 				"networks": [
 					{
 						"name": "default",

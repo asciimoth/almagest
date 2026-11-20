@@ -64,8 +64,6 @@ func makePair(e *e2etest.NodeE2E, prefix string, carrierA, carrierB uint64, host
 	p.va = e.AddNode("almagest/VTun", prefix+"va")
 	p.vb = e.AddNode("almagest/VTun", prefix+"vb")
 	e.SubscribeMenus(p.a, p.b, p.va, p.vb)
-	p.addrA = address(e, p.a)
-	p.addrB = address(e, p.b)
 	scheme := "tcp"
 	if len(schemes) > 0 {
 		scheme = schemes[0]
@@ -90,6 +88,10 @@ func makePair(e *e2etest.NodeE2E, prefix string, carrierA, carrierB uint64, host
 	}
 	e.WaitNodeLabel(p.a, "up")
 	e.WaitNodeLabel(p.b, "up")
+	// Finish runtime setup before reading the published addresses. Initial
+	// menu snapshots can arrive while the nodes still wait for their links.
+	p.addrA = address(e, p.a)
+	p.addrB = address(e, p.b)
 	return p
 }
 func (p *pair) http() {

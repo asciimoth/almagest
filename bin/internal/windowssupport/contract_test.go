@@ -73,7 +73,12 @@ func TestCheckedInExecutionManifestRequiredTestsExist(t *testing.T) {
 				if !strings.HasPrefix(required, "github.com/asciimoth/almagest/") {
 					continue
 				}
-				if _, exists := tests[required]; !exists {
+				// Source discovery lists entry functions. Subtest names can be
+				// built at runtime; ValidateGoTestEvents checks their exact names
+				// when the Windows suite runs.
+				packagePath, testName, _ := strings.Cut(required, "::")
+				entryName, _, _ := strings.Cut(testName, "/")
+				if _, exists := tests[packagePath+"::"+entryName]; !exists {
 					t.Errorf("suite %q case %q requires missing Go test %q", suite.ID, testCase.ID, required)
 				}
 			}

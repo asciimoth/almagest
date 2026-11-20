@@ -17,7 +17,10 @@ cleanup() {
 start_daemon
 trap cleanup EXIT
 
-cli flags get | jq -e '. == {}' >/dev/null || fail "missing flags file did not load as empty"
+cli flags get | jq -e '. == {launched_before: true}' >/dev/null || fail "missing flags file did not record first launch"
+# Startup writes the launch marker. Remove that file to build a snapshot
+# without flags.json and verify that restoring it preserves the live flags.
+rm "$ALMAGEST_E2E_FILE_STORAGE/flags.json"
 empty_snapshot_uuid="$(cli snapshots create --name without-flags | jq -er '.uuid')"
 printf '%s\n' '{"flags":{"snapshot":true}}' | cli flags set >"$E2E_RUNTIME/flags-set.json"
 jq -e '.flags.snapshot == true' "$E2E_RUNTIME/flags-set.json" >/dev/null || fail "flags set response is wrong"
@@ -61,7 +64,7 @@ trap cleanup EXIT
 export ALMAGEST_E2E_STARTUP_SNAPSHOT=""
 rm "$ALMAGEST_E2E_FILE_STORAGE/flags.json"
 start_daemon
-cli flags get | jq -e '. == {}' >/dev/null || fail "restart failed without flags file"
+cli flags get | jq -e '. == {launched_before: true}' >/dev/null || fail "restart failed without flags file"
 
 stop_daemon
 trap cleanup EXIT

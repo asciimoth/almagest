@@ -545,15 +545,12 @@ func (c *Client) openResource(ctx context.Context, op protocol.Operation, reques
 		var result protocol.ResourceResult
 		err := c.peer.CallSettled(ctx, op, request, &result)
 		done <- completion{result, err}
-		switch <-decision {
-		case completionAccepted, completionPeerLost:
+		choice := <-decision
+		if choice == completionPeerLost || choice == completionAccepted && result.Outcome != protocol.OutcomeUncertain {
 			return
-		case completionAbandoned:
-			if result.Outcome == protocol.OutcomeCommitted && result.Resource.ID.Valid() {
-				if closeErr := c.closeResource(result.Resource); closeErr != nil {
-					_ = c.Close()
-				}
-			}
+		}
+		if closeErr := c.closeUnclaimedOpen(result); closeErr != nil {
+			_ = c.Close()
 		}
 	}()
 	select {
@@ -567,6 +564,45 @@ func (c *Client) openResource(ctx context.Context, op protocol.Operation, reques
 		decision <- completionPeerLost
 		return protocol.ResourceResult{}, c.peer.Err()
 	}
+}
+
+// An uncertain receipt can precede the native worker's terminal result. Keep
+// ownership of that operation until it settles, including when cancellation
+// has already returned to the caller. A late commit still needs an owner to
+// close it; otherwise a listener can retain its port for the whole session.
+func (c *Client) closeUnclaimedOpen(result protocol.ResourceResult) error {
+	if result.Outcome == protocol.OutcomeUncertain {
+		operationID := result.OperationID
+		if operationID == "" {
+			return protocol.ErrInvalidContract
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), systemOperationTimeout)
+		defer cancel()
+		retry := time.NewTicker(10 * time.Millisecond)
+		defer retry.Stop()
+		for result.Outcome == protocol.OutcomeUncertain {
+			var next protocol.ResourceResult
+			request := protocol.OperationResultRequest{Meta: c.meta(false), OperationID: operationID}
+			if err := c.peer.Call(ctx, protocol.OperationGetOperationResult, request, &next); err != nil {
+				return err
+			}
+			if next.OperationID != operationID {
+				return protocol.ErrInvalidContract
+			}
+			result = next
+			if result.Outcome == protocol.OutcomeUncertain {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-retry.C:
+				}
+			}
+		}
+	}
+	if result.Outcome == protocol.OutcomeCommitted && result.Resource.ID.Valid() {
+		return c.closeResource(result.Resource)
+	}
+	return nil
 }
 
 func (c *Client) ReleaseGraphEpoch(ctx context.Context) error {

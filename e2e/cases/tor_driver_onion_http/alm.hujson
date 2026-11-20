@@ -23,7 +23,7 @@
 			"Links": ["out -> [Tor outbound] Network"],
 			"configuration": {
 				"enabled": true,
-				"driver": {},
+				"driver": {"numCPUs": 2},
 				"networks": [],
 				"services": [{
 					"name": "Test service",
@@ -47,7 +47,7 @@
 			"Links": ["out -> [Tor outbound] Network"],
 			"configuration": {
 				"enabled": true,
-				"driver": {},
+				"driver": {"numCPUs": 2},
 				"networks": [{
 					"name": "default",
 					"circuits": "connection",

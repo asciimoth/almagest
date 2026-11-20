@@ -88,8 +88,13 @@ func TestWindowsDaemonNativeAdminWorkflow(t *testing.T) {
 	daemon.start()
 
 	daemon.cliJSON("admin", "ping", "--nonce", "native-daemon")
-	if output := daemon.cliJSON("flags", "get"); !bytes.Contains(output, []byte("{}")) {
-		t.Fatalf("missing flags file was not empty: %s", output)
+	var initialFlags struct {
+		Flags          map[string]bool `json:"flags"`
+		LaunchedBefore bool            `json:"launched_before"`
+	}
+	decodeJSON(t, daemon.cliJSON("flags", "get"), &initialFlags)
+	if len(initialFlags.Flags) != 0 || !initialFlags.LaunchedBefore {
+		t.Fatalf("missing flags file did not record first launch: %+v", initialFlags)
 	}
 	flagsInput := filepath.Join(root, "flags-input.json")
 	writePrivateWindowsFile(t, flagsInput, []byte(`{"flags":{"windows":true}}`))
