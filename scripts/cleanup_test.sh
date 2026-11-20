@@ -5,12 +5,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-mkdir -p scripts dev/winvm e2e/lib e2e/cases/special bin/almagestd/static certcat lib
+mkdir -p scripts dev/winvm bin/almagestd/static
 cp "$root/scripts/cleanup.sh" scripts/
 cp "$root/scripts/run-recipe.sh" scripts/
-cp "$root/e2e/lib/image_cache.sh" e2e/lib/
 cp "$root/justfile" .
-touch go.work .dockerignore e2e/cases/special/docker-build-args
 export WINVM_CACHE_DIR="$work/cache"
 current=$(printf '%064d' 1)
 package=$(printf '%064d' 2)
@@ -36,18 +34,16 @@ for key in "$current" "$obsolete" "$package"; do
 	touch "$WINVM_CACHE_DIR/images/$key/valid"
 done
 touch -d yesterday "$WINVM_CACHE_DIR/images/$current/manifest.json"
-# shellcheck disable=SC1091
-source "$work/e2e/lib/image_cache.sh"
-set_case_image_args special 1 almagest-e2e:local
-export expected_hash
-expected_hash=$(case_image_hash "$(hash_image_inputs)")
+mkdir -p dist build/packaging build/webdemo
+touch dist/checksums.txt build/packaging/signing-inputs.sha256
 docker() {
 	case "$1 ${2:-}" in
 		'info ') ;;
-		'image ls') printf '%s\n' almagest-e2e:local-special almagest-e2e:local ;;
-		'image inspect') [[ ${!#} == almagest-e2e:local-special ]] && echo "$expected_hash" ;;
-		'image rm') echo "$3" >>removed ;;
-		'image prune') ;;
+		'image ls') printf '%s\n' almagest-e2e:local-special almagest-e2e:local \
+			almagest-package-test-deb-amd64:local almagest-rootless-isolation-probe:local \
+			almagest-capability-runtime:run1 unrelated:local ;;
+		'image rm') echo "${*:3}" >>removed ;;
+		'image prune') echo "${*:3}" >>pruned ;;
 		*) return 1 ;;
 	esac
 }
@@ -59,8 +55,9 @@ if just cleanup 0; then exit 1; fi
 just cleanup
 [[ -d $WINVM_CACHE_DIR/images/$current && -d $WINVM_CACHE_DIR/images/$package ]]
 [[ ! -e $WINVM_CACHE_DIR/images/$obsolete && ! -e artifacts/winvm/run-recent ]]
-[[ $(<removed) == almagest-e2e:local && -d bin/almagestd/static ]]
+[[ $(<removed) == "--no-prune almagest-capability-runtime:run1" && ! -e pruned && -d bin/almagestd/static ]]
 [[ -f artifacts/test-cycles/active/run.lock ]]
+[[ -f dist/checksums.txt && -f build/packaging/signing-inputs.sha256 && ! -e build/webdemo ]]
 exec {run_fd}>&-
 mkdir -p "$WINVM_CACHE_DIR/images/$obsolete"
 cp "$WINVM_CACHE_DIR/images/$current/manifest.json" "$WINVM_CACHE_DIR/images/$obsolete/manifest.json"
@@ -69,3 +66,6 @@ just cleanup-all
 [[ -d $WINVM_CACHE_DIR/images/$obsolete ]]
 grep -Fxq almagest-e2e:local-special removed
 [[ ! -e bin/almagestd/static ]]
+[[ -f pruned && ! -e dist && ! -e build ]]
+grep -Fxq almagest-package-test-deb-amd64:local removed
+if grep -Fq unrelated removed; then exit 1; fi

@@ -43,7 +43,7 @@ fi
 
 # These paths contain only generated data and can always be rebuilt.
 for path in \
-	build dist coverage e2e/coverage \
+	coverage e2e/coverage \
 	panel/public panel/vendor \
 	app/src-tauri/gen app/frontend; do
 	remove_path "$repo_root/$path"
@@ -51,9 +51,15 @@ done
 
 # Keep incremental build caches and the generated panel used by the E2E image hash.
 if ((all)); then
-	for path in panel/node_modules bin/almagestd/static app/src-tauri/target; do
+	for path in build dist panel/node_modules bin/almagestd/static app/src-tauri/target; do
 		remove_path "$repo_root/$path"
 	done
+elif [[ -d $repo_root/build && ! -L $repo_root/build ]]; then
+	# Keep package build inputs with the checksums and packages in dist.
+	while IFS= read -r -d '' path; do
+		remove_path "$path"
+	done < <(find "$repo_root/build" -mindepth 1 -maxdepth 1 ! -name packaging -print0)
+	rmdir -- "$repo_root/build" 2>/dev/null || true
 fi
 
 # Remove Python bytecode without changing source directories.
@@ -169,8 +175,9 @@ if ((winvm_cleanup_allowed)) && [[ $winvm_cache_dir == /* && -d $winvm_cache_dir
 		\( -name 'build-*' -o -name '.publish-*' \) -print0)
 fi
 
-# Remove only images created by this repository. A running container makes
-# docker image rm fail, which keeps its image. Do not prune global Docker data.
+# Stable test tags can serve another configuration or checkout. Their runners
+# validate the inputs or run docker build before use. Capability tags are
+# per-run scratch tags.
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 	mapfile -t docker_images < <(
 		docker image ls --format '{{.Repository}}:{{.Tag}}' | awk '
@@ -180,28 +187,19 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 			/^almagest-rootless-isolation-probe:/ { print }
 		'
 	)
-	source_input_hash=""
-	image=${E2E_IMAGE:-almagest-e2e:local}
 	for tag in "${docker_images[@]}"; do
-		if ((!all)) && [[ $tag == almagest-e2e:* ]]; then
-			# shellcheck disable=SC1091 source=e2e/lib/image_cache.sh
-			source "$repo_root/e2e/lib/image_cache.sh"
-			if [[ -z $source_input_hash ]]; then
-				source_input_hash=$(hash_image_inputs)
-			fi
-			case_name=${tag#"$image"-}
-			[[ $tag != "$image" ]] || case_name=""
-			for coverage in 0 1; do
-				set_case_image_args "$case_name" "$coverage" "$image"
-				# shellcheck disable=SC2154 # set_case_image_args sets the tag.
-				if [[ $tag == "$case_image" ]] && image_matches_inputs "$tag" "$(case_image_hash "$source_input_hash")"; then
-					continue 2
-				fi
-			done
+		if ((!all)); then
+			case $tag in
+				almagest-capability-runtime:*|almagest-capability-experiment:*)
+					docker image rm --no-prune "$tag" || true ;;
+			esac
+		else
+			docker image rm "$tag" || true
 		fi
-		docker image rm "$tag" || true
 	done
-	docker image prune --force --filter label=io.almagest.e2e.input-sha256 >/dev/null || true
+	if ((all)); then
+		docker image prune --force --filter label=io.almagest.e2e.input-sha256 >/dev/null || true
+	fi
 fi
 
 echo 'Cleanup complete.'

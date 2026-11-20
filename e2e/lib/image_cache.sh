@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by the test runner and cleanup. Run from the repository root.
+# E2E image cache helpers. Run from the repository root.
 image_input_label="io.almagest.e2e.input-sha256"
 
 hash_image_inputs() {

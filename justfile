@@ -197,7 +197,7 @@ certcat-ensure-generated:
 clean:
 	rm -f ./almagestd ./cli ./almagest-subprogram-launcher
 
-# Remove inactive artifacts and obsolete test images.
+# Remove inactive run artifacts and temporary images. Keep reusable test images and package outputs.
 cleanup: clean
   ./scripts/cleanup.sh
 
