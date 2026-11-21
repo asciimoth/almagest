@@ -626,6 +626,12 @@ textarea {
   color: var(--text);
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--subtext);
+  opacity: 1;
+}
+
 /* Do not let the host toolkit draw selects. WebKitGTK otherwise uses a light
    native control in the desktop app while Firefox uses the page color scheme. */
 select {
