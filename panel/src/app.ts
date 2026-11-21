@@ -503,6 +503,7 @@ let selectedMenu: {
 let highlightedDescriptionPort: { nodeID: ID; side: "left" | "right"; name: string } | null = null;
 let activeTab = "graph";
 let sidekickUpdate = 0;
+let classListScrollTop = 0;
 let workerAgeTimer = 0;
 let graphResizeFrame = 0;
 let graphCenterPending = false;
@@ -2340,6 +2341,9 @@ function currentSelectedNodeIDs(): number[] {
 }
 
 function updateSidekick(): void {
+  if (el.sidekick.querySelector(".class-list") && el.sidekick.clientHeight > 0) {
+    classListScrollTop = el.sidekick.scrollTop;
+  }
   const ids = currentSelectedNodeIDs();
   if (ids.length !== 1) {
     renderClassPanel(ids.length);
@@ -2408,6 +2412,7 @@ function renderClassPanel(selectedCount: number): void {
     });
     list.append(button);
   }
+  el.sidekick.scrollTop = classListScrollTop;
 }
 
 function canCreateGraphNode(): boolean {
@@ -7059,6 +7064,20 @@ function moveTabFocus(event: KeyboardEvent): void {
   next.focus();
 }
 
+function scrollGraphSidekick(event: KeyboardEvent): void {
+  if (activeTab !== "graph" || !["PageUp", "PageDown"].includes(event.key)
+    || event.defaultPrevented || event.isComposing
+    || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+    || isEditableTarget(event.target) || hasUserTextSelection()) return;
+  if (event.composedPath().some((part) => part instanceof HTMLElement && part.matches(
+    'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], [role="tree"], [role="grid"], dialog, [role="dialog"], .graphdialog, .litecontextmenu',
+  ))) return;
+  if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], .graphdialog, .litecontextmenu')) return;
+  if (el.sidekick.clientHeight === 0) return;
+  event.preventDefault();
+  el.sidekick.scrollTop += (event.key === "PageDown" ? 1 : -1) * el.sidekick.clientHeight * 0.9;
+}
+
 function graphKeydown(event: KeyboardEvent): void {
   if (shouldHandleGraphFitShortcut(event)) {
     consumeGraphShortcut(event);
@@ -7334,6 +7353,7 @@ function wireUI(): void {
     graphKeydown(event);
   }, { capture: true });
   document.addEventListener("keyup", graphKeyup, { capture: true });
+  window.addEventListener("keydown", scrollGraphSidekick);
 }
 
 function installTestHooks(): void {
