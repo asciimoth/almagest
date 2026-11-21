@@ -15,13 +15,14 @@ import (
 )
 
 type socksServerConfig struct {
-	socksHost string
-	socksPort int
-	wsHost    string
-	wsPort    int
-	wsPath    string
-	users     []socksServerUser
-	commands  map[protocol.Cmd]bool
+	defaultListenHost string
+	socksHost         string
+	socksPort         int
+	wsHost            string
+	wsPort            int
+	wsPath            string
+	users             []socksServerUser
+	commands          map[protocol.Cmd]bool
 }
 
 type socksServerUser struct {
@@ -61,6 +62,7 @@ func (c *socksServerConfig) read(cfg configer.Config) {
 	if cfg == nil {
 		return
 	}
+	c.defaultListenHost = strings.TrimSpace(configer.String(cfg, configer.Path{"defaultListenHost"}, c.defaultListenHost))
 	c.socksHost = configer.String(cfg, configer.Path{"socksHost"}, c.socksHost)
 	c.socksPort = configer.Int(cfg, configer.Path{"socksPort"}, c.socksPort)
 	c.wsHost = configer.String(cfg, configer.Path{"wsHost"}, c.wsHost)
@@ -104,19 +106,23 @@ func saveSocksServerConfig(cfg configer.Config, config socksServerConfig) error 
 
 func socksServerConfigValues(config socksServerConfig) map[string]any {
 	return map[string]any{
-		"socksHost": config.socksHost,
-		"socksPort": config.socksPort,
-		"wsHost":    config.wsHost,
-		"wsPort":    config.wsPort,
-		"wsPath":    config.wsPath,
-		"users":     socksServerUsersConfig(config.users),
-		"commands":  socksServerCommandsConfig(config.commands),
+		"defaultListenHost": config.defaultListenHost,
+		"socksHost":         config.socksHost,
+		"socksPort":         config.socksPort,
+		"wsHost":            config.wsHost,
+		"wsPort":            config.wsPort,
+		"wsPath":            config.wsPath,
+		"users":             socksServerUsersConfig(config.users),
+		"commands":          socksServerCommandsConfig(config.commands),
 	}
 }
 
 func socksServerConfigWithValues(current socksServerConfig, values map[string]any) socksServerConfig {
 	next := current
 	next.commands = maps.Clone(current.commands)
+	if value, ok := formular.StringValue(values["defaultListenHost"]); ok {
+		next.defaultListenHost = strings.TrimSpace(value)
+	}
 	if value, ok := formular.StringValue(values["socksHost"]); ok {
 		next.socksHost = strings.TrimSpace(value)
 	}

@@ -67,6 +67,14 @@ LocalProxy cannot provide a LAN-facing listener on Windows.
 
 ## Proxy commands
 
+**Default listen host on proxy network** (`defaultListenHost`) applies when a
+client requests a wildcard bind for **BIND**, **Gost MBIND**, **UDP ASSOC**, or
+**Gost UDPTUN**. Leave it empty to use the client's requested address. Set a
+host to use it directly, or set `0.0.0.0` or `::` to select a host from the
+[proxy](@port/right/proxy) Network's address hints. The client still selects the
+bind port. If a hint update changes the selected host, the node restarts its
+worker and closes active sessions.
+
 All command checkboxes are enabled by default. Disable commands that clients do
 not need:
 

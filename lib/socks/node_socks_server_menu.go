@@ -98,12 +98,15 @@ func socksServerUserElements(users []socksServerUser) []formular.ArrayElement {
 
 func socksServerConfigBlock(config socksServerConfig, formError string) formular.Block {
 	statusErr := formError != ""
+	defaultHost := formular.TextField("defaultListenHost", "Default listen host on proxy network", config.defaultListenHost)
+	defaultHost.Help = "Applies when a SOCKS command requests a wildcard bind address. Leave empty to keep the requested wildcard. Set 0.0.0.0 or :: to select a host from the proxy network’s address hints."
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
 		socksServerTextField("socksHost", "SOCKS host", config.socksHost, statusErr, formError),
 		socksServerIntField("socksPort", "SOCKS port", config.socksPort, statusErr, formError),
 		socksServerTextField("wsHost", "SOCKS+WS host", config.wsHost, statusErr, formError),
 		socksServerIntField("wsPort", "SOCKS+WS port", config.wsPort, statusErr, formError),
 		socksServerTextField("wsPath", "SOCKS+WS path", config.wsPath, false, ""),
+		defaultHost,
 		socksServerUsersField(config.users),
 		socksServerCheckbox("cmdConnect", "CONNECT", config.commands[protocol.CmdConnect]),
 		socksServerCheckbox("cmdBind", "BIND", config.commands[protocol.CmdBind]),

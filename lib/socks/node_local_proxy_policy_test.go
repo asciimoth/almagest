@@ -19,7 +19,7 @@ import (
 func TestLocalProxyConfigBackwardCompatibleWithoutRules(t *testing.T) {
 	config := defaultLocalProxyConfig()
 	config.read(configer.NewMemory(map[string]any{"socksPort": 1180}))
-	if config.server.socksPort != 1180 || len(config.exclude) != 0 || len(config.include) != 0 {
+	if config.server.defaultListenHost != "" || config.server.socksPort != 1180 || len(config.exclude) != 0 || len(config.include) != 0 {
 		t.Fatalf("read legacy config = %#v", config)
 	}
 	if err := config.validate(); err != nil {
@@ -75,13 +75,14 @@ func TestLocalProxyConfigRulesRoundTripAndMutualExclusion(t *testing.T) {
 		t.Fatalf("exclude rules = %#v, want %#v", config.exclude, want)
 	}
 
+	config = localProxyConfigWithValues(config, map[string]any{"defaultListenHost": " :: "})
 	saved := configer.NewMemory(nil)
 	if err := saveLocalProxyConfig(saved, config); err != nil {
 		t.Fatal(err)
 	}
 	roundTrip := defaultLocalProxyConfig()
 	roundTrip.read(saved)
-	if !reflect.DeepEqual(roundTrip.exclude, want) || len(roundTrip.include) != 0 {
+	if roundTrip.server.defaultListenHost != "::" || !reflect.DeepEqual(roundTrip.exclude, want) || len(roundTrip.include) != 0 {
 		t.Fatalf("round-trip config = %#v", roundTrip)
 	}
 

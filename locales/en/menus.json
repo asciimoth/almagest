@@ -484,6 +484,10 @@
     "blocks": {
       "config": {
         "items": {
+          "defaultListenHost": {
+            "label": "Default listen host on proxy network",
+            "help": "Applies when a SOCKS command requests a wildcard bind address. Leave empty to keep the requested wildcard. Set 0.0.0.0 or :: to select a host from the proxy network’s address hints."
+          },
           "socksHost": {
             "label": "SOCKS host"
           },
@@ -710,6 +714,10 @@
     "blocks": {
       "config": {
         "items": {
+          "defaultListenHost": {
+            "label": "Default listen host on proxy network",
+            "help": "Applies when a SOCKS command requests a wildcard bind address. Leave empty to keep the requested wildcard. Set 0.0.0.0 or :: to select a host from the proxy network’s address hints."
+          },
           "socksHost": {
             "label": "SOCKS host"
           },

@@ -43,7 +43,7 @@ type localProxyNode struct {
 
 	config       localProxyConfig
 	localNetwork NetworkCloser
-	proxyNetwork NetworkCloser
+	proxyPayload NetworkPayload
 
 	worker         *socksServerWorker
 	workerStopping bool
@@ -113,7 +113,7 @@ func (n *localProxyNode) OnLinkAdd(link, port uint64, _, _ string) error {
 
 func (n *localProxyNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error {
 	if port == n.proxy {
-		n.proxyNetwork = nil
+		n.proxyPayload = NetworkPayload{}
 		n.restartWorker()
 	}
 	return nil
@@ -123,12 +123,9 @@ func (n *localProxyNode) OnEvent(event pasta.Event, linkType string, _ []string,
 	if event.ReceiverPort != n.proxy || receiverPortDirection != "right" || linkType != TypeNetwork {
 		return nil
 	}
-	next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.proxyNetwork)
-	if !changed {
-		return nil
+	if updateSocksProxy(n.W, n.ID, event, &n.proxyPayload, n.config.server.defaultListenHost) {
+		n.restartWorker()
 	}
-	n.proxyNetwork = next
-	n.restartWorker()
 	return nil
 }
 
@@ -254,11 +251,13 @@ func (n *localProxyNode) startCurrentWorker() {
 	}
 
 	proxy := gonnect.Network(&gonnect.RejectNetwork{})
-	if n.proxyNetwork != nil {
-		proxy = n.proxyNetwork
+	if n.proxyPayload.Network != nil {
+		proxy = n.proxyPayload.Network
 	}
+	config := n.resolvedPasswordConfig()
+	config.defaultListenHost = n.proxyPayload.Metadata.ListenHost(config.defaultListenHost, "")
 	cfg := socksServerWorkerConfig{
-		config:        n.resolvedPasswordConfig(),
+		config:        config,
 		listenNetwork: n.localNetwork,
 		proxyNetwork:  proxy,
 		pool:          enginePool(n.Runtime),

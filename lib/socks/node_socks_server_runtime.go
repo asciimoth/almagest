@@ -60,6 +60,18 @@ type socksServerWorkerConfig struct {
 	clientInclude []sysnet.Rule
 }
 
+// updateSocksProxy retains the latest proxy hints even when the worker can
+// keep its current configuration. Each client bind creates a new socket.
+func updateSocksProxy(w *pasta.Workspace, node uint64, event pasta.Event, proxy *NetworkPayload, configuredHost string) bool {
+	next, change := links.AcceptNetworkUpdate(w, node, event, *proxy)
+	if change == links.NetworkUnchanged {
+		return false
+	}
+	previous := proxy.Metadata.ListenHost(configuredHost, "")
+	*proxy = next
+	return change == links.NetworkReplaced || next.Metadata.ListenHost(configuredHost, "") != previous
+}
+
 func (n *socksServerNode) listenerHosts(previousSOCKS, previousWS string) (socksHost, wsHost string) {
 	if n.config.socksPort > 0 {
 		socksHost = n.listenMetadata.ListenHost(hostOrDefault(n.config.socksHost), previousSOCKS)
@@ -95,7 +107,7 @@ func (n *socksServerNode) prepareWorkerStart() {
 	if n.stopping != nil || n.workerStartBlocked() {
 		return
 	}
-	if n.proxyNetwork == nil {
+	if n.proxyPayload.Network == nil {
 		n.deferWorkerStart(n.restartID)
 		return
 	}
@@ -117,7 +129,7 @@ func (n *socksServerNode) workerStartBlocked() bool {
 		n.sendLogsBlock()
 		return true
 	}
-	if n.proxyNetwork == nil && n.PortHasLinks(n.proxy) {
+	if n.proxyPayload.Network == nil && n.PortHasLinks(n.proxy) {
 		n.Logger.Debug("socks worker waiting for proxy network")
 		n.appendLog(formular.LogWarn, "waiting for proxy network")
 		n.sendLogsBlock()
@@ -144,10 +156,11 @@ func (n *socksServerNode) deferWorkerStart(id uint64) {
 // to deliver a network payload.
 func (n *socksServerNode) workerConfig() socksServerWorkerConfig {
 	proxy := gonnect.Network(&gonnect.RejectNetwork{})
-	if n.proxyNetwork != nil {
-		proxy = n.proxyNetwork
+	if n.proxyPayload.Network != nil {
+		proxy = n.proxyPayload.Network
 	}
 	config := n.resolvedPasswordConfig()
+	config.defaultListenHost = n.proxyPayload.Metadata.ListenHost(config.defaultListenHost, "")
 	config.socksHost, config.wsHost = n.socksHost, n.wsHost
 	return socksServerWorkerConfig{
 		config:        config,

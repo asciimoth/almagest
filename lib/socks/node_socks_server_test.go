@@ -541,8 +541,8 @@ func TestSocksServerProxyReplacementAndWithdrawal(t *testing.T) {
 	n := &socksServerNode{NodeBase: NodeBase{W: w, ID: 1, Logger: logs.NodeLogger(1, NodeTypeSocksServer)}, proxy: 2}
 	base := gonnect.NewLoopbackNetwork()
 	defer closeTestNetwork(base)
-	n.proxyNetwork = gonnect.DetachNetwork(base, nil, nil)
-	closeTestNetwork(n.proxyNetwork)
+	n.proxyPayload.Network = gonnect.DetachNetwork(base, nil, nil)
+	closeTestNetwork(n.proxyPayload.Network)
 	replacement := gonnect.DetachNetwork(base, nil, nil)
 	defer closeTestNetwork(replacement)
 
@@ -553,11 +553,11 @@ func TestSocksServerProxyReplacementAndWithdrawal(t *testing.T) {
 		}
 	}
 	send(NetworkPayload{Network: replacement})
-	if n.proxyNetwork != replacement || !NetworkIsReady(replacement) {
+	if n.proxyPayload.Network != replacement || !NetworkIsReady(replacement) {
 		t.Fatal("fresh wrapper for the same source did not replace the closed proxy network")
 	}
 	send(NetworkPayload{})
-	if n.proxyNetwork != nil || NetworkIsReady(replacement) {
+	if n.proxyPayload.Network != nil || NetworkIsReady(replacement) {
 		t.Fatal("proxy withdrawal retained the old network")
 	}
 }
@@ -714,5 +714,45 @@ func TestLocalProxyDefaultsToLoopbackForBothListeners(t *testing.T) {
 	cfg := n.resolvedPasswordConfig()
 	if cfg.socksHost != "127.0.0.1" || cfg.wsHost != "127.0.0.1" {
 		t.Fatalf("blank hosts produced runtime hosts %q and %q", cfg.socksHost, cfg.wsHost)
+	}
+}
+
+func TestSocksProxyDefaultListenHostHintUpdates(t *testing.T) {
+	logs := logging.NewDebugLogFactory(16)
+	w := pasta.NewWorkspace(logs)
+	t.Cleanup(w.Close)
+	base := gonnect.NewLoopbackNetwork()
+	defer closeTestNetwork(base)
+	n := &socksServerNode{
+		NodeBase:       NodeBase{W: w, ID: 1, Logger: logs.NodeLogger(1, NodeTypeSocksServer)},
+		proxy:          2,
+		config:         defaultSocksServerConfig(),
+		proxyPayload:   NetworkPayload{Network: base},
+		listenMetadata: links.NetworkMetadata{AddrHints: []string{"listen.test"}},
+	}
+	for _, tc := range []struct {
+		configured  string
+		hints       []string
+		wantHost    string
+		wantRestart bool
+	}{
+		{"", []string{"192.0.2.1"}, "", false},
+		{"explicit.test", []string{"192.0.2.2"}, "explicit.test", false},
+		{"0.0.0.0", []string{"::1", "192.0.2.2"}, "192.0.2.2", false},
+		{"0.0.0.0", []string{"::1"}, "::1", true},
+		{"::", []string{"proxy.test"}, "proxy.test", true},
+		{"::", nil, "::", true},
+	} {
+		n.config.defaultListenHost = tc.configured
+		event := pasta.Event{ReceiverPort: n.proxy, Payload: links.NetworkMetadata{AddrHints: tc.hints}}
+		before := n.restartID
+		if err := n.OnEvent(event, TypeNetwork, nil, "right"); err != nil {
+			t.Fatal(err)
+		}
+		restart := n.restartID != before
+		got := n.workerConfig().config.defaultListenHost
+		if got != tc.wantHost || restart != tc.wantRestart {
+			t.Fatalf("configured %q, hints %v: host %q, restart %v; want %q, %v", tc.configured, tc.hints, got, restart, tc.wantHost, tc.wantRestart)
+		}
 	}
 }

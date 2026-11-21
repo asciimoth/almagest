@@ -58,7 +58,7 @@ type socksServerNode struct {
 	listenNetwork     NetworkCloser
 	listenMetadata    links.NetworkMetadata
 	socksHost, wsHost string
-	proxyNetwork      NetworkCloser
+	proxyPayload      NetworkPayload
 
 	worker     *socksServerWorker
 	stopping   *socksServerWorker
@@ -101,7 +101,7 @@ func (n *socksServerNode) OnReady() error {
 	if !NetworkIsReady(n.listenNetwork) {
 		n.RequestPort(n.listen)
 	}
-	if !NetworkIsReady(n.proxyNetwork) {
+	if !NetworkIsReady(n.proxyPayload.Network) {
 		n.RequestPort(n.proxy)
 	}
 	n.ensureWorkerStarted("ready")
@@ -142,7 +142,7 @@ func (n *socksServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) erro
 		n.socksHost, n.wsHost = "", ""
 		n.restartWorker("listen link removed")
 	case n.proxy:
-		n.proxyNetwork = nil
+		n.proxyPayload = NetworkPayload{}
 		n.restartWorker("proxy link removed")
 	}
 	return nil
@@ -169,12 +169,9 @@ func (n *socksServerNode) OnEvent(event pasta.Event, linkType string, _ []string
 			n.restartWorker("listen network updated")
 		}
 	case n.proxy:
-		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.proxyNetwork)
-		if !changed {
-			return nil
+		if updateSocksProxy(n.W, n.ID, event, &n.proxyPayload, n.config.defaultListenHost) {
+			n.restartWorker("proxy network updated")
 		}
-		n.proxyNetwork = next
-		n.restartWorker("proxy network updated")
 	}
 	return nil
 }

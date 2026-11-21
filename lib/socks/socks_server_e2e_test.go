@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -336,4 +337,55 @@ func socksHTTPGet(socksPort, httpPort int, auth *protocol.AuthMethods) (string, 
 		return "", err
 	}
 	return string(data), nil
+}
+
+func TestSocksProxyDefaultListenHostBind(t *testing.T) {
+	for _, class := range []string{NodeTypeSocksServer, NodeTypeLocalProxy} {
+		t.Run(class, func(t *testing.T) {
+			e := newLocalProxyE2E(t)
+			port := httpTestPort()
+			node := e.AddNode(class, "socks")
+			e.SubscribeMenus(node)
+			out := e.AddNode("almagest/OutNetwork", "out")
+			e.MustAddTypedLinkByPortName(TypeNetwork, out, "left", "Network", node, "right", "proxy")
+			client := &socksgo.Client{
+				SocksVersion: "5", ProxyAddr: fmt.Sprintf("127.0.0.1:%d", port),
+				Filter: func(_, _ string) bool { return false },
+				Dialer: e.sys.LocalNet().Dial,
+			}
+			if class == NodeTypeSocksServer {
+				native := e.AddNode(testNativeNetworkNodeType, "listen")
+				e.MustAddTypedLinkByPortName(TypeNetwork, native, "left", "Network", node, "right", "listen")
+				client.Dialer = nil
+			}
+			e.Engine.SendNodeFormularMsg(E2EWorkspace, node, formular.FormApplyMessage{
+				MessageBase: FormMessageBase(formular.MessageFormApply, node), BlockID: "config",
+				Values: map[string]any{"socksHost": "127.0.0.1", "socksPort": port, "defaultListenHost": "::"},
+			})
+			e.waitSocksLog(node, "socks listening on "+client.ProxyAddr)
+			for _, tc := range []struct{ request, wantHost string }{
+				{"0.0.0.0:0", "::1"},
+				{"127.0.0.1:0", "127.0.0.1"},
+			} {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				ln, err := client.Listen(ctx, "tcp", tc.request)
+				cancel()
+				if err != nil {
+					t.Fatal(err)
+				}
+				addr := ln.Addr().String()
+				if err := ln.Close(); err != nil {
+					t.Fatal(err)
+				}
+				host, port, err := net.SplitHostPort(addr)
+				if err != nil || host != tc.wantHost || port == "0" {
+					t.Fatalf("BIND %s returned %s, want host %s and an assigned port", tc.request, addr, tc.wantHost)
+				}
+			}
+			item, ok := e.MenuItem(node, "config", "defaultListenHost")
+			if !ok || item.Value != "::" {
+				t.Fatalf("configured menu value = %v, want ::", item.Value)
+			}
+		})
+	}
 }

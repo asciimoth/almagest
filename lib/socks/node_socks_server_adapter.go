@@ -19,13 +19,14 @@ func buildSocksGoServer(logger pasta.Logger, cfg socksServerWorkerConfig) *socks
 	listen := cfg.listenNetwork
 	proxy := cfg.proxyNetwork
 	server := &socksgo.Server{
-		Pool:           cfg.pool,
-		Auth:           socksServerAuth(cfg.config.users),
-		Handlers:       socksServerHandlers(cfg.config.commands),
-		Dialer:         proxy.Dial,
-		PacketDialer:   proxy.PacketDial,
-		Listener:       proxy.Listen,
-		PacketListener: proxy.ListenPacket,
+		DefaultListenHost: cfg.config.defaultListenHost,
+		Pool:              cfg.pool,
+		Auth:              socksServerAuth(cfg.config.users),
+		Handlers:          socksServerHandlers(cfg.config.commands),
+		Dialer:            proxy.Dial,
+		PacketDialer:      proxy.PacketDial,
+		Listener:          proxy.Listen,
+		PacketListener:    proxy.ListenPacket,
 		AssocListener: func(ctx context.Context, ctrl net.Conn) (gonnect.PacketConn, error) {
 			return listenSocksUDPAssoc(ctx, listen, ctrl)
 		},
