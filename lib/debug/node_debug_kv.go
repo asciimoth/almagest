@@ -422,6 +422,10 @@ func (n *debugKVNode) sendResultBlock() {
 
 func (n *debugKVNode) entryBlock() formular.Block {
 	unavailable := n.manager == nil
+	valuePlaceholder := "SGVsbG8="
+	if n.isString {
+		valuePlaceholder = "Hello"
+	}
 	return formular.Block{ID: debugKVEntryBlockID, Order: 10, Generation: 1, Items: []formular.Item{
 		formular.RadioField(debugKVStoreField, "Store", n.storeKind, []formular.Choice{
 			{Value: debugKVStoreDefault},
@@ -438,6 +442,7 @@ func (n *debugKVNode) entryBlock() formular.Block {
 		formular.TextField(debugKVKeyField, "Key", n.key, formular.Validation),
 		formular.MultilineTextField(debugKVValueField, "Value", n.value,
 			formular.Validation,
+			formular.Placeholder(valuePlaceholder),
 			func(item *formular.Item) { item.Secret = n.hidden },
 		),
 		formular.CheckboxField(debugKVStringField, "String value", n.isString),

@@ -90,9 +90,12 @@ func (n *vtunNode) effectiveLocalAddrsForMenu() []netip.Addr {
 func (n *vtunNode) configBlock() formular.Block {
 	statusErr := n.formError != ""
 	dnsServers := configTextField("dnsServers", "DNS servers", n.config.dnsServers, statusErr, n.formError, true)
+	dnsServers.Placeholder = "192.0.2.53\n2001:db8::53"
+	localAddrs := configTextField("localAddrs", "Local addrs", n.config.localAddrs, statusErr, n.formError, true)
+	localAddrs.Placeholder = "192.0.2.2\n2001:db8::2"
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
 		configTextField("name", "Name", n.config.name, statusErr, n.formError, false),
-		configTextField("localAddrs", "Local addrs", n.config.localAddrs, statusErr, n.formError, true),
+		localAddrs,
 		dnsServers,
 		configIntField("mtu", "MTU ceiling", n.config.mtu, statusErr, n.formError),
 		configIntField("endpointCh", "Endpoint channel", n.config.endpointCh, statusErr, n.formError),

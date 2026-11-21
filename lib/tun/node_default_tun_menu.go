@@ -92,12 +92,14 @@ func (n *defaultTunNode) configBlock() formular.Block {
 			Family: family, Mode: sysnet.RoutingInclude, Strict: n.config.strict,
 		}).Capability)
 	}
+	dnsIP := configTextField("dnsIP", "DNS IP", n.config.dnsIP, statusErr, n.formError, false)
+	dnsIP.Placeholder = "192.0.2.53"
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
 		name,
 		defaultTunStringListField("tunAddrs", "TUN addrs", splitDefaultTunList(n.config.tunAddrs)),
 		defaultTunStringListField("tunRoutes", "TUN routes", splitDefaultTunList(n.config.tunRoutes)),
 		configIntField("mtu", "MTU", n.config.mtu, statusErr, n.formError),
-		configTextField("dnsIP", "DNS IP", n.config.dnsIP, statusErr, n.formError, false),
+		dnsIP,
 		strict,
 		exclude,
 		include,
@@ -208,25 +210,29 @@ func defaultTunRulesField(id, label string, rules []sysnet.Rule) formular.Item {
 }
 
 func defaultTunStringListField(id, label string, values []string) formular.Item {
+	placeholder := "192.0.2.2/32"
+	if id == "tunRoutes" {
+		placeholder = "0.0.0.0/0"
+	}
+	template := defaultTunStringListTemplate(placeholder)
 	return formular.Item{Type: formular.ItemField, ID: id, Label: label, Field: &formular.Field{
 		Kind:      formular.FieldArray,
-		Templates: []formular.ArrayTemplate{defaultTunStringListTemplate()},
-		Elements:  defaultTunStringListElements(values),
+		Templates: []formular.ArrayTemplate{template},
+		Elements:  defaultTunStringListElements(values, template),
 	}}
 }
 
-func defaultTunStringListTemplate() formular.ArrayTemplate {
+func defaultTunStringListTemplate(placeholder string) formular.ArrayTemplate {
 	return formular.ArrayTemplate{
 		Name:  "value",
 		Label: "Value",
 		Items: []formular.Item{
-			formular.TextField("value", "Value", "", formular.Validation),
+			formular.TextField("value", "Value", "", formular.Validation, formular.Placeholder(placeholder)),
 		},
 	}
 }
 
-func defaultTunStringListElements(values []string) []formular.ArrayElement {
-	template := defaultTunStringListTemplate()
+func defaultTunStringListElements(values []string, template formular.ArrayTemplate) []formular.ArrayElement {
 	out := make([]formular.ArrayElement, 0, len(values))
 	for i, value := range values {
 		out = append(out, formular.InstantiateArrayTemplate(template, fmt.Sprintf("value-%d", i), map[string]any{"value": value}))
@@ -255,9 +261,9 @@ func defaultTunRuleElements(rules []sysnet.Rule) []formular.ArrayElement {
 }
 
 func defaultTunRuleTypeField(value string) formular.Item {
-	return formular.TextField("type", "Type", value, formular.Validation, formular.AutocompleteConfig(formular.Autocomplete{Enabled: true}))
+	return formular.TextField("type", "Type", value, formular.Validation, formular.Placeholder("app"), formular.AutocompleteConfig(formular.Autocomplete{Enabled: true}))
 }
 
 func defaultTunRuleValueField(value string) formular.Item {
-	return formular.TextField("rule", "Rule", value, formular.Validation, formular.AutocompleteConfig(formular.Autocomplete{Enabled: true}))
+	return formular.TextField("rule", "Rule", value, formular.Validation, formular.Placeholder("org.example.App"), formular.AutocompleteConfig(formular.Autocomplete{Enabled: true}))
 }

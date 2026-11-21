@@ -125,6 +125,7 @@ func jsonTextField(item formular.Item) formular.Item {
 func (n *tailscaleNode) configBlock() formular.Block {
 	statusErr := n.formError != ""
 	controlURL := nodekit.ConfigTextField(fieldControlURL, "Control URL", n.config.controlURL, statusErr, n.formError, false)
+	controlURL.Placeholder = "https://control.example.test"
 	hostname := nodekit.ConfigTextField(fieldHostname, "Hostname", n.config.hostname, statusErr, n.formError, false)
 	authKey := nodekit.ConfigSecretNameField(fieldAuthKeySecret, "Auth key secret", n.config.authKeySecret, statusErr, n.formError)
 	ephemeral := nodekit.ConfigCheckbox(fieldEphemeral, "Ephemeral node", n.config.ephemeral)

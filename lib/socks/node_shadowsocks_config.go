@@ -100,7 +100,11 @@ func (c shadowsocksConfig) configBlock(errText string, server bool) formular.Blo
 	if errText != "" {
 		status = formular.StatusError
 	}
-	address := formular.TextField("address", label, c.address, formular.Validation, formular.Status(status), formular.StatusText(errText))
+	placeholder := DefaultShadowsocksAddress
+	if server {
+		placeholder = DefaultShadowsocksServerAddress
+	}
+	address := formular.TextField("address", label, c.address, formular.Validation, formular.Status(status), formular.StatusText(errText), formular.Placeholder(placeholder))
 	method := formular.TextField("method", "Cipher", c.method, formular.AllowedValues("chacha20-ietf-poly1305", "aes-128-gcm", "aes-192-gcm", "aes-256-gcm"))
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
 		address, method,

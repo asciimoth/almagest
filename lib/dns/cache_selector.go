@@ -10,7 +10,7 @@ import (
 	"github.com/asciimoth/gonnect/dns"
 )
 
-const dnsCacheStorageDisabledPlaceholder = "disabled"
+const dnsCacheStorageDisabledPlaceholder = "Leave empty to disable"
 
 // DNSCacheStorageNames returns a sorted, deduplicated snapshot of storage names
 // advertised by manager. Managers that cannot enumerate storages still satisfy

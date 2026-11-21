@@ -430,9 +430,10 @@ func (n *socksClientNode) configBlock() formular.Block {
 			ID:    "proxyURL",
 			Label: "Proxy URL",
 			Field: &formular.Field{
-				Kind:     formular.FieldText,
-				Value:    n.proxyURL,
-				Readonly: n.PortHasLinks(n.url),
+				Kind:        formular.FieldText,
+				Value:       n.proxyURL,
+				Placeholder: "socks5://proxy.example.test:1080",
+				Readonly:    n.PortHasLinks(n.url),
 			},
 		},
 		configSecretNameField(socksClientPasswordSecretFieldID, "Password secret", n.passwordSecret),

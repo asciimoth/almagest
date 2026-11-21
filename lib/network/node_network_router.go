@@ -591,7 +591,7 @@ func (n *networkRouterNode) configBlock() formular.Block {
 		Value:       n.rulesText,
 		Multiline:   true,
 		Validation:  true,
-		Placeholder: "[DialTCP]\nTRUE\nSLOT 1",
+		Placeholder: "TRUE\nSLOT 1",
 	}
 	if n.formError != "" {
 		field.Status = formular.StatusError

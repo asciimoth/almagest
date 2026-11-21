@@ -68,10 +68,12 @@ func (n *amnesiaNode) configBlock() formular.Block {
 		fieldServerCountryCode, "Server country", n.config.serverCountryCode,
 		statusErr, n.formError, false,
 	)
+	country.Placeholder = "us"
 	gatewayURL := nodekit.ConfigTextField(
 		fieldGatewayURL, "Gateway URL", n.config.gatewayURL,
 		statusErr, n.formError, false,
 	)
+	gatewayURL.Placeholder = "https://gateway.example.test"
 	gatewayKey := nodekit.ConfigSecretNameField(
 		fieldGatewayPublicKeySecret, "Gateway public key secret", n.config.gatewayPublicKeySecret,
 		statusErr, n.formError,

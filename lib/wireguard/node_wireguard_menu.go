@@ -69,11 +69,14 @@ func (n *wireGuardNode) statusBlock() formular.Block {
 func (n *wireGuardNode) configBlock() formular.Block {
 	statusErr := n.formError != ""
 	dns := configTextField("dns", "DNS", n.config.dns, statusErr, n.formError, false)
+	dns.Placeholder = "192.0.2.53"
+	ownedIPs := configTextField("ownedIPs", "Owned IPs", n.config.ownedIPs, statusErr, n.formError, true)
+	ownedIPs.Placeholder = "192.0.2.2/32\n2001:db8::2/128"
 	items := []formular.Item{
 		wireGuardPrivateKeySecretField(n.config.privateKeySecret, statusErr, n.formError),
 		configIntField("listenPort", "Listen port", n.config.listenPort, statusErr, n.formError),
 		wireGuardBatchSizeField(n.config.batchSize, statusErr, n.formError),
-		configTextField("ownedIPs", "Owned IPs", n.config.ownedIPs, statusErr, n.formError, true),
+		ownedIPs,
 		dns,
 		formular.CheckboxField(
 			wireGuardAmneziaEnabledField,
@@ -243,10 +246,10 @@ func wireGuardPeerTemplate() formular.ArrayTemplate {
 		Name:  "peer",
 		Label: "Peer",
 		Items: append([]formular.Item{
-			formular.TextField("publicKey", "Public key", "", formular.Validation, formular.Required),
+			formular.TextField("publicKey", "Public key", "", formular.Validation, formular.Required, formular.Placeholder("B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=")),
 			configSecretNameField("presharedKeySecret", "Preshared key secret", "", false, ""),
-			formular.TextField("endpoint", "Endpoint", "", formular.Validation),
-			formular.MultilineTextField("allowedIPs", "Allowed IPs", "", formular.Validation),
+			formular.TextField("endpoint", "Endpoint", "", formular.Validation, formular.Placeholder("192.0.2.1:51820")),
+			formular.MultilineTextField("allowedIPs", "Allowed IPs", "", formular.Validation, formular.Placeholder("0.0.0.0/0\n::/0")),
 			formular.IntField("persistentKeepaliveInterval", "Keepalive", 0, formular.Validation),
 			formular.CheckboxField(
 				"amneziaOverride",

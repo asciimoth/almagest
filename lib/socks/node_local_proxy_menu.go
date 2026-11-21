@@ -37,8 +37,8 @@ func localProxyRulesField(id, label string, rules []sysnet.Rule, formError strin
 
 func localProxyRuleTemplate() formular.ArrayTemplate {
 	return formular.ArrayTemplate{Name: "rule", Label: "Rule", Items: []formular.Item{
-		formular.TextField("type", "Type", "", formular.Validation, formular.AutocompleteConfig(formular.Autocomplete{Enabled: true})),
-		formular.TextField("rule", "Rule", "", formular.Validation, formular.AutocompleteConfig(formular.Autocomplete{Enabled: true})),
+		formular.TextField("type", "Type", "", formular.Validation, formular.Placeholder("app"), formular.AutocompleteConfig(formular.Autocomplete{Enabled: true})),
+		formular.TextField("rule", "Rule", "", formular.Validation, formular.Placeholder("org.example.App"), formular.AutocompleteConfig(formular.Autocomplete{Enabled: true})),
 	}}
 }
 

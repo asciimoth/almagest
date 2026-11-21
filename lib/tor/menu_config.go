@@ -11,6 +11,10 @@ import (
 )
 
 const (
+	torFingerprintPlaceholder     = "0123456789abcdef0123456789abcdef01234567"
+	torClientPublicKeyPlaceholder = "A6RXZPAUECJ4RN2V3QNRB2DMWQTDOSWRNKUFH3IL37ALFODNDR6A"
+	torOnionAddressPlaceholder    = "pg2vmlup4zkpsqdywejorkmlu6ib7bj242k35v7a4oiqxlieszspudyd.onion"
+
 	torFieldMaxProxyConnections  = "maxProxyConnections"
 	torFieldOutboundFailures     = "outboundFailures"
 	torFieldBandwidthRate        = "bandwidthRate"
@@ -88,7 +92,7 @@ func torNetworkTemplate() formular.ArrayTemplate {
 	formular.VisibleWhen(condition)(&addressIsolation)
 	formular.VisibleWhen(condition)(&portIsolation)
 	return formular.ArrayTemplate{Name: "network", Label: "Network", Items: []formular.Item{
-		formular.TextField("name", "Name", "", formular.Required),
+		formular.TextField("name", "Name", "", formular.Required, formular.Placeholder("private")),
 		formular.RadioField("circuits", "Circuit isolation", "default", torChoices("default", "session", "connection")),
 		addressIsolation,
 		portIsolation,
@@ -118,16 +122,16 @@ func (n *torDriverNode) bridgesBlock() formular.Block {
 
 func torPlainBridgeTemplate() formular.ArrayTemplate {
 	return formular.ArrayTemplate{Name: "plain", Label: "Plain bridge", Items: []formular.Item{
-		formular.TextField("address", "Address", "", formular.Required),
-		formular.TextField("fingerprint", "Fingerprint", ""),
+		formular.TextField("address", "Address", "", formular.Required, formular.Placeholder("192.0.2.10:9001")),
+		formular.TextField("fingerprint", "Fingerprint", "", formular.Placeholder(torFingerprintPlaceholder)),
 	}}
 }
 
 func torObfs4BridgeTemplate() formular.ArrayTemplate {
 	return formular.ArrayTemplate{Name: "obfs4", Label: "obfs4 bridge", Items: []formular.Item{
-		formular.TextField("address", "Address", "", formular.Required),
-		formular.TextField("fingerprint", "Fingerprint", "", formular.Required),
-		formular.TextField("obfs4Certificate", "obfs4 certificate", "", formular.Required),
+		formular.TextField("address", "Address", "", formular.Required, formular.Placeholder("192.0.2.10:9001")),
+		formular.TextField("fingerprint", "Fingerprint", "", formular.Required, formular.Placeholder(torFingerprintPlaceholder)),
+		formular.TextField("obfs4Certificate", "obfs4 certificate", "", formular.Required, formular.Placeholder("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
 		formular.RadioField("iat", "Inter-arrival timing", "default", torChoices("default", "disabled", "enabled", "paranoid")),
 	}}
 }
@@ -155,17 +159,17 @@ func (n *torDriverNode) servicesBlock() formular.Block {
 }
 
 func torServiceTemplate() formular.ArrayTemplate {
-	key := formular.TextField("keySecret", "Private key secret", "", formular.Selector(nodekit.SecretNameSelector))
+	key := formular.TextField("keySecret", "Private key secret", "", formular.Selector(nodekit.SecretNameSelector), formular.Placeholder("Leave empty to generate a key"))
 	maxStreams := formular.IntField("maxStreams", "Maximum streams", 0)
 	minimum, maximum := float64(0), float64(65535)
 	maxStreams.Min, maxStreams.Max = &minimum, &maximum
 	return formular.ArrayTemplate{Name: "service", Label: "Onion service", Items: []formular.Item{
-		formular.TextField("name", "Name", "", formular.Required),
-		formular.TextField("ports", "Virtual ports", "80", formular.Required),
+		formular.TextField("name", "Name", "", formular.Required, formular.Placeholder("web")),
+		formular.TextField("ports", "Virtual ports", "80", formular.Required, formular.Placeholder("80, 443")),
 		maxStreams,
 		formular.RadioField("maxStreamsPolicy", "Stream limit policy", "default", torChoices("default", "keep", "close")),
 		key,
-		formular.MultilineTextField("authorizedClients", "Authorized client public keys", ""),
+		formular.MultilineTextField("authorizedClients", "Authorized client public keys", "", formular.Placeholder(torClientPublicKeyPlaceholder)),
 	}}
 }
 
@@ -189,10 +193,10 @@ func (n *torDriverNode) clientAuthorizationBlock() formular.Block {
 }
 
 func torClientAuthorizationTemplate() formular.ArrayTemplate {
-	secret := formular.TextField("privateKeySecret", "Private key secret", "", formular.Selector(nodekit.SecretNameSelector))
+	secret := formular.TextField("privateKeySecret", "Private key secret", "", formular.Selector(nodekit.SecretNameSelector), formular.Placeholder("Leave empty to generate a key"))
 	return formular.ArrayTemplate{Name: "authorization", Label: "Authorization", Items: []formular.Item{
-		formular.TextField("address", "Onion address", "", formular.Required),
-		formular.TextField("name", "Key name", ""),
+		formular.TextField("address", "Onion address", "", formular.Required, formular.Placeholder(torOnionAddressPlaceholder)),
+		formular.TextField("name", "Key name", "", formular.Placeholder("client1")),
 		secret,
 	}}
 }
@@ -216,7 +220,14 @@ func torFormBlock(id string, order int, collapsible, collapsed bool, items []for
 }
 
 func (n *torDriverNode) torText(block, id, label, value string) formular.Item {
-	return formular.TextField(id, label, value, n.torFieldOptions(block)...)
+	item := formular.TextField(id, label, value, n.torFieldOptions(block)...)
+	switch id {
+	case torFieldBandwidthRate, torFieldBandwidthBurst:
+		item.Placeholder = "1048576"
+	case torFieldReachableORPorts:
+		item.Placeholder = "80, 443"
+	}
+	return item
 }
 
 func (n *torDriverNode) torUintText(block, id, label string, value uint64) formular.Item {
@@ -224,7 +235,12 @@ func (n *torDriverNode) torUintText(block, id, label string, value uint64) formu
 }
 
 func (n *torDriverNode) torMultiline(block, id, label, value string) formular.Item {
-	return formular.MultilineTextField(id, label, value, n.torFieldOptions(block)...)
+	item := formular.MultilineTextField(id, label, value, n.torFieldOptions(block)...)
+	switch id {
+	case torFieldEntryNodes, torFieldExitNodes, torFieldExcludeNodes, torFieldExcludeExitNodes:
+		item.Placeholder = torFingerprintPlaceholder
+	}
+	return item
 }
 
 func (n *torDriverNode) torCheckbox(block, id, label string, value bool) formular.Item {

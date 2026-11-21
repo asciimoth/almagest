@@ -45,9 +45,10 @@ func (n *httpClientNode) requestBlock() formular.Block {
 			ID:    "url",
 			Label: "URL",
 			Field: &formular.Field{
-				Kind:     formular.FieldText,
-				Value:    n.url,
-				Readonly: n.PortHasLinks(n.urlp),
+				Kind:        formular.FieldText,
+				Value:       n.url,
+				Placeholder: "http://example.test/",
+				Readonly:    n.PortHasLinks(n.urlp),
 			},
 		},
 		{

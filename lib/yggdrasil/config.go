@@ -272,27 +272,35 @@ func (c configuration) apply(values map[string]any) configuration {
 	return c.normalized()
 }
 func (c configuration) block(problem string) formular.Block {
+	secret := nodekit.ConfigSecretNameField("privateKeySecret", "Identity key secret", c.secret, problem != "", problem)
+	secret.Placeholder = "Leave empty to create a new identity"
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: []formular.Item{
-		nodekit.ConfigSecretNameField("privateKeySecret", "Identity key secret", c.secret, problem != "", problem),
-		nodekit.ConfigTextField("peers", "Peer URLs", c.peers, problem != "", problem, true),
-		nodekit.ConfigTextField("listen", "Listener URLs", c.listen, problem != "", problem, true),
-		nodekit.ConfigTextField("networks", "Upstreams (name=host-pattern)", c.networks, problem != "", problem, true),
-		nodekit.ConfigTextField("multicastInterfaces", "Link-local interfaces (JSON)", c.multicastInterfaces, problem != "", problem, true),
+		secret,
+		yggConfigTextField("peers", "Peer URLs", c.peers, problem, true, "tls://peer.example.test:443"),
+		yggConfigTextField("listen", "Listener URLs", c.listen, problem, true, "tcp://127.0.0.1:9001"),
+		yggConfigTextField("networks", "Upstreams (name=host-pattern)", c.networks, problem, true, "onion=*.onion"),
+		yggConfigTextField("multicastInterfaces", "Link-local interfaces (JSON)", c.multicastInterfaces, problem, true, `[{"regex":"^eth0$","beacon":true,"listen":true}]`),
 		formular.CheckboxField("autoPeerEnabled", "Public-peer autopeering", c.autoPeerEnabled),
-		nodekit.ConfigTextField("autoPeerSources", "Public-peer sources", c.autoPeerSources, problem != "", problem, true),
-		nodekit.ConfigTextField("autoPeerCountries", "Public-peer countries", c.autoPeerCountries, problem != "", problem, true),
-		nodekit.ConfigTextField("autoPeerSchemes", "Public-peer schemes", c.autoPeerSchemes, problem != "", problem, true),
-		nodekit.ConfigTextField("autoPeerFetchInterval", "Peer-list fetch interval", c.autoPeerFetchInterval, problem != "", problem, false),
-		nodekit.ConfigTextField("autoPeerCheckInterval", "Autopeer check interval", c.autoPeerCheckInterval, problem != "", problem, false),
+		yggConfigTextField("autoPeerSources", "Public-peer sources", c.autoPeerSources, problem, true, "BUILTIN"),
+		yggConfigTextField("autoPeerCountries", "Public-peer countries", c.autoPeerCountries, problem, true, "france\ngermany\nnetherlands"),
+		yggConfigTextField("autoPeerSchemes", "Public-peer schemes", c.autoPeerSchemes, problem, true, "tcp\ntls"),
+		yggConfigTextField("autoPeerFetchInterval", "Peer-list fetch interval", c.autoPeerFetchInterval, problem, false, "1h"),
+		yggConfigTextField("autoPeerCheckInterval", "Autopeer check interval", c.autoPeerCheckInterval, problem, false, "1m"),
 		nodekit.ConfigIntField("autoPeerMinimumConnected", "Minimum connected peers", c.autoPeerMinimumConnected, problem != "", problem),
 		nodekit.ConfigIntField("autoPeerMinimumFromFetch", "Minimum peers from sources", c.autoPeerMinimumFromFetch, problem != "", problem),
 		formular.CheckboxField("jumperEnabled", "NodeInfo jumper", c.jumperEnabled),
-		nodekit.ConfigTextField("jumperAddresses", "Jumper addresses", c.jumperAddresses, problem != "", problem, true),
-		nodekit.ConfigTextField("jumperCheckInterval", "Jumper check interval", c.jumperCheckInterval, problem != "", problem, false),
-		nodekit.ConfigTextField("jumperLinkTimeout", "Jumper link timeout", c.jumperLinkTimeout, problem != "", problem, false),
-		nodekit.ConfigTextField("nodeInfo", "NodeInfo (JSON)", c.nodeInfo, problem != "", problem, true),
+		yggConfigTextField("jumperAddresses", "Jumper addresses", c.jumperAddresses, problem, true, "tcp://node.example.test:9001"),
+		yggConfigTextField("jumperCheckInterval", "Jumper check interval", c.jumperCheckInterval, problem, false, "10s"),
+		yggConfigTextField("jumperLinkTimeout", "Jumper link timeout", c.jumperLinkTimeout, problem, false, "30s"),
+		yggConfigTextField("nodeInfo", "NodeInfo (JSON)", c.nodeInfo, problem, true, `{"service":"example"}`),
 		formular.CheckboxField("nodeInfoPrivacy", "NodeInfo privacy", c.nodeInfoPrivacy),
 	}}
+}
+
+func yggConfigTextField(id, label, value, problem string, multiline bool, placeholder string) formular.Item {
+	item := nodekit.ConfigTextField(id, label, value, problem != "", problem, multiline)
+	item.Placeholder = placeholder
+	return item
 }
 
 func (c configuration) mappings() map[string]string {
