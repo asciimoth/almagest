@@ -1,48 +1,65 @@
-// SOCKS client and server sends one HTTP request through a complete proxy hop.
+// The SOCKS client and server example carries HTTP requests in both directions.
 // SocksClient provides a Network backed by a proxy, and SocksServer handles
 // the proxy request.
-// Change the HTTP target hostname, then compare the transport and target
-// network paths.
+// The second HTTP server listens on a wildcard address through the client.
+// The ?gost URL option selects GOST MBIND.
+// Send requests from both HTTP clients, then compare their network paths.
 {
 	"nodes": {
 		"HTTP Client": {
 			"Class":     "almagest/HttpClient",
-			"Pos":       "{\"x\":54,\"y\":226}",
+			"Pos":       "{\"x\":0,\"y\":0}",
 			"Links":     ["Network -> [SOCKS Client] Network"],
 			"url":       "http://service.socks.test:8080/",
 		},
 		"SOCKS Client": {
 			"Class":          "almagest/SocksClient",
-			"Pos":            "{\"x\":264,\"y\":224}",
+			"Pos":            "{\"x\":300,\"y\":50}",
 			"Links":          ["out -> [Proxy Transport Network] Network"],
+			"proxyURL":       "socks5://127.0.0.1:1080?gost",
 		},
 		"Proxy Transport Network": {
 			"Class":        "almagest/MockNetwork",
-			"Pos":          "{\"x\":561,\"y\":270}",
+			"Pos":          "{\"x\":650,\"y\":100}",
 		},
 		"SOCKS Server": {
 			"Class": "almagest/SocksServer",
-			"Pos":   "{\"x\":313,\"y\":357}",
+			"Pos":   "{\"x\":300,\"y\":270}",
 			"Links": [
 				"listen -> [Proxy Transport Network] Network",
 				"proxy -> [Target Network] Network",
 			],
+			"commands": {"cmdBind": true, "cmdGostMuxBind": true},
 		},
 		"Target Network": {
 			"Class":        "almagest/MockNetwork",
-			"Pos":          "{\"x\":615,\"y\":452}",
+			"Pos":          "{\"x\":650,\"y\":380}",
 		},
 		"HTTP Server": {
 			"Class":    "almagest/HttpServer",
-			"Pos":      "{\"x\":305,\"y\":508}",
+			"Pos":      "{\"x\":300,\"y\":440}",
 			"Links":    ["Network -> [Target Network] Network"],
 			"response": "Response through the SOCKS client and server",
 		},
 		"Response": {
 			"Class": "pasta/StringConstant",
-			"Pos":   "{\"x\":-36,\"y\":512}",
+			"Pos":   "{\"x\":0,\"y\":440}",
 			"Links": ["output -> [HTTP Server] Response"],
 			"value": "Response through the SOCKS client and server",
+		},
+		"HTTP Server via MBIND": {
+			"Class":    "almagest/HttpServer",
+			"Pos":      "{\"x\":0,\"y\":150}",
+			"Links":    ["Network -> [SOCKS Client] Network"],
+			"host":     "0.0.0.0",
+			"port":     8081,
+			"response": "Response from the HTTP server listening through GOST MBIND",
+		},
+		"HTTP Client direct": {
+			"Class": "almagest/HttpClient",
+			"Pos":   "{\"x\":300,\"y\":600}",
+			"Links": ["Network -> [Target Network] Network"],
+			"url":   "http://127.0.0.1:8081/",
 		},
 	},
 }
