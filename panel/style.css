@@ -1365,6 +1365,24 @@ h1 {
   cursor: grabbing;
 }
 
+.class-drag-preview {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: 180px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface1);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .class-button-copy {
   display: grid;
   gap: 4px;

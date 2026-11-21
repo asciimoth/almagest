@@ -2397,6 +2397,11 @@ function renderClassPanel(selectedCount: number): void {
       event.dataTransfer.effectAllowed = "copy";
       event.dataTransfer.setData(CLASS_DRAG_MIME, cls.class);
       event.dataTransfer.setData("text/plain", cls.class);
+      // Give the webview a small rendered element to capture for the drag.
+      const preview = textElement("div", shortClass(cls.class), "class-drag-preview");
+      document.body.append(preview);
+      event.dataTransfer.setDragImage(preview, 8, 8);
+      requestAnimationFrame(() => preview.remove());
     });
     button.addEventListener("click", () => {
       addPastaNodeAt(cls.class, visibleCanvasSpawnPosition());
