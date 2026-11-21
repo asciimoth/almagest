@@ -39,6 +39,7 @@ type shadowsocksServerNode struct {
 	stopping                    *restartableWorker
 	replay                      *shadowsocksReplayGuard
 	generation                  uint64
+	boundLabel                  string
 	ready                       bool
 	runtimeError                string
 }
@@ -46,6 +47,7 @@ type shadowsocksServerStopped struct{ worker *restartableWorker }
 type shadowsocksServerStatus struct {
 	generation uint64
 	err        error
+	label      string
 	ready      bool
 	retry      bool
 }
@@ -151,6 +153,7 @@ func (n *shadowsocksServerNode) OnInbox(message pasta.InboxMessage) error {
 	case shadowsocksServerStatus:
 		if msg.generation == n.generation {
 			n.ready = msg.ready
+			n.boundLabel = msg.label
 			n.runtimeError = ""
 			if msg.err != nil {
 				n.runtimeError = msg.err.Error()
@@ -284,7 +287,7 @@ func (n *shadowsocksServerNode) updateLabel() {
 	case n.runtimeError != "":
 		label = "Shadowsocks error"
 	case n.ready:
-		label = n.listenerConfig().listenAddress()
+		label = n.boundLabel
 	}
 	_ = n.SetLabel(label)
 }

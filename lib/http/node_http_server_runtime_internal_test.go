@@ -152,7 +152,7 @@ func TestHTTPServerReusesHintUntilAddressDisappearsOrListenerFails(t *testing.T)
 	generation := n.generation
 	status := func(generation uint64, listening bool) {
 		t.Helper()
-		if err := n.OnInbox(pasta.InboxMessage{Payload: httpServerListenStatus{generation, listening}}); err != nil {
+		if err := n.OnInbox(pasta.InboxMessage{Payload: httpServerListenStatus{generation: generation, listening: listening}}); err != nil {
 			t.Fatal(err)
 		}
 	}

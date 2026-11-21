@@ -2,6 +2,7 @@ package links
 
 import (
 	"cmp"
+	"net"
 	"net/netip"
 	"slices"
 )
@@ -70,6 +71,17 @@ func (m NetworkMetadata) ListenHost(configured, previous string) string {
 		otherIP = ""
 	}
 	return cmp.Or(firstIP, hostname, otherIP, configured)
+}
+
+// ListenerAddress reports the bound endpoint when the selected bind host is a wildcard.
+func ListenerAddress(requested string, bound net.Addr) string {
+	host, _, err := net.SplitHostPort(requested)
+	if err == nil && net.ParseIP(host).IsUnspecified() && bound != nil {
+		if address := bound.String(); address != "" {
+			return address
+		}
+	}
+	return requested
 }
 
 // UDPListenHost selects a listen host compatible with the UDP network.

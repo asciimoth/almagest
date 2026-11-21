@@ -14,16 +14,18 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/shadowsocks/go-shadowsocks2/socks"
 	ss "golang.getoutline.org/sdk/transport/shadowsocks"
+
+	"github.com/asciimoth/almagest/lib/links"
 )
 
 func runShadowsocksServer(ctx context.Context, w *pasta.Workspace, node, generation uint64, stop <-chan struct{}, cfg shadowsocksConfig, listen, proxy gonnect.Network, spawner WorkerSpawner, replay *shadowsocksReplayGuard) {
 	if cfg.password == "" {
-		sendShadowsocksStatus(w, node, generation, false, errors.New("shadowsocks password is unavailable"))
+		sendShadowsocksStatus(w, node, generation, "", errors.New("shadowsocks password is unavailable"))
 		return
 	}
 	key, err := ss.NewEncryptionKey(cfg.method, cfg.password)
 	if err != nil {
-		sendShadowsocksStatus(w, node, generation, false, err)
+		sendShadowsocksStatus(w, node, generation, "", err)
 		return
 	}
 	for {
@@ -43,8 +45,8 @@ func runShadowsocksServer(ctx context.Context, w *pasta.Workspace, node, generat
 		}
 	}
 }
-func sendShadowsocksStatus(w *pasta.Workspace, node, generation uint64, ready bool, err error) {
-	w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: shadowsocksServerStatus{generation: generation, ready: ready, err: err}})
+func sendShadowsocksStatus(w *pasta.Workspace, node, generation uint64, label string, err error) {
+	w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: shadowsocksServerStatus{generation: generation, ready: err == nil, label: label, err: err}})
 }
 func runShadowsocksServerOnce(ctx context.Context, w *pasta.Workspace, node, generation uint64, stop <-chan struct{}, cfg shadowsocksConfig, key *ss.EncryptionKey, listen, proxy gonnect.Network, spawner WorkerSpawner, replay *shadowsocksReplayGuard) error {
 	listenNet := gonnect.DetachNetwork(listen, nil, nil)
@@ -62,11 +64,13 @@ func runShadowsocksServerOnce(ctx context.Context, w *pasta.Workspace, node, gen
 	}()
 	errs := make(chan error, 2)
 	address := cfg.listenAddress()
+	var label string
 	if cfg.tcp {
 		listener, err := listenNet.Listen(runCtx, "tcp", address)
 		if err != nil {
 			return fmt.Errorf("TCP listen: %w", err)
 		}
+		label = links.ListenerAddress(address, listener.Addr())
 		if _, err := spawner.SpawnWg(func() { serveShadowsocksTCP(runCtx, listener, proxyNet, key, spawner, &workers, errs, replay) }, &workers, "Shadowsocks TCP listener"); err != nil {
 			return err
 		}
@@ -76,11 +80,17 @@ func runShadowsocksServerOnce(ctx context.Context, w *pasta.Workspace, node, gen
 		if err != nil {
 			return fmt.Errorf("UDP listen: %w", err)
 		}
+		udpAddr := links.ListenerAddress(address, packet.LocalAddr())
+		if label == "" {
+			label = udpAddr
+		} else if label != udpAddr {
+			label = "tcp " + label + " udp " + udpAddr
+		}
 		if _, err := spawner.SpawnWg(func() { serveShadowsocksUDP(runCtx, packet, proxyNet, key, spawner, &workers, errs, replay) }, &workers, "Shadowsocks UDP listener"); err != nil {
 			return err
 		}
 	}
-	sendShadowsocksStatus(w, node, generation, true, nil)
+	sendShadowsocksStatus(w, node, generation, label, nil)
 	select {
 	case <-stop:
 		return nil

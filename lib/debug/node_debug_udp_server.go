@@ -47,6 +47,7 @@ type udpPingServerNode struct {
 	net        NetworkCloser
 	metadata   links.NetworkMetadata
 	listenHost string
+	boundAddr  string
 	listening  bool
 	generation uint64
 	logs       []formular.LogLine
@@ -161,6 +162,8 @@ func (n *udpPingServerNode) OnInbox(message pasta.InboxMessage) error {
 	case udpPingServerListening:
 		if payload.generation == n.generation {
 			n.listening = true
+			n.boundAddr = payload.addr
+			_ = n.updateLabel()
 		}
 	case udpPingServerStopped:
 		if payload.worker == n.worker {

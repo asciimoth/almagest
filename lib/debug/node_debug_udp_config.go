@@ -243,7 +243,11 @@ func (value udpPingConfig) configMap() map[string]any {
 }
 
 func (n *udpPingServerNode) updateLabel() error {
-	return n.SetLabel(n.effectiveConfig().label())
+	cfg := n.effectiveConfig()
+	if n.listening && n.boundAddr != "" {
+		return n.SetLabel(cfg.network + "/" + cfg.socketMode + " " + n.boundAddr)
+	}
+	return n.SetLabel(cfg.label())
 }
 
 func (n *udpPingClientNode) updateLabel() error {

@@ -56,6 +56,7 @@ type httpServerNode struct {
 	network    NetworkCloser
 	metadata   links.NetworkMetadata
 	listenHost string
+	boundAddr  string
 	listening  bool
 	generation uint64
 
@@ -213,6 +214,8 @@ func (n *httpServerNode) OnInbox(message pasta.InboxMessage) error {
 	case httpServerListenStatus:
 		if payload.generation == n.generation {
 			n.listening = payload.listening
+			n.boundAddr = payload.addr
+			_ = n.updateLabel()
 			if !n.listening && n.metadata.ListenHost(n.host, "") != n.listenHost {
 				n.restartWorker()
 			}

@@ -2,7 +2,6 @@ package dnsnodes
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/asciimoth/gonnect/dns"
 	"github.com/asciimoth/pasta/pasta"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
@@ -156,10 +156,11 @@ func (n *dnsServerNode) onServerReady(payload dnsServerReady) {
 		}
 		return
 	}
+	n.boundAddr = payload.addr
 	n.server = payload.server
 	n.listenErr = ""
 	n.attachUpstream()
-	n.appendLog(formular.LogInfo, "listening on "+payload.addr)
+	n.appendLog(formular.LogInfo, "listening on "+n.config.network+"/"+payload.addr)
 	n.sendLogsBlock()
 	_ = n.updateLabel()
 }
@@ -217,8 +218,9 @@ func runDNSServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Works
 		server := dnsServerNewServer(reporting, cfg.upstream, cfg.spawner, dns.PacketOptions{
 			RequestTimeout: dnsTimeoutDuration(cfg.config.requestTimeoutMS),
 		})
-		logger.Debugf("listening on %s/%s", cfg.config.network, addr)
-		w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: dnsServerReady{id: id, server: server, addr: fmt.Sprintf("%s/%s", cfg.config.network, addr)}})
+		boundAddr := links.ListenerAddress(addr, conn.LocalAddr())
+		logger.Debugf("listening on %s/%s", cfg.config.network, boundAddr)
+		w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: dnsServerReady{id: id, server: server, addr: boundAddr}})
 
 		select {
 		case <-stop:
@@ -230,7 +232,7 @@ func runDNSServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Works
 			if err == nil {
 				err = net.ErrClosed
 			}
-			logger.Debugf("server stopped on %s/%s: %v", cfg.config.network, addr, err)
+			logger.Debugf("server stopped on %s/%s: %v", cfg.config.network, boundAddr, err)
 			w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: dnsServerRuntimeFailed{id: id, err: err.Error()}})
 			if !nodekit.SleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")

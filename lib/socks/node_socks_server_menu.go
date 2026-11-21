@@ -6,6 +6,9 @@ import (
 )
 
 func (n *socksServerNode) updateLabel() error {
+	if n.listening && n.boundLabel != "" {
+		return n.SetLabel(n.boundLabel)
+	}
 	config := n.config
 	config.socksHost, config.wsHost = n.listenerHosts(n.socksHost, n.wsHost)
 	return n.SetLabel(socksServerConfigLabel(config))

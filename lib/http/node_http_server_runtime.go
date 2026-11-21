@@ -11,6 +11,8 @@ import (
 
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
+
+	"github.com/asciimoth/almagest/lib/links"
 )
 
 type httpServerLog struct {
@@ -21,6 +23,7 @@ type httpServerLog struct {
 type httpServerListenStatus struct {
 	generation uint64
 	listening  bool
+	addr       string
 }
 
 type httpServerStart struct {
@@ -101,8 +104,8 @@ func (n *httpServerNode) stopWorker() {
 }
 
 func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node, generation uint64, stop <-chan struct{}, cfg httpServerConfig, spawner EngineWorkerSpawner) {
-	setListening := func(listening bool) {
-		w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: httpServerListenStatus{generation, listening}})
+	setListening := func(listening bool, addr string) {
+		w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: httpServerListenStatus{generation, listening, addr}})
 	}
 	addr := net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port))
 	for {
@@ -127,7 +130,7 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 		if err != nil {
 			logger.Debugf("listen failed on %s: %v", addr, err)
 			sendHTTPServerLog(w, node, formular.LogDebug, "listen failed: "+err.Error())
-			setListening(false)
+			setListening(false, "")
 			if !sleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")
 				return
@@ -149,16 +152,17 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 			_ = ln.Close()
 			logger.Debugf("failed to spawn server worker: %v", err)
 			sendHTTPServerLog(w, node, formular.LogWarn, "server failed: "+err.Error())
-			setListening(false)
+			setListening(false, "")
 			if !sleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")
 				return
 			}
 			continue
 		}
-		setListening(true)
-		logger.Debugf("listening on %s", addr)
-		sendHTTPServerLog(w, node, formular.LogInfo, "listening on "+addr)
+		boundAddr := links.ListenerAddress(addr, ln.Addr())
+		setListening(true, boundAddr)
+		logger.Debugf("listening on %s", boundAddr)
+		sendHTTPServerLog(w, node, formular.LogInfo, "listening on "+boundAddr)
 		select {
 		case <-stop:
 			_ = ln.Close()
@@ -174,7 +178,7 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 				logger.Debugf("server stopped: %v", err)
 				sendHTTPServerLog(w, node, formular.LogWarn, "server stopped: "+err.Error())
 			}
-			setListening(false)
+			setListening(false, "")
 			if !sleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")
 				return

@@ -19,9 +19,7 @@ func (n *dnsServerNode) updateLabel() error {
 	case !DNSIsReady(n.upstream):
 		return n.SetLabel("waiting for DNS")
 	default:
-		config := n.config
-		config.host = n.listenHost
-		return n.SetLabel("listening " + config.addr())
+		return n.SetLabel("listening " + n.boundAddr)
 	}
 }
 

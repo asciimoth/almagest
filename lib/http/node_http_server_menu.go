@@ -24,6 +24,9 @@ func (n *httpServerNode) requestListenPort() {
 }
 
 func (n *httpServerNode) updateLabel() error {
+	if n.listening && n.boundAddr != "" {
+		return n.SetLabel(n.boundAddr)
+	}
 	return n.SetLabel(net.JoinHostPort(n.metadata.ListenHost(n.host, n.listenHost), strconv.Itoa(n.port)))
 }
 

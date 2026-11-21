@@ -8,6 +8,8 @@ import (
 
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
+
+	"github.com/asciimoth/almagest/lib/links"
 )
 
 type udpPingLog struct {
@@ -18,6 +20,7 @@ type udpPingLog struct {
 type udpPingServerWorker = restartableWorker
 
 type udpPingServerListening struct {
+	addr       string
 	generation uint64
 }
 
@@ -64,9 +67,10 @@ func runUDPPingServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.W
 	defer stopClose()
 	defer closeConn()
 
-	w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: udpPingServerListening{generation}})
-	logger.Debugf("udp server listening on %s via %s %s", conn.LocalAddr(), cfg.network, cfg.socketMode)
-	sendUDPPingLog(w, node, formular.LogInfo, "listening on "+conn.LocalAddr().String())
+	local := conn.LocalAddr()
+	w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: udpPingServerListening{generation: generation, addr: links.ListenerAddress(cfg.localAddr(), local)}})
+	logger.Debugf("udp server listening on %s via %s %s", local, cfg.network, cfg.socketMode)
+	sendUDPPingLog(w, node, formular.LogInfo, fmt.Sprintf("listening on %s", local))
 
 	buf := make([]byte, 64*1024)
 	for {

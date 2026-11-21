@@ -60,6 +60,7 @@ type dnsServerNode struct {
 
 	network    links.NetworkPayload
 	listenHost string
+	boundAddr  string
 	upstream   dns.Interface
 
 	worker    *dnsServerWorker

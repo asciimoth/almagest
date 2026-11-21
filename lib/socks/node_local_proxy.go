@@ -47,6 +47,8 @@ type localProxyNode struct {
 
 	worker         *socksServerWorker
 	workerStopping bool
+	generation     uint64
+	boundLabel     string
 	logs           []formular.LogLine
 	formError      string
 	ruleDraftType  map[string]string
@@ -132,6 +134,11 @@ func (n *localProxyNode) OnEvent(event pasta.Event, linkType string, _ []string,
 
 func (n *localProxyNode) OnInbox(message pasta.InboxMessage) error {
 	switch payload := message.Payload.(type) {
+	case socksServerListenStatus:
+		if payload.id == n.generation {
+			n.boundLabel = payload.label
+			_ = n.updateLabel()
+		}
 	case socksServerLog:
 		n.appendLog(payload.level, payload.text)
 		n.sendLogsBlock()
@@ -216,6 +223,9 @@ func (n *localProxyNode) sendConfigFieldStatus(msg formular.FieldValidateMessage
 }
 
 func (n *localProxyNode) restartWorker() {
+	n.generation++
+	n.boundLabel = ""
+	_ = n.updateLabel()
 	n.Logger.Debug("local proxy worker restarting")
 	n.appendLog(formular.LogDebug, "worker restarting")
 	n.sendLogsBlock()
@@ -270,8 +280,11 @@ func (n *localProxyNode) resolvedPasswordConfig() socksServerConfig {
 
 func (n *localProxyNode) startWorker(cfg socksServerWorkerConfig) {
 	n.Logger.Debug("local proxy worker starting")
+	id := n.generation
 	worker, err := n.NewRestartableWorker("local proxy", func(stop <-chan struct{}) {
-		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner, nil)
+		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner, func(listening bool, label string) {
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: socksServerListenStatus{id, listening, label}})
+		})
 	})
 	if err != nil {
 		return
@@ -280,6 +293,8 @@ func (n *localProxyNode) startWorker(cfg socksServerWorkerConfig) {
 }
 
 func (n *localProxyNode) stopWorker() {
+	n.generation++
+	n.boundLabel = ""
 	if n.worker != nil {
 		n.Logger.Debug("local proxy worker stopping")
 		if !n.workerStopping {
@@ -291,6 +306,9 @@ func (n *localProxyNode) stopWorker() {
 }
 
 func (n *localProxyNode) updateLabel() error {
+	if n.boundLabel != "" {
+		return n.SetLabel(n.boundLabel)
+	}
 	return n.SetLabel(socksServerConfigLabel(n.config.serverForListen()))
 }
 

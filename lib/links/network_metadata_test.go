@@ -1,6 +1,7 @@
 package links
 
 import (
+	"net"
 	"slices"
 	"testing"
 
@@ -149,5 +150,19 @@ func TestNetworkUpdateIgnoresTypedNilPointers(t *testing.T) {
 	next, change := AcceptNetworkUpdate(nil, 0, pasta.Event{Payload: NetworkPayload{Network: network, DatagramMTU: provider}}, NetworkPayload{})
 	if change != NetworkReplaced || next.DatagramMTU != nil {
 		t.Fatal("nil capability prevented acceptance of the live network")
+	}
+}
+
+func TestListenerAddress(t *testing.T) {
+	bound := &net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "eth0", Port: 49152}
+	for _, tc := range []struct{ requested, want string }{
+		{"0.0.0.0:0", "[fe80::1%eth0]:49152"},
+		{"[::]:1234", "[fe80::1%eth0]:49152"},
+		{"server.test:1234", "server.test:1234"},
+		{"192.0.2.1:1234", "192.0.2.1:1234"},
+	} {
+		if got := ListenerAddress(tc.requested, bound); got != tc.want {
+			t.Errorf("ListenerAddress(%q) = %q, want %q", tc.requested, got, tc.want)
+		}
 	}
 }

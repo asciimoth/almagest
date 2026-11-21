@@ -60,12 +60,13 @@ type socksServerNode struct {
 	socksHost, wsHost string
 	proxyNetwork      NetworkCloser
 
-	worker    *socksServerWorker
-	stopping  *socksServerWorker
-	restartID uint64
-	listening bool
-	logs      []formular.LogLine
-	formError string
+	worker     *socksServerWorker
+	stopping   *socksServerWorker
+	restartID  uint64
+	listening  bool
+	boundLabel string
+	logs       []formular.LogLine
+	formError  string
 }
 
 func (n *socksServerNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
@@ -191,6 +192,8 @@ func (n *socksServerNode) OnInbox(message pasta.InboxMessage) error {
 	case socksServerListenStatus:
 		if payload.id == n.restartID {
 			n.listening = payload.listening
+			n.boundLabel = payload.label
+			_ = n.updateLabel()
 			socksHost, wsHost := n.listenerHosts("", "")
 			if !n.listening && (socksHost != n.socksHost || wsHost != n.wsHost) {
 				n.restartWorker("listener failed")

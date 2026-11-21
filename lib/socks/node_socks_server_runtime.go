@@ -15,6 +15,8 @@ import (
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/gonnect/sysnet"
 	"github.com/asciimoth/pasta/pasta"
+
+	"github.com/asciimoth/almagest/lib/links"
 )
 
 const (
@@ -38,6 +40,7 @@ type socksServerStopped struct {
 type socksServerListenStatus struct {
 	id        uint64
 	listening bool
+	label     string
 }
 
 // socksServerDeferredStart resumes startup after the proxy-link grace window.
@@ -188,8 +191,8 @@ func (n *socksServerNode) startWorker() {
 	n.Logger.Debug("socks worker starting")
 	id := n.restartID
 	worker, err := n.NewRestartableWorker("socks server", func(stop <-chan struct{}) {
-		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner, func(listening bool) {
-			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: socksServerListenStatus{id, listening}})
+		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner, func(listening bool, label string) {
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: socksServerListenStatus{id, listening, label}})
 		})
 	})
 	if err != nil {
@@ -209,7 +212,7 @@ func (n *socksServerNode) stopWorker() {
 	}
 }
 
-func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner, setListening func(bool)) {
+func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner, setListening func(bool, string)) {
 	for {
 		select {
 		case <-stop:
@@ -232,7 +235,7 @@ func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Wor
 			logger.Debugf("socks server stopped: %v", err)
 			sendSocksServerLog(w, node, formular.LogDebug, "server stopped: "+err.Error())
 			if setListening != nil {
-				setListening(false)
+				setListening(false, "")
 			}
 		}
 		if !sleepOrStopped(stop, socksServerRestartDelay) {
@@ -242,7 +245,7 @@ func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Wor
 	}
 }
 
-func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner, setListening func(bool)) error {
+func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner, setListening func(bool, string)) error {
 	clientPolicy, err := buildLocalProxyClientPolicy(cfg.clientSystem, cfg.clientExclude, cfg.clientInclude)
 	if err != nil {
 		return fmt.Errorf("build client filter: %w", err)
@@ -284,6 +287,7 @@ func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Works
 	server := buildSocksGoServer(logger, cfg)
 	errs := make(chan error, 2)
 	started := 0
+	var label string
 
 	if cfg.config.socksPort > 0 {
 		addr := net.JoinHostPort(hostOrDefault(cfg.config.socksHost), strconv.Itoa(cfg.config.socksPort))
@@ -291,9 +295,11 @@ func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Works
 		if err != nil {
 			return fmt.Errorf("listen failed on %s: %w", addr, err)
 		}
+		addr = links.ListenerAddress(addr, ln.Addr())
 		ln = filterLocalProxyListener(ln, clientPolicy, logger)
 		closers = append(closers, func() { _ = ln.Close() })
 		started++
+		label = addr
 		logger.Debugf("socks listening on %s", addr)
 		sendSocksServerLog(w, node, formular.LogInfo, "socks listening on "+addr)
 		if _, err := spawner.SpawnWg(func() {
@@ -312,6 +318,7 @@ func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Works
 			}
 			return fmt.Errorf("socks+ws listen failed on %s: %w", addr, err)
 		}
+		addr = links.ListenerAddress(addr, ln.Addr())
 		ln = filterLocalProxyListener(ln, clientPolicy, logger)
 		httpServer := &http.Server{
 			Handler:           socksWebSocketHandler(ctx, logger, server, cfg.config.wsPath),
@@ -322,6 +329,9 @@ func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Works
 			_ = httpServer.Shutdown(context.Background())
 		})
 		started++
+		if label == "" {
+			label = "ws " + addr
+		}
 		logger.Debugf("socks+ws listening on %s%s", addr, cfg.config.wsPath)
 		sendSocksServerLog(w, node, formular.LogInfo, "socks+ws listening on "+addr+cfg.config.wsPath)
 		if _, err := spawner.SpawnWg(func() {
@@ -338,7 +348,7 @@ func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Works
 		return errors.New("no SOCKS listener configured")
 	}
 	if setListening != nil {
-		setListening(true)
+		setListening(true, label)
 	}
 
 	select {
