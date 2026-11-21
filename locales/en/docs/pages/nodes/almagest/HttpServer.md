@@ -19,6 +19,15 @@ or server error, the node waits one second and tries again. Disconnecting
 [Network](@port/right/Network) stops the listener. Changing the host, port,
 response, or [Network](@port/right/Network) restarts the listener.
 
+When the Network comes from a [SocksClient](@docs/node/almagest/SocksClient)
+using standard SOCKS BIND, the listener accepts one TCP connection. After that
+connection closes, this node waits one second and creates a new listener. An
+HTTP request during that interval can fail with a connection error. The node
+label can show the configured listen address while it waits, then show the
+proxy's bound address again after it starts listening. If the proxy supports
+GOST multiplexed BIND, add `?gost` to the SocksClient Proxy URL to keep the TCP
+listener available for more connections.
+
 Set the response body in the node menu or connect the
 [Response](@port/left/Response) String input. Connecting the input makes the
 response field read-only. If the response is empty, the server uses

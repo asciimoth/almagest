@@ -73,7 +73,12 @@ the URL does not contain a port, port 1080 is used. These schemes are supported:
 
 SOCKS5 supports TCP and UDP for IPv4 and IPv6. SOCKS4 and SOCKS4a support only
 TCP operations that use IPv4. TCP listeners use the SOCKS BIND command. A normal
-BIND listener accepts one forwarded connection.
+BIND listener accepts one forwarded connection, then closes when that connection
+ends. A TCP server connected to this Network must create a new listener before
+it can accept another connection. This also applies to HTTP servers. Requests
+made before the new listener is ready can fail with a connection error. When the
+proxy supports GOST multiplexed BIND, add `?gost` to the Proxy URL so a TCP
+listener can accept multiple connections without rebinding.
 
 ## Authentication and TLS
 
