@@ -289,7 +289,7 @@ func (n *node) schedule() {
 		n.address = ""
 		n.connectedPeers, n.autoPeerCandidates, n.linkLocalInterfaces = 0, 0, 0
 		n.jumperActive = false
-		n.menu()
+		n.sendStatusBlock()
 	}
 	_ = n.SetLabel(n.state)
 }
@@ -311,7 +311,7 @@ func (n *node) OnInbox(msg pasta.InboxMessage) error {
 			_ = n.SetLabel("error: " + n.problem)
 		}
 		n.sendTunConfig()
-		n.menu()
+		n.sendStatusBlock()
 		if r.requestNetwork {
 			for port, pattern := range n.ports {
 				if network := n.networks[pattern]; network != nil && !links.NetworkIsReady(network) {
@@ -390,16 +390,24 @@ func (n *node) OnFormularMsg(message any) error {
 	return nil
 }
 func (n *node) menu() {
+	nodekit.SendNodeMenuSnapshot(n.W, n.ID, true, n.config.block(n.problem), n.statusBlock())
+}
+
+func (n *node) sendStatusBlock() {
+	nodekit.SendNodeBlockSnapshot(n.W, n.ID, n.statusBlock())
+}
+
+func (n *node) statusBlock() formular.Block {
 	jumperState := "off"
 	if n.jumperActive {
 		jumperState = "on"
 	}
-	nodekit.SendNodeMenuSnapshot(n.W, n.ID, true, n.config.block(n.problem), formular.Block{ID: "status", Order: 20, Generation: 1, Items: []formular.Item{
+	return formular.Block{ID: "status", Order: 20, Generation: 1, Items: []formular.Item{
 		nodekit.ReadonlyTextField("state", "State", n.state),
 		nodekit.ReadonlyTextField("address", "IPv6 address", n.address),
 		nodekit.ReadonlyTextField("connectedPeers", "Connected peers", fmt.Sprint(n.connectedPeers)),
 		nodekit.ReadonlyTextField("autoPeerCandidates", "Public-peer candidates", fmt.Sprint(n.autoPeerCandidates)),
 		nodekit.ReadonlyTextField("linkLocalInterfaces", "Link-local interfaces", fmt.Sprint(n.linkLocalInterfaces)),
 		nodekit.ReadonlyTextField("jumper", "NodeInfo jumper", jumperState),
-	}})
+	}}
 }

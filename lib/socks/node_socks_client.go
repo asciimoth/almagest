@@ -424,28 +424,16 @@ func (n *socksClientNode) sendConfigBlock() {
 }
 
 func (n *socksClientNode) configBlock() formular.Block {
-	items := []formular.Item{
-		{
-			Type:  formular.ItemField,
-			ID:    "proxyURL",
-			Label: "Proxy URL",
-			Field: &formular.Field{
-				Kind:        formular.FieldText,
-				Value:       n.proxyURL,
-				Placeholder: "socks5://proxy.example.test:1080",
-				Readonly:    n.PortHasLinks(n.url),
-			},
-		},
+	proxyURL := formular.TextField("proxyURL", "Proxy URL", n.proxyURL,
+		formular.Placeholder("socks5://proxy.example.test:1080"))
+	proxyURL.Readonly = n.PortHasLinks(n.url)
+	if n.errText != "" {
+		proxyURL.Status = formular.StatusError
+		proxyURL.StatusText = n.errText
+	}
+	return formular.Block{ID: "config", Order: 10, Generation: 1, Items: []formular.Item{
+		proxyURL,
 		configSecretNameField(socksClientPasswordSecretFieldID, "Password secret", n.passwordSecret),
 		nodeTLSConfigSelectorItem(&n.NodeBase, n.tlsConfigName, n.tlsConfigErr),
-	}
-	if n.errText != "" {
-		items = append(items, formular.Item{
-			Type:   formular.ItemLabel,
-			ID:     "error",
-			Text:   "Error: " + n.errText,
-			Format: formular.TextPlain,
-		})
-	}
-	return formular.Block{ID: "config", Order: 10, Generation: 1, Items: items}
+	}}
 }

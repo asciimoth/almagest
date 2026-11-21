@@ -238,6 +238,7 @@ import {
   type LocaleSnapshot,
 } from "./localization.js";
 import { setupMobileNavigation } from "./mobile_navigation.js";
+import { graphHistoryShortcut } from "./history_shortcuts.js";
 import { installGraphSelectionEscape } from "./graph_selection_escape.js";
 import { installGraphDragSelection } from "./graph_drag_selection.js";
 import { installGraphGroupDrag } from "./graph_group_drag.js";
@@ -7073,12 +7074,10 @@ function graphKeydown(event: KeyboardEvent): void {
     target: event.target instanceof HTMLElement ? event.target.tagName : String(event.target),
     selected: currentSelectedNodeIDs(),
   });
-  if (isGraphShortcut(event, "KeyZ", "z")) {
+  const history = graphHistoryShortcut(event, el.graphCanvas);
+  if (history) {
     consumeGraphShortcut(event);
-    runHistory(event.shiftKey ? "redo" : "undo");
-  } else if (isGraphShortcut(event, "KeyY", "y")) {
-    consumeGraphShortcut(event);
-    runHistory("redo");
+    void runHistory(history);
   } else if (isGraphShortcut(event, "KeyC", "c")) {
     consumeGraphShortcut(event);
     copySelection();
