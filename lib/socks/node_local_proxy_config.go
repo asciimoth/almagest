@@ -17,8 +17,12 @@ type localProxyConfig struct {
 	include []sysnet.Rule
 }
 
+const defaultLocalProxyHost = "127.0.0.1"
+
 func defaultLocalProxyConfig() localProxyConfig {
-	return localProxyConfig{server: defaultSocksServerConfig()}
+	server := defaultSocksServerConfig()
+	server.socksHost = defaultLocalProxyHost
+	return localProxyConfig{server: server}
 }
 
 func (c *localProxyConfig) read(cfg configer.Config) {
@@ -33,8 +37,22 @@ func (c *localProxyConfig) normalize() {
 	c.include = normalizeLocalProxyRules(c.include)
 }
 
+func localProxyListenHost(host string) string {
+	if host = strings.TrimSpace(host); host == "" {
+		return defaultLocalProxyHost
+	}
+	return host
+}
+
+func (c localProxyConfig) serverForListen() socksServerConfig {
+	server := c.server
+	server.socksHost = localProxyListenHost(server.socksHost)
+	server.wsHost = localProxyListenHost(server.wsHost)
+	return server
+}
+
 func (c localProxyConfig) validate() error {
-	if err := c.server.validate(); err != nil {
+	if err := c.serverForListen().validate(); err != nil {
 		return err
 	}
 	if len(c.exclude) > 0 && len(c.include) > 0 {

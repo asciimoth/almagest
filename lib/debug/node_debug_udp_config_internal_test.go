@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/configer/configer"
 )
 
@@ -100,5 +101,24 @@ func TestUDPPingNodeConfigPortAdapters(t *testing.T) {
 	}
 	if !server.applyConfigString(3, "localhost") || !client.applyConfigString(7, "changed") {
 		t.Fatal("node config adapter did not apply a value")
+	}
+}
+
+func TestUDPPingServerSelectsDefaultListenHost(t *testing.T) {
+	n := &udpPingServerNode{cfg: readUDPPingConfig(nil, true)}
+	if got := n.effectiveConfig().localHost; got != "0.0.0.0" {
+		t.Fatalf("effective default host = %q, want 0.0.0.0", got)
+	}
+	n.cfg.network = "udp6"
+	if got := n.effectiveConfig().localHost; got != "::" {
+		t.Fatalf("effective udp6 default host = %q, want ::", got)
+	}
+	n.metadata = links.NetworkMetadata{AddrHints: []string{"192.0.2.1", "server.test", "2001:db8::1"}}
+	if got := n.effectiveConfig().localHost; got != "2001:db8::1" {
+		t.Fatalf("effective udp6 host = %q, want 2001:db8::1", got)
+	}
+	n.cfg.localHost = "::1"
+	if got := n.effectiveConfig().localHost; got != "::1" {
+		t.Fatalf("effective explicit host = %q, want ::1", got)
 	}
 }

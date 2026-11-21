@@ -263,7 +263,7 @@ func (n *localProxyNode) startCurrentWorker() {
 // secret values. It does not put secret values in the saved configuration or
 // menu state.
 func (n *localProxyNode) resolvedPasswordConfig() socksServerConfig {
-	return resolveSocksServerPasswordConfig(n.config.server, func(name string) (string, bool) {
+	return resolveSocksServerPasswordConfig(n.config.serverForListen(), func(name string) (string, bool) {
 		return socksSecretValue(&n.NodeBase, name)
 	})
 }
@@ -271,7 +271,7 @@ func (n *localProxyNode) resolvedPasswordConfig() socksServerConfig {
 func (n *localProxyNode) startWorker(cfg socksServerWorkerConfig) {
 	n.Logger.Debug("local proxy worker starting")
 	worker, err := n.NewRestartableWorker("local proxy", func(stop <-chan struct{}) {
-		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner)
+		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner, nil)
 	})
 	if err != nil {
 		return
@@ -291,7 +291,7 @@ func (n *localProxyNode) stopWorker() {
 }
 
 func (n *localProxyNode) updateLabel() error {
-	return n.SetLabel(socksServerConfigLabel(n.config.server))
+	return n.SetLabel(socksServerConfigLabel(n.config.serverForListen()))
 }
 
 func (n *localProxyNode) sendMenuSnapshot() {

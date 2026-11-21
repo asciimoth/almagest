@@ -2,9 +2,8 @@ package debugnodes
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
+	"sync"
 	"time"
 
 	"github.com/asciimoth/formular"
@@ -18,10 +17,12 @@ type udpPingLog struct {
 
 type udpPingServerWorker = restartableWorker
 
-type udpPingServerStart struct {
-	id  uint64
-	cfg udpPingConfig
-	net NetworkCloser
+type udpPingServerListening struct {
+	generation uint64
+}
+
+type udpPingServerStopped struct {
+	worker *udpPingServerWorker
 }
 
 type udpPingClientRequest struct {
@@ -37,7 +38,7 @@ type udpPingClientResult struct {
 	err    string
 }
 
-func runUDPPingServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg udpPingConfig, netw NetworkCloser) {
+func runUDPPingServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node, generation uint64, stop <-chan struct{}, cfg udpPingConfig, netw NetworkCloser) {
 	openCtx, cancelOpen := context.WithCancel(ctx)
 	defer cancelOpen()
 	go func() {
@@ -58,25 +59,20 @@ func runUDPPingServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.W
 		sendUDPPingLog(w, node, formular.LogError, "open failed: "+err.Error())
 		return
 	}
-	defer conn.Close() //nolint:errcheck
+	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
+	stopClose := context.AfterFunc(openCtx, closeConn)
+	defer stopClose()
+	defer closeConn()
 
+	w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: udpPingServerListening{generation}})
 	logger.Debugf("udp server listening on %s via %s %s", conn.LocalAddr(), cfg.network, cfg.socketMode)
 	sendUDPPingLog(w, node, formular.LogInfo, "listening on "+conn.LocalAddr().String())
-
-	go func() {
-		select {
-		case <-stop:
-			_ = conn.Close()
-		case <-ctx.Done():
-			_ = conn.Close()
-		}
-	}()
 
 	buf := make([]byte, 64*1024)
 	for {
 		n, from, err := readUDP(conn, cfg.socketMode, buf)
 		if err != nil {
-			if stopped(stop) || errors.Is(err, net.ErrClosed) {
+			if stopped(stop) || ctx.Err() != nil {
 				logger.Debug("udp server stopped")
 				return
 			}
@@ -87,7 +83,7 @@ func runUDPPingServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.W
 		request := string(buf[:n])
 		response := "pong:" + request
 		if _, err := writeUDP(conn, cfg.socketMode, []byte(response), from); err != nil {
-			if stopped(stop) || errors.Is(err, net.ErrClosed) {
+			if stopped(stop) || ctx.Err() != nil {
 				logger.Debug("udp server stopped")
 				return
 			}

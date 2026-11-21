@@ -2,6 +2,7 @@ package tornodes
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/asciimoth/pasta/pasta"
 
@@ -181,6 +182,12 @@ func (n *torDriverNode) sendOutputToLink(key string, link uint64, refresh bool) 
 	if source == nil {
 		return
 	}
+	n.outputs.Metadata = links.NetworkMetadata{}
+	if name, ok := strings.CutPrefix(key, torServiceKeyPrefix); ok {
+		if host := n.services[name].Address; host != "" {
+			n.outputs.Metadata.AddrHints = []string{host}
+		}
+	}
 	if refresh {
 		n.outputs.RefreshLocked(n.W, n.ID, link, source)
 		return
@@ -193,9 +200,8 @@ func (n *torDriverNode) sendAllOutputs() {
 		return
 	}
 	for key, port := range n.outputPorts {
-		source := n.activeSources[key]
-		if source != nil {
-			n.outputs.SendPortLocked(n.W, n.ID, port, source)
-		}
+		n.ForEachPortLink(port, func(link uint64) {
+			n.sendOutputToLink(key, link, false)
+		})
 	}
 }

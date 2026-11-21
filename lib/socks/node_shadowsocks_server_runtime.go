@@ -36,7 +36,7 @@ func runShadowsocksServer(ctx context.Context, w *pasta.Workspace, node, generat
 		}
 		err := runShadowsocksServerOnce(ctx, w, node, generation, stop, cfg, key, listen, proxy, spawner, replay)
 		if err != nil {
-			sendShadowsocksStatus(w, node, generation, false, err)
+			w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: shadowsocksServerStatus{generation: generation, err: err, retry: true}})
 		}
 		if !sleepOrStopped(stop, shadowsocksServerRetryDelay) {
 			return
@@ -53,6 +53,13 @@ func runShadowsocksServerOnce(ctx context.Context, w *pasta.Workspace, node, gen
 	defer func() { _ = listenNet.Close(); _ = proxyNet.Close(); workers.Wait() }()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	go func() {
+		select {
+		case <-stop:
+			cancel()
+		case <-runCtx.Done():
+		}
+	}()
 	errs := make(chan error, 2)
 	address := cfg.listenAddress()
 	if cfg.tcp {

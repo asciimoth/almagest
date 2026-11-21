@@ -14,8 +14,8 @@ body, or a delayed response.
 ## Initial Daemon Config
 
 - `Public Network` provides the daemon system network.
-- `Fetch Address` uses the `ifconfig.co` provider through that network and the
-  test TLS policy.
+- `Fetch Address` uses its default `auto` setting to select `ifconfig.co`
+  through that network and the test TLS policy.
 
 ## Expected Behavior
 

@@ -2,6 +2,8 @@ package links
 
 import (
 	"io"
+	"reflect"
+	"slices"
 
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
@@ -24,6 +26,11 @@ import (
 // RequestValue when it needs the current Network object again. Both sides must
 // register any received Network object with the Workspace resource tracking
 // system, bound to the owning node and link.
+//
+// Every NetworkPayload with a live Network includes its full Metadata. A
+// provider may send a NetworkMetadata event to replace the snapshot while the
+// same Network remains available. An empty snapshot removes all hints.
+// Consumers that track metadata use AcceptNetworkUpdate.
 //
 // NetworkPayload can also carry a maximum-UDP-payload capability. Native
 // networks derive it from the routed interface and socket PMTU. VTun derives
@@ -53,6 +60,8 @@ type NetworkCloser interface {
 // NetworkPayload carries one network wrapper over an almagest/network event.
 type NetworkPayload struct {
 	Network NetworkCloser
+	// Metadata is the complete snapshot for this wrapper.
+	Metadata NetworkMetadata
 
 	// DatagramMTU is an optional destination-aware maximum UDP payload
 	// provider. CapabilityRevision lets a consumer process a provider update
@@ -63,11 +72,7 @@ type NetworkPayload struct {
 
 // Close closes the carried network when present.
 func (p NetworkPayload) Close() error {
-	if p.Network == nil {
-		return nil
-	}
-	DetachDatagramMTUProvider(p.Network)
-	return p.Network.Close()
+	return CloseNetwork(p.Network)
 }
 
 // NetworkPort returns a Pasta port declaration for TypeNetwork.
@@ -78,19 +83,26 @@ func NetworkPort(direction, name string) pasta.Port {
 // BindNetworkResource binds n to workspace node and link lifecycles when
 // possible.
 func BindNetworkResource(w *pasta.Workspace, node, link uint64, n NetworkCloser) {
-	if w == nil || n == nil {
+	if w == nil || nilNetworkValue(n) {
 		return
 	}
-	_ = w.AddNodeResourceLocked(node, n)
+	var resource io.Closer = n
+	// Pasta keys value resources by their Go type. A struct or array can
+	// contain an interface whose dynamic value cannot be used as a map key.
+	v := reflect.ValueOf(n)
+	if (v.Kind() == reflect.Struct || v.Kind() == reflect.Array) && !v.Comparable() {
+		resource = &struct{ io.Closer }{n}
+	}
+	_ = w.AddNodeResourceLocked(node, resource)
 	if link != 0 {
-		_ = w.AddLinkResourceLocked(link, n)
+		_ = w.AddLinkResourceLocked(link, resource)
 	}
 }
 
 // EmitDetachedNetwork sends a detached NetworkPayload for source on link and
 // binds the wrapper to node and link resources.
 func EmitDetachedNetwork(w *pasta.Workspace, node, link uint64, source gonnect.Network) NetworkCloser {
-	if w == nil || link == 0 || source == nil {
+	if w == nil || link == 0 || nilNetworkValue(source) {
 		return nil
 	}
 	if _, ok := w.LinkSnapshotLocked(link); !ok {
@@ -100,7 +112,7 @@ func EmitDetachedNetwork(w *pasta.Workspace, node, link uint64, source gonnect.N
 	wrapper := gonnect.DetachNetwork(source, nil, nil)
 	AttachDatagramMTUProvider(wrapper, provider)
 	BindNetworkResource(w, node, link, wrapper)
-	w.EmitEventLocked(node, link, networkPayload(wrapper, provider))
+	w.EmitEventLocked(node, link, networkPayload(wrapper, provider, NetworkMetadata{}))
 	return wrapper
 }
 
@@ -114,13 +126,32 @@ type networkOutputEntry struct {
 	source   gonnect.Network
 	resolver gonnect.Resolver
 	output   NetworkCloser
-	provider DatagramMTUProvider
 }
 
 // NetworkOutputCache owns detached network wrappers emitted by a node, keyed
 // by link.
 type NetworkOutputCache struct {
-	entries map[uint64]networkOutputEntry
+	// Metadata is copied into every emitted payload, including request replies.
+	Metadata NetworkMetadata
+	entries  map[uint64]networkOutputEntry
+}
+
+// AcceptInputLocked updates a transparent middleware's input and the snapshot
+// for its output links. A replacement network invalidates existing wrappers.
+// After a change the caller sends its current output to attached consumers.
+func (c *NetworkOutputCache) AcceptInputLocked(w *pasta.Workspace, node uint64, event pasta.Event, input *NetworkPayload) bool {
+	if c == nil || input == nil {
+		return false
+	}
+	next, change := AcceptNetworkUpdate(w, node, event, *input)
+	if change != NetworkUnchanged {
+		if change == NetworkReplaced {
+			c.InvalidateAllLocked(w, node)
+		}
+		*input = next
+		c.Metadata = next.Metadata
+	}
+	return change != NetworkUnchanged
 }
 
 // Send emits source as a detached NetworkPayload on link. It re-emits a
@@ -186,7 +217,7 @@ func (c *NetworkOutputCache) SendWrappedLocked(w *pasta.Workspace, node, link ui
 // SendResolvedWrappedLocked is SendResolvedWrapped for callers already running
 // under the workspace lock.
 func (c *NetworkOutputCache) SendResolvedWrappedLocked(w *pasta.Workspace, node, link uint64, source gonnect.Network, resolver gonnect.Resolver, wrap func(NetworkCloser) NetworkCloser) bool {
-	if w == nil || link == 0 || source == nil {
+	if w == nil || link == 0 || nilNetworkValue(source) {
 		return false
 	}
 	if _, ok := w.LinkSnapshotLocked(link); !ok {
@@ -194,7 +225,9 @@ func (c *NetworkOutputCache) SendResolvedWrappedLocked(w *pasta.Workspace, node,
 	}
 	if c.entries != nil {
 		if entry, ok := c.entries[link]; ok && NetworkIsReady(entry.output) && SameNetworkSource(entry.source, source) && SameNetworkResolver(entry.resolver, resolver) {
-			w.EmitEventLocked(node, link, networkPayload(entry.output, entry.provider))
+			provider := DatagramMTUProviderFromNetwork(source)
+			AttachDatagramMTUProvider(entry.output, provider)
+			w.EmitEventLocked(node, link, networkPayload(entry.output, provider, c.Metadata))
 			return true
 		}
 	}
@@ -235,7 +268,7 @@ func (c *NetworkOutputCache) RefreshWrappedLocked(w *pasta.Workspace, node, link
 // RefreshResolvedWrappedLocked is RefreshResolvedLocked with an additional
 // wrapper hook.
 func (c *NetworkOutputCache) RefreshResolvedWrappedLocked(w *pasta.Workspace, node, link uint64, source gonnect.Network, resolver gonnect.Resolver, wrap func(NetworkCloser) NetworkCloser) bool {
-	if w == nil || link == 0 || source == nil {
+	if w == nil || link == 0 || nilNetworkValue(source) {
 		return false
 	}
 	if _, ok := w.LinkSnapshotLocked(link); !ok {
@@ -250,7 +283,7 @@ func (c *NetworkOutputCache) emitWrappedLocked(w *pasta.Workspace, node, link ui
 	var output NetworkCloser = gonnect.DetachNetwork(source, resolver, nil)
 	if wrap != nil {
 		wrapped := wrap(output)
-		if wrapped == nil {
+		if nilNetworkValue(wrapped) {
 			_ = output.Close()
 			return false
 		}
@@ -261,13 +294,13 @@ func (c *NetworkOutputCache) emitWrappedLocked(w *pasta.Workspace, node, link ui
 	if c.entries == nil {
 		c.entries = make(map[uint64]networkOutputEntry)
 	}
-	c.entries[link] = networkOutputEntry{source: source, resolver: resolver, output: output, provider: provider}
-	w.EmitEventLocked(node, link, networkPayload(output, provider))
+	c.entries[link] = networkOutputEntry{source: source, resolver: resolver, output: output}
+	w.EmitEventLocked(node, link, networkPayload(output, provider, c.Metadata))
 	return true
 }
 
-func networkPayload(network NetworkCloser, provider DatagramMTUProvider) NetworkPayload {
-	payload := NetworkPayload{Network: network, DatagramMTU: provider}
+func networkPayload(network NetworkCloser, provider DatagramMTUProvider, metadata NetworkMetadata) NetworkPayload {
+	payload := NetworkPayload{Network: network, DatagramMTU: provider, Metadata: metadata.Clone()}
 	if provider != nil {
 		payload.CapabilityRevision = provider.Revision()
 	}
@@ -337,7 +370,7 @@ func AcceptNetworkPayloadValue(event pasta.Event, current NetworkCloser) (Networ
 		return current, false
 	}
 	provider := payload.DatagramMTU
-	if provider == nil {
+	if nilNetworkValue(provider) {
 		provider = DatagramMTUProviderFromNetwork(payload.Network)
 	}
 	AttachDatagramMTUProvider(payload.Network, provider)
@@ -348,44 +381,70 @@ func AcceptNetworkPayloadValue(event pasta.Event, current NetworkCloser) (Networ
 	return payload.Network, true
 }
 
-// AcceptNetworkPayloadUpdate validates a network event and also compares its
-// datagram capability. It processes a material capability revision when the
-// Network instance is unchanged. It closes the old Network only when the
-// Network instance changes.
+// AcceptNetworkPayloadUpdate accepts full network payloads and standalone metadata
+// snapshots. Metadata and capability changes preserve the current wrapper.
 func AcceptNetworkPayloadUpdate(event pasta.Event, current NetworkPayload) (NetworkPayload, bool) {
+	next, change := AcceptNetworkUpdate(nil, 0, event, current)
+	return next, change != NetworkUnchanged
+}
+
+// NetworkChange distinguishes updates to a live network from a replacement.
+type NetworkChange uint8
+
+const (
+	NetworkUnchanged NetworkChange = iota
+	NetworkUpdated                 // The same network has new metadata or capabilities.
+	NetworkReplaced                // A network became available, unavailable, or was replaced.
+)
+
+// AcceptNetworkUpdate accepts a snapshot and binds each new network to its
+// node and link. A metadata event always retains the current network.
+func AcceptNetworkUpdate(w *pasta.Workspace, node uint64, event pasta.Event, current NetworkPayload) (NetworkPayload, NetworkChange) {
 	if std.IsRequest(event.Payload) {
-		return current, false
+		return current, NetworkUnchanged
+	}
+	if metadata, ok := event.Payload.(NetworkMetadata); ok {
+		if !NetworkIsReady(current.Network) || slices.Equal(metadata.AddrHints, current.Metadata.AddrHints) {
+			return current, NetworkUnchanged
+		}
+		current.Metadata = metadata.Clone()
+		return current, NetworkUpdated
 	}
 	next, ok := event.Payload.(NetworkPayload)
 	if !ok {
-		return current, false
+		return current, NetworkUnchanged
 	}
 	if next.Network == nil {
 		if current.Network == nil {
-			return NetworkPayload{}, false
+			return NetworkPayload{}, NetworkUnchanged
 		}
 		_ = CloseNetwork(current.Network)
-		return NetworkPayload{}, true
+		return NetworkPayload{}, NetworkReplaced
 	}
 	if !NetworkIsReady(next.Network) {
-		return current, false
+		return current, NetworkUnchanged
 	}
-	if next.DatagramMTU == nil {
+	if nilNetworkValue(next.DatagramMTU) {
 		next.DatagramMTU = DatagramMTUProviderFromNetwork(next.Network)
 	}
 	AttachDatagramMTUProvider(next.Network, next.DatagramMTU)
 	if next.DatagramMTU != nil && next.CapabilityRevision == 0 {
 		next.CapabilityRevision = next.DatagramMTU.Revision()
 	}
+	change := NetworkUpdated
 	if SameNetworkInstance(current.Network, next.Network) {
 		if SameDatagramMTUProvider(current.DatagramMTU, next.DatagramMTU) &&
-			current.CapabilityRevision == next.CapabilityRevision {
-			return current, false
+			current.CapabilityRevision == next.CapabilityRevision &&
+			slices.Equal(current.Metadata.AddrHints, next.Metadata.AddrHints) {
+			return current, NetworkUnchanged
 		}
-		return next, true
+	} else {
+		_ = CloseNetwork(current.Network)
+		BindNetworkResource(w, node, event.Link, next.Network)
+		change = NetworkReplaced
 	}
-	_ = CloseNetwork(current.Network)
-	return next, true
+	next.Metadata = next.Metadata.Clone()
+	return next, change
 }
 
 // AcceptNetworkPayload validates and binds a received NetworkPayload.
@@ -435,9 +494,15 @@ func SameDatagramMTUProvider(a, b DatagramMTUProvider) bool {
 	return SameComparableValue(a, b)
 }
 
+// A network or capability stored in an interface can hold a nil pointer.
+func nilNetworkValue(value any) bool {
+	v := reflect.ValueOf(value)
+	return !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil())
+}
+
 // CloseNetwork closes n when it is not nil.
 func CloseNetwork(n NetworkCloser) error {
-	if n == nil {
+	if nilNetworkValue(n) {
 		return nil
 	}
 	DetachDatagramMTUProvider(n)
@@ -461,7 +526,7 @@ func NetworkSource(n any) any {
 // expose IsUp; plain network implementations without lifecycle state are
 // treated as ready.
 func NetworkIsReady(n NetworkCloser) bool {
-	if n == nil {
+	if nilNetworkValue(n) {
 		return false
 	}
 	updown, ok := n.(interface {

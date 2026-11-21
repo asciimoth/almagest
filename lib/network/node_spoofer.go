@@ -2,8 +2,11 @@ package networknodes
 
 import (
 	"fmt"
+	"net/netip"
+	"slices"
 	"sync"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/bufpool"
 	"github.com/asciimoth/configer/configer"
@@ -55,12 +58,12 @@ type spooferNode struct {
 
 	config spooferConfig
 
-	tun          tun.Tun
-	tunLink      uint64
-	networkValue NetworkCloser
-	networkNode  uint64
-	runtime      *spooferRuntime
-	formError    string
+	tun            tun.Tun
+	tunLink        uint64
+	networkPayload links.NetworkPayload
+	networkNode    uint64
+	runtime        *spooferRuntime
+	formError      string
 
 	forwardLogOnce    sync.Once
 	forwardLogLimiter *rate.Limiter
@@ -120,6 +123,7 @@ func (n *spooferNode) OnLinkAdd(link, port uint64, _, _ string) error {
 	switch port {
 	case n.tunp:
 		n.tunLink = link
+		n.sendTunAddrHints()
 		std.RequestLocked(n.W, n.ID, link)
 	case n.network:
 		std.RequestLocked(n.W, n.ID, link)
@@ -141,8 +145,12 @@ func (n *spooferNode) OnLinkRemoved(link uint64, port uint64, _, _ string) error
 			_ = source.Close()
 		}
 	case n.network:
-		n.networkValue = nil
+		hadHints := len(n.networkPayload.Metadata.AddrHints) != 0
+		n.networkPayload = links.NetworkPayload{}
 		n.networkNode = 0
+		if hadHints {
+			n.sendTunAddrHints()
+		}
 		n.rebuildStack()
 	}
 	return nil
@@ -160,15 +168,42 @@ func (n *spooferNode) OnEvent(event pasta.Event, linkType string, _ []string, re
 	}
 
 	if event.ReceiverPort == n.network && receiverPortDirection == "right" && linkType == TypeNetwork {
-		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.networkValue)
-		if !changed {
+		current := n.networkPayload
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, current)
+		if change == links.NetworkUnchanged {
 			return nil
 		}
-		n.networkValue = next
+		n.networkPayload = next
+		if !slices.Equal(current.Metadata.AddrHints, next.Metadata.AddrHints) {
+			n.sendTunAddrHints()
+		}
+		if change == links.NetworkUpdated {
+			return nil
+		}
 		n.networkNode = event.SenderNode
 		n.rebuildStack()
 	}
 	return nil
+}
+
+func (n *spooferNode) sendTunAddrHints() {
+	var cfg links.TunConfig
+	for _, hint := range n.networkPayload.Metadata.AddrHints {
+		addr, err := netip.ParseAddr(hint)
+		if err != nil || addr.Zone() != "" {
+			continue
+		}
+		addr = addr.Unmap()
+		// Only unicast interface addresses can source traffic through TUN.
+		if !addr.IsGlobalUnicast() && !addr.IsLinkLocalUnicast() {
+			continue
+		}
+		prefix := netip.PrefixFrom(addr, addr.BitLen()).String()
+		if !slices.Contains(cfg.Addrs, prefix) {
+			cfg.Addrs = append(cfg.Addrs, prefix)
+		}
+	}
+	links.EmitTunConfig(n.W, n.ID, n.tunLink, cfg)
 }
 
 func (n *spooferNode) OnInbox(message pasta.InboxMessage) error {

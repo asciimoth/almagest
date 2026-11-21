@@ -81,7 +81,7 @@ func TestYggdrasilClearnetGatewayExample(t *testing.T) {
 		t.Fatalf("HTTP target = %q", nodeValue("HTTP Client", "url"))
 	}
 	if nodeValue("SOCKS Client", "proxyURL") != "socks5://"+gatewayAddress ||
-		nodeValue("SOCKS Gateway", "socksHost") != gatewayIP ||
+		nodeValue("SOCKS Gateway", "socksHost") != "::" ||
 		configer.Int(cfg, configer.Path{"nodes", "SOCKS Gateway", "socksPort"}, 0) != 1080 {
 		t.Fatal("SOCKS client and gateway addresses differ")
 	}

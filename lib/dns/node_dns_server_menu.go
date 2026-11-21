@@ -10,7 +10,7 @@ func (n *dnsServerNode) updateLabel() error {
 	switch {
 	case n.formError != "":
 		return n.SetLabel("invalid config")
-	case !nodekit.NetworkIsReady(n.network):
+	case !nodekit.NetworkIsReady(n.network.Network):
 		return n.SetLabel("waiting for network")
 	case n.listenErr != "":
 		return n.SetLabel("listen failed")
@@ -19,7 +19,9 @@ func (n *dnsServerNode) updateLabel() error {
 	case !DNSIsReady(n.upstream):
 		return n.SetLabel("waiting for DNS")
 	default:
-		return n.SetLabel("listening " + n.config.addr())
+		config := n.config
+		config.host = n.listenHost
+		return n.SetLabel("listening " + config.addr())
 	}
 }
 
@@ -46,7 +48,7 @@ func (n *dnsServerNode) configBlock() formular.Block {
 			{Value: "udp4", Label: "UDP4"},
 			{Value: "udp6", Label: "UDP6"},
 		}, status...),
-		formular.TextField(DNSServerHostField, "Host", n.config.host, append(status, formular.Placeholder(DefaultDNSServerHost))...),
+		formular.TextField(DNSServerHostField, "Host", n.config.host, append(status, formular.Placeholder(defaultDNSServerHostForNetwork(n.config.network)))...),
 		formular.IntField(DNSServerPortField, "Port", n.config.port, status...),
 		dnsTimeoutField(
 			DNSServerRequestTimeoutMSField,

@@ -5,14 +5,14 @@
 // Start the daemon with --discover-system-programs or configure its protected
 // Tor program. Then enable Tor Client and wait for it to bootstrap.
 // Select Check on Yggdrasil Address to see the address visible to a public
-// Yggdrasil service. FetchAddr needs VTun to reach Yggdrasil's TUN port.
+// Yggdrasil service. FetchAddr selects its provider from the first VTun address hint.
 {
 	"nodes": {
 		"Yggdrasil Address": {
 			"Class":    "almagest/FetchAddr",
 			"Pos":      "{\"x\":25,\"y\":160}",
 			"Links":    ["Network -> [Yggdrasil IP Stack] Network"],
-			"provider": "yggdrasil",
+			"provider": "auto",
 		},
 		"Yggdrasil IP Stack": {
 			"Class": "almagest/VTun",

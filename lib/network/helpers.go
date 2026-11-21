@@ -6,7 +6,6 @@ import (
 	"github.com/asciimoth/gonnect/tun"
 	"github.com/asciimoth/pasta/pasta"
 
-	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
 )
@@ -39,10 +38,6 @@ func BroadcastNetworkPort(w *pasta.Workspace, node, port uint64, send func(link 
 
 func AcceptNetworkPayload(w *pasta.Workspace, node uint64, event pasta.Event, current NetworkCloser) (NetworkCloser, bool) {
 	return nodekit.AcceptNetworkPayload(w, node, event, current)
-}
-
-func acceptNetworkPayload(event pasta.Event, current NetworkCloser) (NetworkCloser, bool) {
-	return links.AcceptNetworkPayloadValue(event, current)
 }
 
 func SameNetworkInstance(a, b NetworkCloser) bool {

@@ -35,7 +35,7 @@ func TestDNSServerPortsMenuAndSaveConfigE2E(t *testing.T) {
 	e.WaitNodeLabel(server, "waiting for network")
 
 	port := httpTestPort()
-	e.applyDNSServerConfig(server, "udp4", "127.0.0.1", port)
+	e.applyDNSServerConfig(server, "udp4", dnsnodes.DefaultDNSServerHost, port)
 	e.WaitNodeLabel(server, "waiting for network")
 
 	cfg := configer.NewMemory(nil)

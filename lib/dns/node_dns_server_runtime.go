@@ -33,9 +33,8 @@ type dnsServerWorkerConfig struct {
 	spawner  gonnect.Spawner
 }
 
-type dnsServerStart struct {
-	id  uint64
-	cfg dnsServerWorkerConfig
+type dnsServerStopped struct {
+	worker *dnsServerWorker
 }
 
 type dnsServerReady struct {
@@ -66,13 +65,18 @@ func (n *dnsServerNode) restartServer() {
 	old := n.worker
 	if old != nil {
 		n.worker = nil
+		n.stopping = old
 		old.Stop()
+		go func() {
+			<-old.Done()
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: dnsServerStopped{worker: old}})
+		}()
 	}
 	if n.formError != "" {
 		_ = n.updateLabel()
 		return
 	}
-	if !nodekit.NetworkIsReady(n.network) {
+	if !nodekit.NetworkIsReady(n.network.Network) {
 		n.Logger.Debug("waiting for network")
 		n.appendLog(formular.LogWarn, "waiting for network")
 		n.sendLogsBlock()
@@ -80,17 +84,16 @@ func (n *dnsServerNode) restartServer() {
 		return
 	}
 
+	n.listenHost = n.network.Metadata.UDPListenHost(n.config.network, n.config.host, "")
+	listenConfig := n.config
+	listenConfig.host = n.listenHost
 	cfg := dnsServerWorkerConfig{
-		config:   n.config,
-		network:  n.network,
+		config:   listenConfig,
+		network:  n.network.Network,
 		upstream: n.upstream,
 		spawner:  n.dnsSpawner(),
 	}
-	if old != nil {
-		go func() {
-			<-old.Done()
-			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: dnsServerStart{id: id, cfg: cfg}})
-		}()
+	if n.stopping != nil {
 		_ = n.updateLabel()
 		return
 	}
@@ -116,6 +119,7 @@ func (n *dnsServerNode) startServer(id uint64, cfg dnsServerWorkerConfig) {
 }
 
 func (n *dnsServerNode) stopServer() {
+	n.stopping = nil
 	n.restartID++
 	n.server = nil
 	n.listenErr = ""
@@ -165,6 +169,10 @@ func (n *dnsServerNode) onServerRuntimeFailed(payload dnsServerRuntimeFailed) {
 		return
 	}
 	n.server = nil
+	if n.network.Metadata.UDPListenHost(n.config.network, n.config.host, "") != n.listenHost {
+		n.restartServer()
+		return
+	}
 	n.listenErr = payload.err
 	n.appendLog(formular.LogWarn, "server stopped: "+payload.err)
 	n.sendLogsBlock()

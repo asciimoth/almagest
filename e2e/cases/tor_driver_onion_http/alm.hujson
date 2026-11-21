@@ -13,7 +13,6 @@
 			"Class": "almagest/HttpServer",
 			"Pos": "{\"x\":180,\"y\":360}",
 			"Links": ["Network -> [Tor service] Onion Test service"],
-			"host": "127.0.0.1",
 			"port": 80,
 			"response": "Response through two Tor nodes",
 		},
@@ -57,13 +56,6 @@
 		"Tor outbound": {
 			"Class": "almagest/OutNetwork",
 			"Pos": "{\"x\":700,\"y\":500}",
-		},
-		"Onion service address": {
-			"Class": "pasta/StringConstant",
-			"Pos": "{\"x\":20,\"y\":440}",
-			"Links": ["output -> [Onion HTTP server] Host"],
-			// test.sh replaces this value after service publication.
-			"value": "127.0.0.1",
 		},
 		"Onion service URL": {
 			"Class": "pasta/StringConstant",

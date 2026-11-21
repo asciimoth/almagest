@@ -6,7 +6,9 @@ import (
 )
 
 func (n *socksServerNode) updateLabel() error {
-	return n.SetLabel(socksServerConfigLabel(n.config))
+	config := n.config
+	config.socksHost, config.wsHost = n.listenerHosts(n.socksHost, n.wsHost)
+	return n.SetLabel(socksServerConfigLabel(config))
 }
 
 func (n *socksServerNode) sendMenuSnapshot() {

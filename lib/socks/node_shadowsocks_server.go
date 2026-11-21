@@ -1,8 +1,11 @@
 package socksnodes
 
 import (
+	"net"
 	"strings"
 	"time"
+
+	"github.com/asciimoth/almagest/lib/links"
 
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -21,13 +24,15 @@ func (ShadowsocksServerClass) DefaultNodeParams() pasta.NodeClassParams {
 	return pasta.NodeClassParams{PrimaryType: TypeNetwork, InitialPorts: []pasta.Port{NetworkPort("right", "listen"), NetworkPort("right", "proxy")}}
 }
 func (c ShadowsocksServerClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
-	return &shadowsocksServerNode{NodeBase: NodeBase{Runtime: c.Runtime}, config: readShadowsocksConfig(cfg)}, nil
+	return &shadowsocksServerNode{NodeBase: NodeBase{Runtime: c.Runtime}, config: readShadowsocksConfig(cfg, defaultShadowsocksServerConfig())}, nil
 }
 
 type shadowsocksServerNode struct {
 	NodeBase
 	listen, proxy               uint64
 	listenNetwork, proxyNetwork NetworkCloser
+	listenMetadata              links.NetworkMetadata
+	listenHost                  string
 	config                      shadowsocksConfig
 	formError                   string
 	worker                      *restartableWorker
@@ -42,6 +47,7 @@ type shadowsocksServerStatus struct {
 	generation uint64
 	err        error
 	ready      bool
+	retry      bool
 }
 
 func (n *shadowsocksServerNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
@@ -97,6 +103,8 @@ func (n *shadowsocksServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string
 	case n.listen:
 		_ = closeNetwork(n.listenNetwork)
 		n.listenNetwork = nil
+		n.listenMetadata = links.NetworkMetadata{}
+		n.listenHost = ""
 	case n.proxy:
 		_ = closeNetwork(n.proxyNetwork)
 		n.proxyNetwork = nil
@@ -112,9 +120,16 @@ func (n *shadowsocksServerNode) OnEvent(event pasta.Event, linkType string, _ []
 	}
 	switch event.ReceiverPort {
 	case n.listen:
-		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.listenNetwork)
-		if changed {
-			n.listenNetwork = next
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, links.NetworkPayload{Network: n.listenNetwork, Metadata: n.listenMetadata})
+		if change == links.NetworkUnchanged {
+			return nil
+		}
+		n.listenNetwork, n.listenMetadata = next.Network, next.Metadata
+		previous := ""
+		if n.ready {
+			previous = n.listenHost
+		}
+		if change == links.NetworkReplaced || n.selectListenHost(previous) != n.listenHost {
 			n.restart()
 		}
 	case n.proxy:
@@ -144,6 +159,9 @@ func (n *shadowsocksServerNode) OnInbox(message pasta.InboxMessage) error {
 			n.sendConfig()
 			if msg.err != nil {
 				n.Logger.Errf("Shadowsocks server: %v", msg.err)
+				if msg.retry && n.selectListenHost("") != n.listenHost {
+					n.restart()
+				}
 			}
 		}
 	case SecretValueChanged:
@@ -189,7 +207,19 @@ func (n *shadowsocksServerNode) OnFormularMsg(message any) error {
 	return nil
 }
 func (n *shadowsocksServerNode) OnSave(cfg configer.Config) error {
-	return saveShadowsocksConfig(cfg, n.config)
+	return saveShadowsocksConfig(cfg, n.config, defaultShadowsocksServerConfig())
+}
+func (n *shadowsocksServerNode) selectListenHost(previous string) string {
+	host, _, _ := net.SplitHostPort(n.config.listenAddress())
+	return n.listenMetadata.ListenHost(host, previous)
+}
+func (n *shadowsocksServerNode) listenerConfig() shadowsocksConfig {
+	cfg := n.config
+	_, port, err := net.SplitHostPort(cfg.listenAddress())
+	if err == nil {
+		cfg.address = net.JoinHostPort(n.listenHost, port)
+	}
+	return cfg
 }
 func (n *shadowsocksServerNode) restart() {
 	n.generation++
@@ -218,7 +248,8 @@ func (n *shadowsocksServerNode) start() {
 	if n.worker != nil || n.stopping != nil || n.listenNetwork == nil || n.proxyNetwork == nil || n.config.validate() != nil {
 		return
 	}
-	cfg := n.config.resolved(&n.NodeBase)
+	n.listenHost = n.selectListenHost("")
+	cfg := n.listenerConfig().resolved(&n.NodeBase)
 	generation := n.generation
 	listenNetwork, proxyNetwork := n.listenNetwork, n.proxyNetwork
 	if n.replay == nil {
@@ -239,10 +270,7 @@ func (n *shadowsocksServerNode) stopWorker() {
 		n.worker.Stop()
 		n.worker = nil
 	}
-	if n.stopping != nil {
-		n.stopping.Stop()
-		n.stopping = nil
-	}
+	n.stopping = nil
 }
 func (n *shadowsocksServerNode) updateLabel() {
 	label := "starting"
@@ -256,7 +284,7 @@ func (n *shadowsocksServerNode) updateLabel() {
 	case n.runtimeError != "":
 		label = "Shadowsocks error"
 	case n.ready:
-		label = n.config.listenAddress()
+		label = n.listenerConfig().listenAddress()
 	}
 	_ = n.SetLabel(label)
 }

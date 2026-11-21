@@ -2,8 +2,10 @@ package httpnodes
 
 import (
 	"crypto/tls"
+	"net/netip"
 	"strings"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -23,7 +25,7 @@ const (
 	FetchAddrProviderYggdrasil = "yggdrasil"
 
 	// DefaultFetchAddrProvider is used when the saved provider is empty or invalid.
-	DefaultFetchAddrProvider = FetchAddrProviderIfConfig
+	DefaultFetchAddrProvider = "auto"
 )
 
 const (
@@ -105,7 +107,7 @@ type fetchAddrNode struct {
 	latitudeOut  uint64
 	longitudeOut uint64
 
-	network   NetworkCloser
+	network   links.NetworkPayload
 	providers []fetchAddrProvider
 	provider  string
 	data      fetchAddrData
@@ -204,7 +206,7 @@ func (n *fetchAddrNode) OnLinkAdd(link, port uint64, _, _ string) error {
 
 func (n *fetchAddrNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error {
 	if port == n.networkIn {
-		n.network = nil
+		n.network = links.NetworkPayload{}
 		n.resetFetchAddrState()
 	}
 	return nil
@@ -212,10 +214,13 @@ func (n *fetchAddrNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error 
 
 func (n *fetchAddrNode) OnEvent(event pasta.Event, linkType string, _ []string, receiverPortDirection string) error {
 	if event.ReceiverPort == n.networkIn && receiverPortDirection == "right" && linkType == TypeNetwork {
-		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.network)
-		if changed {
+		previousProvider := n.effectiveProvider()
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, n.network)
+		if change != links.NetworkUnchanged {
 			n.network = next
-			n.resetFetchAddrState()
+			if change == links.NetworkReplaced || n.effectiveProvider() != previousProvider {
+				n.resetFetchAddrState()
+			}
 		}
 		return nil
 	}
@@ -264,7 +269,7 @@ func (n *fetchAddrNode) OnSave(cfg configer.Config) error {
 		"provider":  n.provider,
 		"tlsConfig": n.tlsConfigName,
 	}, map[string]any{
-		"provider":  normalizeFetchAddrProvider(DefaultFetchAddrProvider, n.providers),
+		"provider":  DefaultFetchAddrProvider,
 		"tlsConfig": "",
 	})
 }
@@ -340,13 +345,19 @@ func normalizeFetchAddrProvider(value string, providers []fetchAddrProvider) str
 			return value
 		}
 	}
-	for _, provider := range providers {
-		if provider.name == DefaultFetchAddrProvider {
-			return provider.name
+	return DefaultFetchAddrProvider
+}
+
+var yggdrasilRange = netip.MustParsePrefix("200::/7")
+
+func (n *fetchAddrNode) effectiveProvider() string {
+	if n.provider != DefaultFetchAddrProvider {
+		return n.provider
+	}
+	if hints := n.network.Metadata.AddrHints; len(hints) > 0 {
+		if ip, err := netip.ParseAddr(hints[0]); err == nil && yggdrasilRange.Contains(ip) {
+			return FetchAddrProviderYggdrasil
 		}
 	}
-	if len(providers) > 0 {
-		return providers[0].name
-	}
-	return DefaultFetchAddrProvider
+	return FetchAddrProviderIfConfig
 }

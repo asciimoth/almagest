@@ -13,6 +13,7 @@ import (
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
@@ -63,6 +64,7 @@ type mockNetNode struct {
 }
 
 func (n *mockNetNode) OnInit(w *pasta.Workspace, _ pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
+	n.SetNetworkMetadata(links.NetworkMetadata{AddrHints: []string{"127.0.0.1", "::1"}})
 	if n.base == nil {
 		n.base = NewMockLoopbackNetwork(n.config.allowAnyHost)
 	}

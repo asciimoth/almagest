@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/logging"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
@@ -87,8 +88,18 @@ func TestFetchAddrIntegrationProviderSelectionAndManualCheck(t *testing.T) {
 			response.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	harness.linkNetwork()
+	link := harness.linkNetwork()
 	harness.linkAllOutputs()
+
+	// Only the first hint can select the Yggdrasil checker in automatic mode.
+	harness.w.EmitEvent(harness.network, link, links.NetworkMetadata{AddrHints: []string{"200::123", "127.0.0.1"}})
+	harness.pressCheck()
+	assertFetchAddrCapture(t, harness.sink.success(t), fetchAddrData{PublicIP: "200:1ef0:cde7:15c3:f720:2804:9f39:e863"})
+	harness.w.EmitEvent(harness.network, link, links.NetworkMetadata{AddrHints: []string{"127.0.0.1", "200::123"}})
+	harness.pressCheck()
+	assertFetchAddrCapture(t, harness.sink.success(t), fetchAddrData{
+		PublicIP: "198.51.100.77", CountryCode: "US", City: "Boston", Latitude: 42.36, Longitude: -71.06,
+	})
 
 	harness.selectProvider(FetchAddrProviderIPify)
 	harness.pressCheck()

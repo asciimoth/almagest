@@ -142,7 +142,6 @@ for name in \
 	"Tor client" \
 	"Onion HTTP server" \
 	"Onion HTTP client" \
-	"Onion service address" \
 	"Onion service URL" \
 	"Tor outbound"; do
 	wait_graph_node "$name" || fail "$name node is missing"
@@ -195,10 +194,7 @@ cli secrets list | jq -e --arg key "$service_key_secret" \
 	'.secrets[] | select(.key == $key and (.value | length > 0))' >/dev/null \
 	|| fail "generated onion service key is missing from secrets storage"
 
-# A service Network only accepts its own onion hostname. The constant nodes
-# update the linked, read-only server Host and client URL fields.
-jq -n --arg value "$onion_address" '{state:{value:$value}}' \
-	| cli graph apply-menu --name "Onion service address" >/dev/null
+# The HTTP server gets its onion address from the Network.
 jq -n --arg value "http://$onion_address/" '{state:{value:$value}}' \
 	| cli graph apply-menu --name "Onion service URL" >/dev/null
 

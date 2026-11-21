@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	NodeTypeShadowsocksClient = "almagest/ShadowsocksClient"
-	NodeTypeShadowsocksServer = "almagest/ShadowsocksServer"
-	DefaultShadowsocksMethod  = "chacha20-ietf-poly1305"
-	DefaultShadowsocksAddress = "127.0.0.1:8388"
+	NodeTypeShadowsocksClient       = "almagest/ShadowsocksClient"
+	NodeTypeShadowsocksServer       = "almagest/ShadowsocksServer"
+	DefaultShadowsocksMethod        = "chacha20-ietf-poly1305"
+	DefaultShadowsocksAddress       = "127.0.0.1:8388"
+	DefaultShadowsocksServerAddress = "0.0.0.0:8388"
 )
 
 type shadowsocksConfig struct {
@@ -28,8 +29,12 @@ type shadowsocksConfig struct {
 func defaultShadowsocksConfig() shadowsocksConfig {
 	return shadowsocksConfig{address: DefaultShadowsocksAddress, method: DefaultShadowsocksMethod, tcp: true, udp: true}
 }
-func readShadowsocksConfig(cfg configer.Config) shadowsocksConfig {
+func defaultShadowsocksServerConfig() shadowsocksConfig {
 	c := defaultShadowsocksConfig()
+	c.address = DefaultShadowsocksServerAddress
+	return c
+}
+func readShadowsocksConfig(cfg configer.Config, c shadowsocksConfig) shadowsocksConfig {
 	c.address = configer.String(cfg, configer.Path{"address"}, c.address)
 	c.method = configer.String(cfg, configer.Path{"method"}, c.method)
 	c.password = configer.String(cfg, configer.Path{"password"}, "")
@@ -105,8 +110,8 @@ func (c shadowsocksConfig) configBlock(errText string, server bool) formular.Blo
 		formular.CheckboxField("udp", "UDP", c.udp),
 	}}
 }
-func saveShadowsocksConfig(cfg configer.Config, c shadowsocksConfig) error {
-	return nodekit.SaveConfigMap(cfg, c.values(), defaultShadowsocksConfig().values())
+func saveShadowsocksConfig(cfg configer.Config, c, defaults shadowsocksConfig) error {
+	return nodekit.SaveConfigMap(cfg, c.values(), defaults.values())
 }
 func (c shadowsocksConfig) listenAddress() string {
 	host, port, err := net.SplitHostPort(c.address)

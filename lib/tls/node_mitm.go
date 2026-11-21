@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -39,7 +40,7 @@ type tlsMITMNode struct {
 
 	config tlsMITMConfig
 
-	network   NetworkCloser
+	network   links.NetworkPayload
 	networkID uint64
 	outputs   NetworkOutputCache
 
@@ -80,8 +81,9 @@ func (n *tlsMITMNode) OnReady() error {
 
 func (n *tlsMITMNode) OnStop() {
 	n.outputs.CloseAll()
-	_ = closeNetwork(n.network)
-	n.network = nil
+	_ = closeNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.outputs.Metadata = links.NetworkMetadata{}
 	n.networkID = 0
 }
 
@@ -121,8 +123,9 @@ func (n *tlsMITMNode) OnLinkRemoved(link, port uint64, linkType, portDirection s
 		n.outputs.Close(link)
 	case port == n.in && portDirection == "right" && linkType == TypeNetwork && link == n.networkID:
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
-		_ = closeNetwork(n.network)
-		n.network = nil
+		_ = closeNetwork(n.network.Network)
+		n.network = links.NetworkPayload{}
+		n.outputs.Metadata = links.NetworkMetadata{}
 		n.networkID = 0
 	}
 	return n.updateLabel()
@@ -136,12 +139,9 @@ func (n *tlsMITMNode) OnEvent(event pasta.Event, linkType string, _ []string, re
 	if event.ReceiverPort != n.in || receiverPortDirection != "right" || linkType != TypeNetwork || event.Link != n.networkID {
 		return nil
 	}
-	next, changed := acceptNetworkPayload(n.W, n.ID, event, n.network)
-	if !changed {
+	if !n.outputs.AcceptInputLocked(n.W, n.ID, event, &n.network) {
 		return nil
 	}
-	n.outputs.InvalidateAllLocked(n.W, n.ID)
-	n.network = next
 	n.sendAll()
 	return n.updateLabel()
 }
@@ -287,28 +287,28 @@ func (n *tlsMITMNode) validateField(msg formular.FieldValidateMessage) {
 }
 
 func (n *tlsMITMNode) ready() bool {
-	return n.formErr == "" && n.tlsConfigErr == "" && n.localCAErr == "" && networkIsReady(n.network)
+	return n.formErr == "" && n.tlsConfigErr == "" && n.localCAErr == "" && networkIsReady(n.network.Network)
 }
 
 func (n *tlsMITMNode) sendAll() {
 	if !n.ready() {
 		return
 	}
-	broadcastWrappedNetwork(&n.outputs, n.W, n.ID, n.out, n.network, n.wrapNetwork)
+	broadcastWrappedNetwork(&n.outputs, n.W, n.ID, n.out, n.network.Network, n.wrapNetwork)
 }
 
 func (n *tlsMITMNode) sendOutputToLink(link uint64) {
 	if !n.ready() {
 		return
 	}
-	emitWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network, n.wrapNetwork)
+	emitWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network.Network, n.wrapNetwork)
 }
 
 func (n *tlsMITMNode) refreshOutputToLink(link uint64) {
 	if !n.ready() {
 		return
 	}
-	refreshWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network, n.wrapNetwork)
+	refreshWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network.Network, n.wrapNetwork)
 }
 
 func (n *tlsMITMNode) wrapNetwork(input NetworkCloser) (NetworkCloser, error) {
@@ -361,7 +361,7 @@ func (n *tlsMITMNode) updateLabel() error {
 		return n.SetLabel("invalid TLS config")
 	case n.localCAErr != "":
 		return n.SetLabel("local TLS CA unavailable")
-	case !networkIsReady(n.network):
+	case !networkIsReady(n.network.Network):
 		return n.SetLabel("waiting for network")
 	default:
 		return n.SetLabel("intercepting TLS")

@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +22,7 @@ import (
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/testkit/e2etest"
+	"github.com/asciimoth/almagest/lib/testkit/httpe2etest"
 	"github.com/asciimoth/almagest/lib/testkit/networktest"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -49,6 +54,47 @@ func TestTorDriverStableClassIsRuntimeBound(t *testing.T) {
 	}
 	if class.PrimaryType != links.TypeNetwork {
 		t.Fatalf("class snapshot = %#v", class)
+	}
+}
+
+func TestTorDriverHTTPServerUsesOnionAddressHint(t *testing.T) {
+	test := newTorTestEngine(t)
+	node := test.e.AddNode(NodeTypeTorDriver, "tor")
+	applyTorToggleForm(t, test, node, torServicesBlockID, torToggleServiceForm())
+	out := test.e.AddNode("almagest/MockNetwork", "out")
+	test.e.MustAddTypedLinkByPortName(links.TypeNetwork, out, "left", "Network", node, "right", torOutboundPortName)
+	test.e.WaitNodeLabel(node, "up")
+
+	server := test.e.AddNode(httpnodes.NodeTypeHTTPServer, "server")
+	const port = 80
+	applyTorToggleForm(t, test, server, "listen", map[string]any{"host": "0.0.0.0", "port": port})
+	test.e.SubscribeMenus(server)
+	test.e.MustAddTypedLinkByPortName(links.TypeNetwork, node, "left", "Onion service", server, "right", "Network")
+	target := net.JoinHostPort(testOnionAddress(), strconv.Itoa(port))
+	httpe2etest.NewHTTPOps(test.e).WaitServerListening(server, target)
+
+	receiver := test.e.AddNode(torReceiverNodeType, "receiver")
+	service := test.receivers.wait(t, 0)
+	test.e.MustAddTypedLinkByPortName(links.TypeNetwork, node, "left", "Onion service", receiver, "right", "Network")
+	payload := networktest.ReceivePayload(t, service.Events)
+	transport := &http.Transport{DialContext: payload.Network.Dial}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: time.Second}
+	response, err := client.Get("http://" + target + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != httpnodes.DefaultHTTPServerResponse {
+		t.Fatalf("onion HTTP response: status=%d body=%q err=%v", response.StatusCode, body, err)
+	}
+
+	receiver = test.e.AddNode(torReceiverNodeType, "proxy-receiver")
+	proxy := test.receivers.wait(t, 1)
+	test.e.MustAddTypedLinkByPortName(links.TypeNetwork, node, "left", "Network default", receiver, "right", "Network")
+	if payload := networktest.ReceivePayload(t, proxy.Events); len(payload.Metadata.AddrHints) != 0 {
+		t.Fatalf("Tor proxy published address hints: %v", payload.Metadata.AddrHints)
 	}
 }
 
@@ -2004,9 +2050,21 @@ type fakeTorService struct {
 func newFakeTorService() *fakeTorService {
 	events := make(chan tor.ServiceEvent, 2)
 	events <- tor.PublicationEvent{State: tor.PublicationPublished}
-	return &fakeTorService{fakeTorNetwork: newFakeTorNetwork(), events: events}
+	loopback := gonnect.NewLoopbackNetwork()
+	loopback.AllowAnyHost = true
+	return &fakeTorService{fakeTorNetwork: &fakeTorNetwork{Network: loopback}, events: events}
 }
 func (s *fakeTorService) Address() string { return testOnionAddress() }
+func (s *fakeTorService) Listen(ctx context.Context, network, address string) (net.Listener, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if host != "" && host != s.Address() {
+		return nil, errors.New("service can only listen on its onion address")
+	}
+	return s.Network.Listen(ctx, network, address)
+}
 func (s *fakeTorService) SubscribeEvents(int) (<-chan tor.ServiceEvent, func(), error) {
 	return s.events, func() {}, nil
 }

@@ -240,7 +240,7 @@ func (n *fetchAddrNode) checkFetchAddr() {
 
 	n.requestID++
 	request := fetchAddrRequest{
-		id: n.requestID, network: n.network, provider: provider,
+		id: n.requestID, network: n.network.Network, provider: provider,
 		tlsConfig: cloneTLSClientConfig(n.tlsConfig), tlsConfigErr: n.tlsConfigErr,
 	}
 	n.pending = true
@@ -265,8 +265,9 @@ func (n *fetchAddrNode) checkFetchAddr() {
 }
 
 func (n *fetchAddrNode) currentFetchAddrProvider() (fetchAddrProvider, bool) {
+	name := n.effectiveProvider()
 	for _, provider := range n.providers {
-		if provider.name == n.provider {
+		if provider.name == name {
 			return provider, true
 		}
 	}

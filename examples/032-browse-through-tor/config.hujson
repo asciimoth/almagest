@@ -5,7 +5,8 @@
 // Tor is disabled until the daemon has an approved Tor program. Start the
 // daemon with --discover-system-programs, or configure the protected Tor
 // program, then enable Tor, wait for bootstrap, and use Check on both
-// FetchAddr nodes.
+// FetchAddr nodes. Auto uses ifconfig.co on both paths. Tor proxy networks
+// do not advertise listen addresses.
 {
 	"nodes": {
 		"Tor Public Address": {

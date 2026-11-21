@@ -57,4 +57,24 @@ wait_graph_node "Out Network" || fail "comparison host network was not loaded"
 grep -F 'Mock Network' "$E2E_CONFIG_DIR/alm.hujson" >/dev/null \
 	|| fail "loaded mock network example config was not persisted"
 
+cli snapshots load 042-yggdrasil-public-peer >/dev/null
+server="$(node_id_by_name "HTTP Server")"
+wait_node_label "$server" "[202:b29a:28f5:f219:a87a:6e8f:2b59:6597]:8080" \
+	|| fail "HTTP server did not select the Yggdrasil address advertised by VTun"
+
+yggdrasil_http_response() {
+	local menu
+	menu="$(cli graph menu --name "HTTP Client")" || return 1
+	if jq -e '.blocks[] | select(.id == "result") | .items[] |
+		select(.id == "response" and .value == "Response through the Yggdrasil public peer")' \
+		<<<"$menu" >/dev/null; then
+		return 0
+	fi
+	cli graph click-menu-button --name "HTTP Client" --block request --button send >/dev/null || return 1
+	return 1
+}
+
+retry 90 "HTTP response through the Yggdrasil example" yggdrasil_http_response \
+	|| fail "HTTP client could not reach the selected VTun listen address"
+
 log "case passed"

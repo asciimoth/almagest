@@ -16,8 +16,8 @@ Use the **Network** setting to select the UDP address family:
 - **UDP6** uses IPv6 only.
 
 **Host** and **Port** set the local bind address. The defaults are
-`127.0.0.1:5353`. For a local IPv6 listener, use `::1`. The port must be from 1
-through 65535.
+`0.0.0.0:5353` for UDP and UDP4 and `[::]:5353` for UDP6. A wildcard selects the
+listen host from Network address hints. The port must be from 1 through 65535.
 
 Use a loopback address when only local clients must reach the server. Binding to
 `0.0.0.0` or `::` can expose the resolver on all interfaces available through

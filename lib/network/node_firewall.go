@@ -11,6 +11,7 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
@@ -69,7 +70,7 @@ type networkFirewallNode struct {
 	in       uint64
 	inLink   uint64
 
-	network NetworkCloser
+	network links.NetworkPayload
 	outputs NetworkOutputCache
 
 	rulesText     string
@@ -111,8 +112,9 @@ func (n *networkFirewallNode) OnReady() error {
 func (n *networkFirewallNode) OnStop() {
 	n.outputs.CloseAll()
 	clear(n.firewalls)
-	_ = closeNetwork(n.network)
-	n.network = nil
+	_ = closeNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.outputs.Metadata = links.NetworkMetadata{}
 	n.inLink = 0
 }
 
@@ -159,8 +161,9 @@ func (n *networkFirewallNode) OnLinkRemoved(link uint64, port uint64, linkType, 
 		n.sendEffectiveBlock()
 	case port == n.in && portDirection == "right" && linkType == TypeNetwork && link == n.inLink:
 		n.closeOutputs()
-		_ = closeNetwork(n.network)
-		n.network = nil
+		_ = closeNetwork(n.network.Network)
+		n.network = links.NetworkPayload{}
+		n.outputs.Metadata = links.NetworkMetadata{}
 		n.inLink = 0
 	}
 	return n.updateLabel()
@@ -177,12 +180,15 @@ func (n *networkFirewallNode) OnEvent(event pasta.Event, linkType string, _ []st
 	if event.ReceiverPort != n.in || receiverPortDirection != "right" || linkType != TypeNetwork || event.Link != n.inLink {
 		return nil
 	}
-	next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.network)
-	if !changed {
+	next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, n.network)
+	if change == links.NetworkUnchanged {
 		return nil
 	}
-	n.closeOutputs()
+	if change == links.NetworkReplaced {
+		n.closeOutputs()
+	}
 	n.network = next
+	n.outputs.Metadata = next.Metadata
 	n.sendAll()
 	return n.updateLabel()
 }
@@ -258,7 +264,7 @@ func (n *networkFirewallNode) sendAll() {
 }
 
 func (n *networkFirewallNode) sendToLink(link uint64, refresh bool) {
-	if !NetworkIsReady(n.network) {
+	if !NetworkIsReady(n.network.Network) {
 		return
 	}
 	wrap := func(output NetworkCloser) NetworkCloser {
@@ -268,10 +274,10 @@ func (n *networkFirewallNode) sendToLink(link uint64, refresh bool) {
 	}
 	if refresh {
 		delete(n.firewalls, link)
-		n.outputs.RefreshWrappedLocked(n.W, n.ID, link, n.network, wrap)
+		n.outputs.RefreshWrappedLocked(n.W, n.ID, link, n.network.Network, wrap)
 		return
 	}
-	n.outputs.SendWrappedLocked(n.W, n.ID, link, n.network, wrap)
+	n.outputs.SendWrappedLocked(n.W, n.ID, link, n.network.Network, wrap)
 }
 
 func (n *networkFirewallNode) closeOutputs() {
@@ -297,7 +303,7 @@ func (n *networkFirewallNode) updateLabel() error {
 		return n.SetLabel("invalid config")
 	case len(n.objectErrors) != 0:
 		return n.SetLabel("invalid object config")
-	case !NetworkIsReady(n.network):
+	case !NetworkIsReady(n.network.Network):
 		return n.SetLabel("waiting for network")
 	default:
 		count := len(n.effective.Exclude) + len(n.effective.Include)

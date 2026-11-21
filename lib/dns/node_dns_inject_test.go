@@ -48,7 +48,8 @@ func TestDnsInjectNodeRoutesLookupsAndPreResolvesDialThroughDNS(t *testing.T) {
 	inject := testkit.MustNodeSnapshot(t, w, injectID)
 	backend := testkit.MustNodeSnapshot(t, w, backendID)
 	staticDNS := testkit.MustNodeSnapshot(t, w, dnsID)
-	if _, _, err := w.AddLink(backend.LeftPorts[0], inject.RightPorts[0]); err != nil {
+	networkLink, _, err := w.AddLink(backend.LeftPorts[0], inject.RightPorts[0])
+	if err != nil {
 		t.Fatalf("AddLink backend->inject: %v", err)
 	}
 	if _, _, err := w.AddLink(staticDNS.LeftPorts[0], inject.RightPorts[1]); err != nil {
@@ -58,7 +59,13 @@ func TestDnsInjectNodeRoutesLookupsAndPreResolvesDialThroughDNS(t *testing.T) {
 		t.Fatalf("AddLink inject->receiver: %v", err)
 	}
 
+	initial := receiveReadyDnsInjectPayload(t, receiver.Events)
+	w.EmitEvent(backendID, networkLink, links.NetworkMetadata{AddrHints: []string{"192.0.2.1"}})
 	payload := receiveReadyDnsInjectPayload(t, receiver.Events)
+	testkit.AssertStringSlice(t, payload.Metadata.AddrHints, []string{"192.0.2.1"})
+	if !links.SameNetworkInstance(initial.Network, payload.Network) {
+		t.Fatal("metadata update replaced the DNS injector wrapper")
+	}
 	hosts, err := payload.Network.LookupHost(context.Background(), "example.test")
 	if err != nil {
 		t.Fatalf("LookupHost through injected network: %v", err)

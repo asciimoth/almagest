@@ -105,7 +105,7 @@ func localProxyMatcherContexts(config socksServerConfig) []sysnet.RuleContext {
 }
 
 func localProxyHostFamilies(host string) []sysnet.AddressFamily {
-	host = hostOrDefault(host)
+	host = localProxyListenHost(host)
 	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
 		if ip.To4() != nil {
 			return []sysnet.AddressFamily{sysnet.FamilyIPv4}

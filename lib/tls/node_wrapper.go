@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -41,7 +42,7 @@ type tlsWrapperNode struct {
 
 	config tlsWrapperConfig
 
-	network   NetworkCloser
+	network   links.NetworkPayload
 	networkID uint64
 	outputs   NetworkOutputCache
 
@@ -82,8 +83,9 @@ func (n *tlsWrapperNode) OnReady() error {
 
 func (n *tlsWrapperNode) OnStop() {
 	n.outputs.CloseAll()
-	_ = closeNetwork(n.network)
-	n.network = nil
+	_ = closeNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.outputs.Metadata = links.NetworkMetadata{}
 	n.networkID = 0
 }
 
@@ -123,8 +125,9 @@ func (n *tlsWrapperNode) OnLinkRemoved(link, port uint64, linkType, portDirectio
 		n.outputs.Close(link)
 	case port == n.in && portDirection == "right" && linkType == TypeNetwork && link == n.networkID:
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
-		_ = closeNetwork(n.network)
-		n.network = nil
+		_ = closeNetwork(n.network.Network)
+		n.network = links.NetworkPayload{}
+		n.outputs.Metadata = links.NetworkMetadata{}
 		n.networkID = 0
 	}
 	return n.updateLabel()
@@ -138,12 +141,9 @@ func (n *tlsWrapperNode) OnEvent(event pasta.Event, linkType string, _ []string,
 	if event.ReceiverPort != n.in || receiverPortDirection != "right" || linkType != TypeNetwork || event.Link != n.networkID {
 		return nil
 	}
-	next, changed := acceptNetworkPayload(n.W, n.ID, event, n.network)
-	if !changed {
+	if !n.outputs.AcceptInputLocked(n.W, n.ID, event, &n.network) {
 		return nil
 	}
-	n.outputs.InvalidateAllLocked(n.W, n.ID)
-	n.network = next
 	n.sendAll()
 	return n.updateLabel()
 }
@@ -279,28 +279,28 @@ func (n *tlsWrapperNode) validateField(msg formular.FieldValidateMessage) {
 }
 
 func (n *tlsWrapperNode) ready() bool {
-	return n.formErr == "" && n.tlsConfigErr == "" && n.localCAErr == "" && networkIsReady(n.network)
+	return n.formErr == "" && n.tlsConfigErr == "" && n.localCAErr == "" && networkIsReady(n.network.Network)
 }
 
 func (n *tlsWrapperNode) sendAll() {
 	if !n.ready() {
 		return
 	}
-	broadcastWrappedNetwork(&n.outputs, n.W, n.ID, n.out, n.network, n.wrapNetwork)
+	broadcastWrappedNetwork(&n.outputs, n.W, n.ID, n.out, n.network.Network, n.wrapNetwork)
 }
 
 func (n *tlsWrapperNode) sendOutputToLink(link uint64) {
 	if !n.ready() {
 		return
 	}
-	emitWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network, n.wrapNetwork)
+	emitWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network.Network, n.wrapNetwork)
 }
 
 func (n *tlsWrapperNode) refreshOutputToLink(link uint64) {
 	if !n.ready() {
 		return
 	}
-	refreshWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network, n.wrapNetwork)
+	refreshWrappedNetwork(&n.outputs, n.W, n.ID, link, n.network.Network, n.wrapNetwork)
 }
 
 func (n *tlsWrapperNode) wrapNetwork(input NetworkCloser) (NetworkCloser, error) {
@@ -365,7 +365,7 @@ func (n *tlsWrapperNode) updateLabel() error {
 		return n.SetLabel("invalid TLS config")
 	case n.localCAErr != "":
 		return n.SetLabel("local TLS CA unavailable")
-	case !networkIsReady(n.network):
+	case !networkIsReady(n.network.Network):
 		return n.SetLabel("waiting for network")
 	default:
 		return n.SetLabel("wrapping TLS")

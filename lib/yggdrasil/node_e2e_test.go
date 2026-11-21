@@ -105,7 +105,7 @@ func (p *pair) http() {
 	e := p.e
 	server := e.AddNode("almagest/HttpServer", fmt.Sprintf("server-%d", p.b))
 	port := e2etest.TestPort()
-	apply(e, server, "listen", map[string]any{"host": p.addrB, "port": port})
+	apply(e, server, "listen", map[string]any{"host": "::", "port": port})
 	p.client = e.AddNode("almagest/HttpClient", fmt.Sprintf("client-%d", p.b))
 	target := fmt.Sprintf("http://[%s]:%d/", p.addrB, port)
 	e.Engine.SendNodeFormularMsg(workspace, p.client, formular.FieldUpdateMessage{MessageBase: testkit.FormMessageBase(formular.MessageFieldUpdate, p.client), Field: formular.FieldRef{BlockID: "request", FieldID: "url"}, Value: target})

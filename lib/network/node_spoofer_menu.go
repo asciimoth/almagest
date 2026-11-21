@@ -9,7 +9,7 @@ func (n *spooferNode) updateLabel() error {
 	if n.tun == nil {
 		return n.SetLabel("waiting for tun")
 	}
-	if n.networkValue == nil {
+	if n.networkPayload.Network == nil {
 		return n.SetLabel("waiting for network")
 	}
 	return n.SetLabel("forwarding")

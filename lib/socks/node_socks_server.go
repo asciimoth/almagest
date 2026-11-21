@@ -1,6 +1,7 @@
 package socksnodes
 
 import (
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
@@ -12,7 +13,7 @@ const (
 	NodeTypeSocksServer = "almagest/SocksServer"
 
 	// DefaultSocksServerHost is the default host for the plain SOCKS listener.
-	DefaultSocksServerHost = "127.0.0.1"
+	DefaultSocksServerHost = "0.0.0.0"
 	// DefaultSocksServerPort is the default port for the plain SOCKS listener.
 	DefaultSocksServerPort = 1080
 	// DefaultSocksServerWSPath is the default HTTP path for SOCKS-over-WebSocket.
@@ -53,12 +54,16 @@ type socksServerNode struct {
 	listen uint64
 	proxy  uint64
 
-	config        socksServerConfig
-	listenNetwork NetworkCloser
-	proxyNetwork  NetworkCloser
+	config            socksServerConfig
+	listenNetwork     NetworkCloser
+	listenMetadata    links.NetworkMetadata
+	socksHost, wsHost string
+	proxyNetwork      NetworkCloser
 
 	worker    *socksServerWorker
+	stopping  *socksServerWorker
 	restartID uint64
+	listening bool
 	logs      []formular.LogLine
 	formError string
 }
@@ -132,6 +137,8 @@ func (n *socksServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) erro
 	switch port {
 	case n.listen:
 		n.listenNetwork = nil
+		n.listenMetadata = links.NetworkMetadata{}
+		n.socksHost, n.wsHost = "", ""
 		n.restartWorker("listen link removed")
 	case n.proxy:
 		n.proxyNetwork = nil
@@ -147,14 +154,21 @@ func (n *socksServerNode) OnEvent(event pasta.Event, linkType string, _ []string
 
 	switch event.ReceiverPort {
 	case n.listen:
-		next, changed := acceptSocksServerNetworkPayload(n.W, n.ID, event, n.listenNetwork)
-		if !changed {
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, links.NetworkPayload{Network: n.listenNetwork, Metadata: n.listenMetadata})
+		if change == links.NetworkUnchanged {
 			return nil
 		}
-		n.listenNetwork = next
-		n.restartWorker("listen network updated")
+		n.listenNetwork, n.listenMetadata = next.Network, next.Metadata
+		var previousSOCKS, previousWS string
+		if n.listening {
+			previousSOCKS, previousWS = n.socksHost, n.wsHost
+		}
+		socksHost, wsHost := n.listenerHosts(previousSOCKS, previousWS)
+		if change == links.NetworkReplaced || socksHost != n.socksHost || wsHost != n.wsHost {
+			n.restartWorker("listen network updated")
+		}
 	case n.proxy:
-		next, changed := acceptSocksServerNetworkPayload(n.W, n.ID, event, n.proxyNetwork)
+		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.proxyNetwork)
 		if !changed {
 			return nil
 		}
@@ -164,34 +178,27 @@ func (n *socksServerNode) OnEvent(event pasta.Event, linkType string, _ []string
 	return nil
 }
 
-func acceptSocksServerNetworkPayload(w *pasta.Workspace, node uint64, event pasta.Event, current NetworkCloser) (NetworkCloser, bool) {
-	if std.IsRequest(event.Payload) {
-		return current, false
-	}
-	payload, ok := event.Payload.(NetworkPayload)
-	if !ok || !NetworkIsReady(payload.Network) {
-		return current, false
-	}
-	if SameNetworkInstance(current, payload.Network) {
-		return current, false
-	}
-	_ = closeNetwork(current)
-	BindNetworkResource(w, node, event.Link, payload.Network)
-	return payload.Network, true
-}
-
 func (n *socksServerNode) OnInbox(message pasta.InboxMessage) error {
 	switch payload := message.Payload.(type) {
 	case socksServerLog:
 		n.appendLog(payload.level, payload.text)
 		n.sendLogsBlock()
-	case socksServerStart:
-		if payload.id == n.restartID && n.worker == nil && n.listenNetwork != nil {
-			n.startWorker(payload.cfg)
+	case socksServerStopped:
+		if payload.worker == n.stopping {
+			n.stopping = nil
+			n.prepareWorkerStart()
+		}
+	case socksServerListenStatus:
+		if payload.id == n.restartID {
+			n.listening = payload.listening
+			socksHost, wsHost := n.listenerHosts("", "")
+			if !n.listening && (socksHost != n.socksHost || wsHost != n.wsHost) {
+				n.restartWorker("listener failed")
+			}
 		}
 	case socksServerDeferredStart:
 		if payload.id == n.restartID && n.worker == nil {
-			n.startWorkerIfReady(payload.id, nil)
+			n.startWorkerIfReady()
 		}
 	case SecretValueChanged:
 		n.handlePasswordSecretChanged(payload)

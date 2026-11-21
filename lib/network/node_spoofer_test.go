@@ -4,6 +4,7 @@ import (
 	"io"
 	"testing"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/gonnect"
 	gonnecttun "github.com/asciimoth/gonnect/tun"
 	"github.com/asciimoth/pasta/pasta"
@@ -21,9 +22,9 @@ func TestSpooferNodeStartsRebuildsAndStopsWithInputs(t *testing.T) {
 	})
 
 	node := &spooferNode{
-		config:       defaultSpooferConfig(),
-		tun:          sourceTun,
-		networkValue: network,
+		config:         defaultSpooferConfig(),
+		tun:            sourceTun,
+		networkPayload: links.NetworkPayload{Network: network},
 	}
 	node.config.normalize()
 
@@ -44,7 +45,7 @@ func TestSpooferNodeStartsRebuildsAndStopsWithInputs(t *testing.T) {
 		t.Fatal("Spoofer form apply reused runtime, want rebuilt stack")
 	}
 
-	node.networkValue = nil
+	node.networkPayload.Network = nil
 	node.rebuildStack()
 	if node.runtime != nil {
 		t.Fatal("Spoofer runtime after network detach != nil, want stopped")

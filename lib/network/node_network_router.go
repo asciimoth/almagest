@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -14,7 +15,6 @@ import (
 	"github.com/asciimoth/pasta/pasta/std"
 
 	dnsnodes "github.com/asciimoth/almagest/lib/dns"
-	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/storage"
 )
 
@@ -242,7 +242,7 @@ func (n *networkRouterNode) OnLinkRemoved(link, port uint64, linkType, portDirec
 		return nil
 	}
 	if slot := n.slots.Slot(port); slot != 0 && portDirection == "right" && linkType == TypeNetwork {
-		n.detachSlot(slot)
+		n.detachSlotAndSend(slot)
 		return n.reviewOutputPorts(slotPortReview{DefaultSlot: 1, ExtraOrder: []uint64{n.dnsIn}})
 	}
 	return nil
@@ -258,7 +258,7 @@ func (n *networkRouterNode) OnPortRemoved(port uint64, direction string) error {
 		return nil
 	}
 	if slot := n.slots.Remove(port); slot != 0 {
-		n.detachSlot(slot)
+		n.detachSlotAndSend(slot)
 	}
 	return nil
 }
@@ -285,11 +285,11 @@ func (n *networkRouterNode) OnEvent(event pasta.Event, linkType string, _ []stri
 	if slot == 0 || receiverPortDirection != "right" || linkType != TypeNetwork {
 		return nil
 	}
-	nextPayload, changed := links.AcceptNetworkPayloadUpdate(event, n.backendPayloads[slot])
-	if !changed {
+	nextPayload, change := links.AcceptNetworkUpdate(n.W, n.ID, event, n.backendPayloads[slot])
+	if change == links.NetworkUnchanged {
 		return nil
 	}
-	if SameNetworkInstance(n.backends[slot], nextPayload.Network) {
+	if change == links.NetworkUpdated {
 		n.backendPayloads[slot] = nextPayload
 		n.mtuProvider.SetProvider(uint64(slot), nextPayload.DatagramMTU)
 		if n.ready {
@@ -305,7 +305,6 @@ func (n *networkRouterNode) OnEvent(event pasta.Event, linkType string, _ []stri
 		return nil
 	}
 	err := n.router.Attach(slot, nextPayload.Network)
-	BindNetworkResource(n.W, n.ID, event.Link, nextPayload.Network)
 	n.backends[slot] = nextPayload.Network
 	n.backendPayloads[slot] = nextPayload
 	n.mtuProvider.SetProvider(uint64(slot), nextPayload.DatagramMTU)
@@ -432,6 +431,11 @@ func (n *networkRouterNode) reviewOutputPorts(opts slotPortReview) error {
 }
 
 func (n *networkRouterNode) sendAll() {
+	metadata := make([]links.NetworkMetadata, 0, len(n.backendPayloads))
+	n.slots.ForEach(func(slot int, _ uint64) {
+		metadata = append(metadata, n.backendPayloads[slot].Metadata)
+	})
+	n.outputs.Metadata = links.MergeNetworkMetadata(metadata...)
 	n.outputs.SendPortLocked(n.W, n.ID, n.in, n.routerNetwork)
 }
 
@@ -486,13 +490,24 @@ func allErrorsAre(err, target error) bool {
 	return errors.Is(err, target)
 }
 
+func (n *networkRouterNode) detachSlotAndSend(slot int) {
+	old := n.backends[slot]
+	if old == nil {
+		return
+	}
+	n.detachSlot(slot)
+	_ = links.CloseNetwork(old)
+	if n.ready {
+		n.sendAll()
+	}
+}
+
 func (n *networkRouterNode) detachSlot(slot int) {
 	if slot < 1 || slot > networkRouterMaxSlots {
 		return
 	}
-	if old := n.backends[slot]; old != nil {
+	if n.backends[slot] != nil {
 		_ = n.router.Detach(slot)
-		_ = old.Close()
 		delete(n.backends, slot)
 	}
 	delete(n.backendPayloads, slot)

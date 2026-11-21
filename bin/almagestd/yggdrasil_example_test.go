@@ -111,7 +111,7 @@ func TestYggdrasilPublicPeerExample(t *testing.T) {
 	e.WaitNodeLabel(clientYgg, "up")
 	e.WaitNodeLabel(serverYgg, "up")
 	e.WaitNodeLabel(public, "waiting for TUN")
-	if got := configer.String(cfg, configer.Path{"nodes", "HTTP Server", "host"}, ""); got != "202:b29a:28f5:f219:a87a:6e8f:2b59:6597" {
+	if got := configer.String(cfg, configer.Path{"nodes", "HTTP Server", "host"}, ""); got != "::" {
 		t.Fatalf("HTTP server host = %q", got)
 	}
 	http := httpe2etest.NewHTTPOps(e)

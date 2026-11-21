@@ -1,6 +1,7 @@
 package debugnodes
 
 import (
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
@@ -26,10 +27,11 @@ func (DebugLogNetworkClass) NewNode(_ configer.Config, _ ...*pasta.NodeClassStat
 type debugLogNetworkNode struct {
 	NodeBase
 
-	out uint64
-	in  uint64
+	out    uint64
+	in     uint64
+	inLink uint64
 
-	network NetworkCloser
+	network links.NetworkPayload
 	outputs NetworkOutputCache
 }
 
@@ -46,10 +48,10 @@ func (n *debugLogNetworkNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id
 
 func (n *debugLogNetworkNode) OnStop() {
 	n.outputs.CloseAll()
-	if n.network != nil {
-		_ = n.network.Close()
-		n.network = nil
-	}
+	_ = links.CloseNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.outputs.Metadata = links.NetworkMetadata{}
+	n.inLink = 0
 }
 
 func (n *debugLogNetworkNode) OnReady() error {
@@ -83,6 +85,7 @@ func (n *debugLogNetworkNode) OnLinkAdd(link, port uint64, linkType, portDirecti
 		return nil
 	}
 	if port == n.in && portDirection == "right" && linkType == TypeNetwork {
+		n.inLink = link
 		std.RequestLocked(n.W, n.ID, link)
 	}
 	return nil
@@ -93,11 +96,11 @@ func (n *debugLogNetworkNode) OnLinkRemoved(link, port uint64, linkType, portDir
 		n.outputs.Close(link)
 		return nil
 	}
-	if port == n.in && portDirection == "right" && linkType == TypeNetwork {
-		if n.network != nil {
-			_ = n.network.Close()
-		}
-		n.network = nil
+	if port == n.in && portDirection == "right" && linkType == TypeNetwork && link == n.inLink {
+		_ = links.CloseNetwork(n.network.Network)
+		n.inLink = 0
+		n.network = links.NetworkPayload{}
+		n.outputs.Metadata = links.NetworkMetadata{}
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
 	}
 	return nil
@@ -108,18 +111,12 @@ func (n *debugLogNetworkNode) OnEvent(event pasta.Event, linkType string, _ []st
 		n.refreshNetworkToLink(event.Link)
 		return nil
 	}
-	if event.ReceiverPort != n.in || receiverPortDirection != "right" || linkType != TypeNetwork {
+	if event.ReceiverPort != n.in || receiverPortDirection != "right" || linkType != TypeNetwork || event.Link != n.inLink {
 		return nil
 	}
-	next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.network)
-	if !changed {
+	if !n.outputs.AcceptInputLocked(n.W, n.ID, event, &n.network) {
 		return nil
 	}
-	if n.network != nil {
-		_ = n.network.Close()
-	}
-	n.outputs.InvalidateAllLocked(n.W, n.ID)
-	n.network = next
 	n.sendAll()
 	return nil
 }
@@ -129,15 +126,15 @@ func (n *debugLogNetworkNode) requestInput() {
 }
 
 func (n *debugLogNetworkNode) sendAll() {
-	n.outputs.SendWrappedPortLocked(n.W, n.ID, n.out, n.network, n.wrapNetwork)
+	n.outputs.SendWrappedPortLocked(n.W, n.ID, n.out, n.network.Network, n.wrapNetwork)
 }
 
 func (n *debugLogNetworkNode) sendNetworkToLink(link uint64) {
-	n.outputs.SendWrappedLocked(n.W, n.ID, link, n.network, n.wrapNetwork)
+	n.outputs.SendWrappedLocked(n.W, n.ID, link, n.network.Network, n.wrapNetwork)
 }
 
 func (n *debugLogNetworkNode) refreshNetworkToLink(link uint64) {
-	n.outputs.RefreshWrappedLocked(n.W, n.ID, link, n.network, n.wrapNetwork)
+	n.outputs.RefreshWrappedLocked(n.W, n.ID, link, n.network.Network, n.wrapNetwork)
 }
 
 func (n *debugLogNetworkNode) wrapNetwork(output NetworkCloser) NetworkCloser {

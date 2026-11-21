@@ -73,10 +73,6 @@ func restoredRight(restored *pasta.NodeInitData, index int) uint64 {
 	return nodekit.RestoredRight(restored, index)
 }
 
-func acceptNetworkPayload(w *pasta.Workspace, node uint64, event pasta.Event, current NetworkCloser) (NetworkCloser, bool) {
-	return nodekit.AcceptNetworkPayload(w, node, event, current)
-}
-
 func closeNetwork(n NetworkCloser) error {
 	return nodekit.CloseNetwork(n)
 }

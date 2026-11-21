@@ -15,7 +15,8 @@ to that port yourself.
 
 ## Configuration
 
-- **Listen address:** `host:port` bound on `listen`. Default: `127.0.0.1:8388`.
+- **Listen address:** `host:port` bound on `listen`. The default is
+  `0.0.0.0:8388`. A wildcard selects a host from the listen Network hints.
   Clients need a reachable address with this port.
 - **Cipher:** Classic AEAD cipher. It must match the clients. Default:
   `chacha20-ietf-poly1305`.

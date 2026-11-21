@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/logging"
+	networknodes "github.com/asciimoth/almagest/lib/network"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/testkit"
@@ -23,6 +25,67 @@ import (
 	sysnetdebug "github.com/asciimoth/gonnect/sysnet/debug"
 	"github.com/asciimoth/pasta/pasta"
 )
+
+func TestVTunSpooferTranslateAddressHints(t *testing.T) {
+	w := newVTunNodeTestWorkspace(t)
+	for _, class := range []pasta.NodeClass{networknodes.SpooferClass{}, networknodes.MockNetworkClass{}} {
+		if err := w.AddNodeClass(class); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addNode := func(class, name string) (uint64, pasta.NodeSnapshot) {
+		id, err := w.AddNodeByClass(class, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, testkit.MustNodeSnapshot(t, w, id)
+	}
+	linkPorts := func(a, b uint64) uint64 {
+		id, _, err := w.AddLink(a, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	_, vtun := addNode(NodeTypeVTun, "vtun")
+	_, spoofer := addNode(networknodes.NodeTypeSpoofer, "spoofer")
+	mockID, mock := addNode(networknodes.NodeTypeMockNetwork, "network")
+	receiver := networktest.NewReceiver(16)
+	if _, err := w.AddNode(receiver, "test/NetworkReceiver", "receiver"); err != nil {
+		t.Fatal(err)
+	}
+	linkPorts(vtun.LeftPorts[0], receiver.In)
+	linkPorts(spoofer.LeftPorts[0], vtun.RightPorts[0])
+	upstream := linkPorts(mock.LeftPorts[0], spoofer.RightPorts[0])
+	initial := networktest.ReceivePayload(t, receiver.Events)
+	if len(initial.Metadata.AddrHints) == 0 {
+		t.Fatal("VTun did not publish generated addresses")
+	}
+	for _, hint := range initial.Metadata.AddrHints {
+		if addr, err := netip.ParseAddr(hint); err != nil || addr.IsLoopback() {
+			t.Fatalf("MockNetwork's loopback hints replaced VTun's generated addresses: %v", initial.Metadata.AddrHints)
+		}
+	}
+
+	w.EmitEvent(mockID, upstream, links.NetworkMetadata{
+		AddrHints: []string{
+			"example.test", "127.0.0.1", "ff02::1", "255.255.255.255",
+			"2001:db8::2", "192.0.2.2", "::ffff:192.0.2.2",
+		},
+	})
+	updated := networktest.ReceivePayload(t, receiver.Events)
+	want := []string{"2001:db8::2", "192.0.2.2"}
+	if !slices.Equal(updated.Metadata.AddrHints, want) {
+		t.Fatalf("VTun hints = %v, want %v", updated.Metadata.AddrHints, want)
+	}
+
+	w.EmitEvent(mockID, upstream, links.NetworkMetadata{})
+	cleared := networktest.ReceivePayload(t, receiver.Events)
+	if !slices.Equal(cleared.Metadata.AddrHints, initial.Metadata.AddrHints) {
+		t.Fatalf("VTun hints after reset = %v, want %v", cleared.Metadata.AddrHints, initial.Metadata.AddrHints)
+	}
+}
 
 func TestVTunNodeEmitsNetworkAndTunAndRebuildsOnFormApply(t *testing.T) {
 	w := newVTunNodeTestWorkspace(t)

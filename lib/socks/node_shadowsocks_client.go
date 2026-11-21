@@ -20,7 +20,7 @@ func (ShadowsocksClientClass) DefaultNodeParams() pasta.NodeClassParams {
 	return pasta.NodeClassParams{PrimaryType: TypeNetwork, InitialPorts: []pasta.Port{NetworkPort("left", "Network"), NetworkPort("right", "out")}}
 }
 func (c ShadowsocksClientClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
-	return &shadowsocksClientNode{NodeBase: NodeBase{Runtime: c.Runtime}, config: readShadowsocksConfig(cfg)}, nil
+	return &shadowsocksClientNode{NodeBase: NodeBase{Runtime: c.Runtime}, config: readShadowsocksConfig(cfg, defaultShadowsocksConfig())}, nil
 }
 
 type shadowsocksClientNode struct {
@@ -157,7 +157,7 @@ func (n *shadowsocksClientNode) OnFormularMsg(message any) error {
 	return nil
 }
 func (n *shadowsocksClientNode) OnSave(cfg configer.Config) error {
-	return saveShadowsocksConfig(cfg, n.config)
+	return saveShadowsocksConfig(cfg, n.config, defaultShadowsocksConfig())
 }
 func (n *shadowsocksClientNode) rebuild() {
 	n.outputs.InvalidateAllLocked(n.W, n.ID)

@@ -203,14 +203,14 @@ var networkDatagramMTUProviders sync.Map
 // same network. Keeping the identity unchanged preserves established wrapper
 // contracts while NetworkPayload carries the capability explicitly.
 func AttachDatagramMTUProvider(network gonnect.Network, provider DatagramMTUProvider) gonnect.Network {
-	if network == nil {
+	if nilNetworkValue(network) {
 		return network
 	}
 	key, ok := comparableCapabilityKey(network)
 	if !ok {
 		return network
 	}
-	if provider == nil {
+	if nilNetworkValue(provider) {
 		networkDatagramMTUProviders.Delete(key)
 	} else {
 		networkDatagramMTUProviders.Store(key, provider)
@@ -230,8 +230,7 @@ func comparableCapabilityKey(value any) (any, bool) {
 	if value == nil {
 		return nil, false
 	}
-	typeOf := reflect.TypeOf(value)
-	return value, typeOf.Comparable()
+	return value, reflect.ValueOf(value).Comparable()
 }
 
 // DatagramMTUProviderFromNetwork finds a capability on network or one of its
@@ -239,6 +238,9 @@ func comparableCapabilityKey(value any) (any, bool) {
 // explicit provider exists.
 func DatagramMTUProviderFromNetwork(network gonnect.Network) DatagramMTUProvider {
 	for current := any(network); current != nil; current = gonnect.GetWrapped(current) {
+		if nilNetworkValue(current) {
+			return nil
+		}
 		if key, ok := comparableCapabilityKey(current); ok {
 			if provider, found := networkDatagramMTUProviders.Load(key); found {
 				return provider.(DatagramMTUProvider)

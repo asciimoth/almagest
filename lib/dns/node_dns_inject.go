@@ -6,6 +6,7 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
@@ -50,7 +51,7 @@ type dnsInjectNode struct {
 	networkLnk uint64
 	dnsLink    uint64
 
-	network     nodekit.NetworkCloser
+	network     links.NetworkPayload
 	dns         dns.Interface
 	resolverDNS dns.Interface
 	resolver    *dns.Resolver
@@ -77,8 +78,9 @@ func (n *dnsInjectNode) OnReady() error {
 
 func (n *dnsInjectNode) OnStop() {
 	n.outputs.CloseAll()
-	_ = nodekit.CloseNetwork(n.network)
-	n.network = nil
+	_ = nodekit.CloseNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.outputs.Metadata = links.NetworkMetadata{}
 	CloseDNS(n.resolverDNS)
 	n.resolverDNS = nil
 	CloseDNS(n.dns)
@@ -134,8 +136,9 @@ func (n *dnsInjectNode) OnLinkRemoved(link uint64, port uint64, linkType, portDi
 		n.outputs.Close(link)
 	case port == n.networkIn && portDirection == "right" && linkType == nodekit.TypeNetwork && link == n.networkLnk:
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
-		_ = nodekit.CloseNetwork(n.network)
-		n.network = nil
+		_ = nodekit.CloseNetwork(n.network.Network)
+		n.network = links.NetworkPayload{}
+		n.outputs.Metadata = links.NetworkMetadata{}
 		n.networkLnk = 0
 	case port == n.dnsIn && portDirection == "right" && linkType == TypeDNS && link == n.dnsLink:
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
@@ -158,12 +161,9 @@ func (n *dnsInjectNode) OnEvent(event pasta.Event, linkType string, _ []string, 
 		if event.Link != n.networkLnk {
 			return nil
 		}
-		next, changed := nodekit.AcceptNetworkPayload(n.W, n.ID, event, n.network)
-		if !changed {
+		if !n.outputs.AcceptInputLocked(n.W, n.ID, event, &n.network) {
 			return nil
 		}
-		n.outputs.InvalidateAllLocked(n.W, n.ID)
-		n.network = next
 		n.sendAll()
 		return n.updateLabel()
 	}
@@ -187,7 +187,7 @@ func (n *dnsInjectNode) OnEvent(event pasta.Event, linkType string, _ []string, 
 }
 
 func (n *dnsInjectNode) ready() bool {
-	return nodekit.NetworkIsReady(n.network) && DNSIsReady(n.resolverDNS) && n.resolver != nil
+	return nodekit.NetworkIsReady(n.network.Network) && DNSIsReady(n.resolverDNS) && n.resolver != nil
 }
 
 func (n *dnsInjectNode) newResolverDNS(input dns.Interface) dns.Interface {
@@ -201,24 +201,24 @@ func (n *dnsInjectNode) sendAll() {
 	if !n.ready() {
 		return
 	}
-	n.outputs.SendResolvedPortLocked(n.W, n.ID, n.out, n.network, n.resolver)
+	n.outputs.SendResolvedPortLocked(n.W, n.ID, n.out, n.network.Network, n.resolver)
 }
 
 func (n *dnsInjectNode) sendOutputToLink(link uint64) {
 	if n.ready() {
-		n.outputs.SendResolvedLocked(n.W, n.ID, link, n.network, n.resolver)
+		n.outputs.SendResolvedLocked(n.W, n.ID, link, n.network.Network, n.resolver)
 	}
 }
 
 func (n *dnsInjectNode) refreshOutputToLink(link uint64) {
 	if n.ready() {
-		n.outputs.RefreshResolvedLocked(n.W, n.ID, link, n.network, n.resolver)
+		n.outputs.RefreshResolvedLocked(n.W, n.ID, link, n.network.Network, n.resolver)
 	}
 }
 
 func (n *dnsInjectNode) updateLabel() error {
 	switch {
-	case !nodekit.NetworkIsReady(n.network):
+	case !nodekit.NetworkIsReady(n.network.Network):
 		return n.SetLabel("waiting for network")
 	case !DNSIsReady(n.dns):
 		return n.SetLabel("waiting for DNS")

@@ -1,6 +1,7 @@
 package nodekit
 
 import (
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
@@ -32,6 +33,11 @@ func (n *SimpleNetworkProvider) InitSimpleNetworkProvider(
 	}
 	_ = n.SetLabel(label)
 	return nil
+}
+
+// SetNetworkMetadata sets the snapshot for subsequent sends.
+func (n *SimpleNetworkProvider) SetNetworkMetadata(metadata links.NetworkMetadata) {
+	n.outputs.Metadata = metadata.Clone()
 }
 
 func (n *SimpleNetworkProvider) OnReady() error {

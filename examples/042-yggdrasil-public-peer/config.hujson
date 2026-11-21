@@ -1,6 +1,7 @@
 // The client and server connect only to Public Peer. It routes their Yggdrasil
 // traffic without an IP stack or application of its own.
 // This example includes fixed Yggdrasil test keys. Do not reuse them.
+// The HTTP server selects its IPv6 address from the server IP stack.
 // Select Send request on HTTP Client to get a reply from HTTP Server.
 {
 	"nodes": {
@@ -39,7 +40,7 @@
 			"Class":    "almagest/HttpServer",
 			"Pos":      "{\"x\":20,\"y\":480}",
 			"Links":    ["Network -> [Server IP Stack] Network"],
-			"host":     "202:b29a:28f5:f219:a87a:6e8f:2b59:6597",
+			"host":     "::",
 			"port":     8080,
 			"response": "Response through the Yggdrasil public peer",
 		},

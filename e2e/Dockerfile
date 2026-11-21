@@ -222,7 +222,8 @@ COPY --from=headscale /ko-app/headscale /usr/local/bin/headscale
 COPY --from=build /out/ /usr/local/bin/
 COPY --from=build /qualification /qualification
 COPY --link e2e /e2e
-COPY --link examples /usr/share/almagest/examples
+# Example databases contain published test identities and must be readable by the daemon.
+COPY --link --chmod=u=rwX,go=rX examples /usr/share/almagest/examples
 
 WORKDIR /e2e
 ENTRYPOINT ["/e2e/run-case.sh"]

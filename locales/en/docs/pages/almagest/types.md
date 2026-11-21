@@ -29,6 +29,29 @@ A Network link carries operations such as "connect to this host and port" or
 This lets middleware keep information such as the requested hostname or the type
 of operation.
 
+The first Network value includes a list of listen addresses in priority order. A
+provider can update the list while the Network is connected. OutNetwork and
+MockNetwork advertise `127.0.0.1` and `::1`. VTun advertises its effective local
+addresses. A Tor onion service advertises its hostname. Tor proxy networks and
+SOCKS and Shadowsocks clients supply an empty list.
+
+For a wildcard host, listeners select the first IP address of the requested
+family (`0.0.0.0` for IPv4 or `::` for IPv6). If there is none, they use the
+first hostname. If the hints contain only IP addresses of the other family and
+the listener supports that family, it uses the first concrete address in the
+list. With no suitable hint, it binds the configured wildcard. An explicit host
+takes precedence.
+
+A healthy listener keeps its selected hint while it is still eligible. For a
+listener using the other family, a new hint of the requested family or a
+hostname triggers a new selection. When a listener opens a new socket, it
+selects from the current list.
+
+Transparent middleware forwards the list. NetworkRouter and Sniffer merge their
+upstream lists in slot order and keep the first occurrence of each address.
+Spoofer suggests unicast IP addresses for the TUN interface. It skips loopback
+addresses, addresses with a zone, and hostnames.
+
 For compatibility, a Network link also supports simple hostname resolution. The
 Network provider decides how it resolves these names. A DNS link gives more
 direct control of DNS questions, routing, and caching.

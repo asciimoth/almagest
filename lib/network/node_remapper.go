@@ -3,6 +3,7 @@ package networknodes
 import (
 	"fmt"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -64,7 +65,7 @@ type remapperNode struct {
 	out uint64
 	in  uint64
 
-	network   NetworkCloser
+	network   links.NetworkPayload
 	networkID uint64
 	rulesText string
 	rules     []gonnect.RemapRule
@@ -97,8 +98,9 @@ func (n *remapperNode) OnReady() error {
 
 func (n *remapperNode) OnStop() {
 	n.outputs.CloseAll()
-	_ = closeNetwork(n.network)
-	n.network = nil
+	_ = closeNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.outputs.Metadata = links.NetworkMetadata{}
 	n.networkID = 0
 }
 
@@ -138,8 +140,9 @@ func (n *remapperNode) OnLinkRemoved(link, port uint64, linkType, portDirection 
 		n.outputs.Close(link)
 	case port == n.in && portDirection == "right" && linkType == TypeNetwork && link == n.networkID:
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
-		_ = closeNetwork(n.network)
-		n.network = nil
+		_ = closeNetwork(n.network.Network)
+		n.network = links.NetworkPayload{}
+		n.outputs.Metadata = links.NetworkMetadata{}
 		n.networkID = 0
 	}
 	return n.updateLabel()
@@ -153,12 +156,9 @@ func (n *remapperNode) OnEvent(event pasta.Event, linkType string, _ []string, r
 	if event.ReceiverPort != n.in || receiverPortDirection != "right" || linkType != TypeNetwork || event.Link != n.networkID {
 		return nil
 	}
-	next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.network)
-	if !changed {
+	if !n.outputs.AcceptInputLocked(n.W, n.ID, event, &n.network) {
 		return nil
 	}
-	n.outputs.InvalidateAllLocked(n.W, n.ID)
-	n.network = next
 	n.sendAll()
 	return n.updateLabel()
 }
@@ -207,7 +207,7 @@ func (n *remapperNode) sendRulesFieldStatus(msg formular.FieldValidateMessage) {
 }
 
 func (n *remapperNode) ready() bool {
-	return n.formError == "" && NetworkIsReady(n.network)
+	return n.formError == "" && NetworkIsReady(n.network.Network)
 }
 
 func (n *remapperNode) sendAll() {
@@ -215,7 +215,7 @@ func (n *remapperNode) sendAll() {
 		return
 	}
 	rules := append([]gonnect.RemapRule(nil), n.rules...)
-	n.outputs.SendWrappedPortLocked(n.W, n.ID, n.out, n.network, func(output NetworkCloser) NetworkCloser {
+	n.outputs.SendWrappedPortLocked(n.W, n.ID, n.out, n.network.Network, func(output NetworkCloser) NetworkCloser {
 		return gonnect.NewRemapper(output, rules)
 	})
 }
@@ -225,7 +225,7 @@ func (n *remapperNode) sendOutputToLink(link uint64) {
 		return
 	}
 	rules := append([]gonnect.RemapRule(nil), n.rules...)
-	n.outputs.SendWrappedLocked(n.W, n.ID, link, n.network, func(output NetworkCloser) NetworkCloser {
+	n.outputs.SendWrappedLocked(n.W, n.ID, link, n.network.Network, func(output NetworkCloser) NetworkCloser {
 		return gonnect.NewRemapper(output, rules)
 	})
 }
@@ -235,7 +235,7 @@ func (n *remapperNode) refreshOutputToLink(link uint64) {
 		return
 	}
 	rules := append([]gonnect.RemapRule(nil), n.rules...)
-	n.outputs.RefreshWrappedLocked(n.W, n.ID, link, n.network, func(output NetworkCloser) NetworkCloser {
+	n.outputs.RefreshWrappedLocked(n.W, n.ID, link, n.network.Network, func(output NetworkCloser) NetworkCloser {
 		return gonnect.NewRemapper(output, rules)
 	})
 }
@@ -244,7 +244,7 @@ func (n *remapperNode) updateLabel() error {
 	switch {
 	case n.formError != "":
 		return n.SetLabel("invalid config")
-	case !NetworkIsReady(n.network):
+	case !NetworkIsReady(n.network.Network):
 		return n.SetLabel("waiting for network")
 	case len(n.rules) == 0:
 		return n.SetLabel("remapping network")

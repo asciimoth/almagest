@@ -1,12 +1,12 @@
 package networknodes
 
 import (
-	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/gonnect/sysnet"
 	"github.com/asciimoth/pasta/pasta"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
@@ -40,6 +40,8 @@ type outNetNode struct {
 }
 
 func (n *outNetNode) OnInit(w *pasta.Workspace, _ pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
+	// TODO: Discover local addresses and hostnames for each platform and isolation mode.
+	n.SetNetworkMetadata(links.NetworkMetadata{AddrHints: []string{"127.0.0.1", "::1"}})
 	var network gonnect.Network
 	if n.Runtime != nil && n.Runtime.System() != nil {
 		system := n.Runtime.System()

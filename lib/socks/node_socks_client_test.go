@@ -170,6 +170,9 @@ drain:
 			break drain
 		}
 	}
+	if len(payload.Metadata.AddrHints) != 0 {
+		t.Fatalf("proxy client advertised listen hints %v", payload.Metadata.AddrHints)
+	}
 	wrapped, ok := payload.Network.(*gonnect.DetachedNetwork)
 	if !ok {
 		t.Fatalf("payload.Network = %T, want *gonnect.DetachedNetwork", payload.Network)

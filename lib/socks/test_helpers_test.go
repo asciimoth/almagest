@@ -176,26 +176,6 @@ func (n *testNativeNetworkNode) sendToLink(link uint64) {
 	n.w.EmitEventLocked(n.id, link, NetworkPayload{Network: wrapper})
 }
 
-type testNetworkWrapper struct {
-	NetworkCloser
-	wrapped any
-	up      bool
-	closed  bool
-}
-
-func (w *testNetworkWrapper) GetWrapped() any { return w.wrapped }
-
-func (w *testNetworkWrapper) IsUp() (bool, error) { return w.up, nil }
-
-func (w *testNetworkWrapper) Close() error {
-	w.closed = true
-	w.up = false
-	if w.NetworkCloser == nil {
-		return nil
-	}
-	return w.NetworkCloser.Close()
-}
-
 func closeTestNetwork(n NetworkCloser) {
 	if n != nil {
 		_ = n.Close()

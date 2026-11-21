@@ -58,8 +58,9 @@ GOST listener and forwarding options.
 
 ## Listeners
 
-The plain SOCKS listener defaults to `127.0.0.1:1080`. An empty host also uses
-`127.0.0.1`. Set **SOCKS port** to `0` to disable it.
+The plain SOCKS listener defaults to `0.0.0.0:1080`. An empty host uses the same
+wildcard. Both listener types select a host from the listen Network hints when
+given a wildcard. Set **SOCKS port** to `0` to disable it.
 
 The optional SOCKS-over-WebSocket listener is disabled by default. Set
 **SOCKS+WS port** to a nonzero value to enable it. Its default path is `/socks`;
@@ -72,12 +73,11 @@ over TLS or WSS. The WebSocket listener does not restrict the browser `Origin`,
 so do not rely on origin checks for access control.
 
 The listener address exists in the connected [listen](@port/right/listen)
-Network. With an [OutNetwork](@docs/node/almagest/OutNetwork), `127.0.0.1`
-limits access to the daemon host. A wildcard or LAN address can expose the proxy
-to other devices, subject to the operating-system firewall. A virtual or
-tunneled [listen](@port/right/listen) Network follows that Network's address
-rules. Platform behavior comes from the attached [listen](@port/right/listen)
-Network.
+Network. With an [OutNetwork](@docs/node/almagest/OutNetwork), the default
+listener selects `127.0.0.1`. To accept connections from other devices, set the
+host to the daemon's LAN address and allow the port through its firewall. On a
+Network with no suitable hint, a wildcard can listen on all available
+interfaces.
 
 ## Authentication
 

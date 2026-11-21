@@ -396,12 +396,17 @@ func (n *managedAmnesiaNode) OnEvent(event pasta.Event, linkType string, _ []str
 		if std.IsRequest(event.Payload) || event.Link != n.netLink {
 			return nil
 		}
-		nextPayload, changed := links.AcceptNetworkPayloadUpdate(event, n.networkPayload)
-		if changed {
+		previous := n.networkPayload
+		nextPayload, change := links.AcceptNetworkUpdate(n.W, n.ID, event, previous)
+		if change != links.NetworkUnchanged {
 			n.network = nextPayload.Network
 			n.networkPayload = nextPayload
+			if change == links.NetworkUpdated &&
+				links.SameDatagramMTUProvider(previous.DatagramMTU, nextPayload.DatagramMTU) &&
+				previous.CapabilityRevision == nextPayload.CapabilityRevision {
+				return nil
+			}
 			n.setManagedNetworkMTU(nextPayload.DatagramMTU, nextPayload.CapabilityRevision)
-			nodekit.BindNetworkResource(n.W, n.ID, event.Link, nextPayload.Network)
 			n.scheduleReconcile(true)
 		}
 		return nil

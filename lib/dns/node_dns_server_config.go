@@ -15,7 +15,7 @@ import (
 
 const (
 	DefaultDNSServerNetwork = "udp"
-	DefaultDNSServerHost    = "127.0.0.1"
+	DefaultDNSServerHost    = "0.0.0.0"
 	DefaultDNSServerPort    = 5353
 
 	DNSServerConfigBlockID = "listen"
@@ -55,7 +55,7 @@ func (c *dnsServerConfig) read(cfg configer.Config) error {
 		return err
 	}
 	c.network = network
-	c.host = configer.String(cfg, configer.Path{DNSServerHostField}, c.host)
+	c.host = configer.String(cfg, configer.Path{DNSServerHostField}, "")
 	c.port = configer.Int(cfg, configer.Path{DNSServerPortField}, c.port)
 	c.normalize()
 	return nil
@@ -119,7 +119,7 @@ func validateDNSServerNetwork(value string) error {
 
 func defaultDNSServerHostForNetwork(network string) string {
 	if network == "udp6" {
-		return "::1"
+		return "::"
 	}
 	return DefaultDNSServerHost
 }
@@ -132,7 +132,7 @@ func (n *dnsServerNode) OnSave(cfg configer.Config) error {
 		DNSServerRequestTimeoutMSField: n.config.requestTimeoutMS,
 	}, map[string]any{
 		DNSServerNetworkField:          DefaultDNSServerNetwork,
-		DNSServerHostField:             DefaultDNSServerHost,
+		DNSServerHostField:             defaultDNSServerHostForNetwork(n.config.network),
 		DNSServerPortField:             DefaultDNSServerPort,
 		DNSServerRequestTimeoutMSField: 0,
 	})

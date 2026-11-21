@@ -22,7 +22,7 @@ func (n *fetchAddrNode) sendFetchAddrResultBlock() {
 }
 
 func (n *fetchAddrNode) fetchAddrCheckBlock() formular.Block {
-	providerNames := make([]any, 0, len(n.providers))
+	providerNames := []any{DefaultFetchAddrProvider}
 	for _, provider := range n.providers {
 		providerNames = append(providerNames, provider.name)
 	}

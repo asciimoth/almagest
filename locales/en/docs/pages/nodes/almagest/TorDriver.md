@@ -62,8 +62,9 @@ circuits. Circuit isolation is not a complete identity boundary.
 An onion service supplies a listen-only Network. Connect a TCP server to **Onion
 _name_** and make it listen on one of the configured **Virtual ports**. The
 listener address is the generated or restored v3 onion address with that virtual
-port. Outgoing connections, DNS operations, and UDP are not supported on this
-Network.
+port. The Network advertises this hostname, so an HttpServer with its default
+host can listen on the service. Outgoing connections, DNS operations, and UDP
+are not supported on this Network.
 
 Configure from 1 to 128 different, nonzero virtual ports for each service. The
 **Maximum streams** value limits concurrent streams. Zero uses Tor's default

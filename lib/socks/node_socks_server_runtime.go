@@ -31,9 +31,13 @@ type socksServerLog struct {
 	text  string
 }
 
-type socksServerStart struct {
-	id  uint64
-	cfg socksServerWorkerConfig
+type socksServerStopped struct {
+	worker *socksServerWorker
+}
+
+type socksServerListenStatus struct {
+	id        uint64
+	listening bool
 }
 
 // socksServerDeferredStart resumes startup after the proxy-link grace window.
@@ -53,50 +57,52 @@ type socksServerWorkerConfig struct {
 	clientInclude []sysnet.Rule
 }
 
+func (n *socksServerNode) listenerHosts(previousSOCKS, previousWS string) (socksHost, wsHost string) {
+	if n.config.socksPort > 0 {
+		socksHost = n.listenMetadata.ListenHost(hostOrDefault(n.config.socksHost), previousSOCKS)
+	}
+	if n.config.wsPort > 0 {
+		wsHost = n.listenMetadata.ListenHost(hostOrDefault(n.config.wsHost), previousWS)
+	}
+	return
+}
+
 func (n *socksServerNode) restartWorker(reason string) {
 	n.restartID++
-	id := n.restartID
+	n.listening = false
+	n.socksHost, n.wsHost = n.listenerHosts("", "")
+	_ = n.updateLabel()
 	n.Logger.Debugf("socks worker restarting: %s", reason)
 	n.appendLog(formular.LogDebug, "worker restarting: "+reason)
 	n.sendLogsBlock()
 
-	old := n.worker
-	if old != nil {
+	if old := n.worker; old != nil {
 		n.worker = nil
+		n.stopping = old
 		old.Stop()
+		go func() {
+			<-old.Done()
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: socksServerStopped{old}})
+		}()
 	}
+	n.prepareWorkerStart()
+}
 
-	// If a proxy link already exists, do not start with RejectNetwork; the proxy
-	// payload is expected to arrive as restore finishes.
-	if n.workerStartBlocked() {
+func (n *socksServerNode) prepareWorkerStart() {
+	if n.stopping != nil || n.workerStartBlocked() {
 		return
 	}
 	if n.proxyNetwork == nil {
-		n.deferWorkerStart(id, old)
+		n.deferWorkerStart(n.restartID)
 		return
 	}
-
-	n.startWorkerIfReady(id, old)
+	n.startWorker()
 }
 
-// startWorkerIfReady is shared by immediate starts, starts after the old worker
-// exits, and deferred starts after the proxy grace window.
-func (n *socksServerNode) startWorkerIfReady(id uint64, old *socksServerWorker) {
-	if id != n.restartID || n.worker != nil {
-		return
+func (n *socksServerNode) startWorkerIfReady() {
+	if n.worker == nil && n.stopping == nil && !n.workerStartBlocked() {
+		n.startWorker()
 	}
-	if n.workerStartBlocked() {
-		return
-	}
-	cfg := n.workerConfig()
-	if old != nil {
-		go func() {
-			<-old.Done()
-			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: socksServerStart{id: id, cfg: cfg}})
-		}()
-		return
-	}
-	n.startWorker(cfg)
 }
 
 // workerStartBlocked reports missing required runtime inputs and emits the
@@ -117,16 +123,12 @@ func (n *socksServerNode) workerStartBlocked() bool {
 	return false
 }
 
-// deferWorkerStart waits for any old worker to stop, then gives restore a short
-// chance to attach the optional proxy link before falling back to RejectNetwork.
-func (n *socksServerNode) deferWorkerStart(id uint64, old *socksServerWorker) {
+// deferWorkerStart gives the optional proxy link time to attach during restore.
+func (n *socksServerNode) deferWorkerStart(id uint64) {
 	n.Logger.Debug("socks worker waiting briefly for proxy link")
 	n.appendLog(formular.LogDebug, "waiting briefly for proxy link")
 	n.sendLogsBlock()
 	go func() {
-		if old != nil {
-			<-old.Done()
-		}
 		timer := time.NewTimer(socksServerProxyStartGrace)
 		defer timer.Stop()
 		<-timer.C
@@ -142,8 +144,10 @@ func (n *socksServerNode) workerConfig() socksServerWorkerConfig {
 	if n.proxyNetwork != nil {
 		proxy = n.proxyNetwork
 	}
+	config := n.resolvedPasswordConfig()
+	config.socksHost, config.wsHost = n.socksHost, n.wsHost
 	return socksServerWorkerConfig{
-		config:        n.resolvedPasswordConfig(),
+		config:        config,
 		listenNetwork: n.listenNetwork,
 		proxyNetwork:  proxy,
 		pool:          enginePool(n.Runtime),
@@ -177,10 +181,16 @@ func resolveSocksServerPasswordConfig(config socksServerConfig, resolve func(str
 	return config
 }
 
-func (n *socksServerNode) startWorker(cfg socksServerWorkerConfig) {
+func (n *socksServerNode) startWorker() {
+	n.socksHost, n.wsHost = n.listenerHosts("", "")
+	_ = n.updateLabel()
+	cfg := n.workerConfig()
 	n.Logger.Debug("socks worker starting")
+	id := n.restartID
 	worker, err := n.NewRestartableWorker("socks server", func(stop <-chan struct{}) {
-		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner)
+		runSocksServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner, func(listening bool) {
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: socksServerListenStatus{id, listening}})
+		})
 	})
 	if err != nil {
 		return
@@ -189,6 +199,9 @@ func (n *socksServerNode) startWorker(cfg socksServerWorkerConfig) {
 }
 
 func (n *socksServerNode) stopWorker() {
+	n.restartID++
+	n.listening = false
+	n.stopping = nil
 	if n.worker != nil {
 		n.Logger.Debug("socks worker stopping")
 		n.worker.Stop()
@@ -196,7 +209,7 @@ func (n *socksServerNode) stopWorker() {
 	}
 }
 
-func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner) {
+func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner, setListening func(bool)) {
 	for {
 		select {
 		case <-stop:
@@ -214,10 +227,13 @@ func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Wor
 			continue
 		}
 
-		err := runSocksServerOnce(ctx, logger, w, node, stop, cfg, spawner)
+		err := runSocksServerOnce(ctx, logger, w, node, stop, cfg, spawner, setListening)
 		if err != nil {
 			logger.Debugf("socks server stopped: %v", err)
 			sendSocksServerLog(w, node, formular.LogDebug, "server stopped: "+err.Error())
+			if setListening != nil {
+				setListening(false)
+			}
 		}
 		if !sleepOrStopped(stop, socksServerRestartDelay) {
 			logger.Debug("socks worker stopped")
@@ -226,7 +242,7 @@ func runSocksServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Wor
 	}
 }
 
-func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner) error {
+func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg socksServerWorkerConfig, spawner WorkerSpawner, setListening func(bool)) error {
 	clientPolicy, err := buildLocalProxyClientPolicy(cfg.clientSystem, cfg.clientExclude, cfg.clientInclude)
 	if err != nil {
 		return fmt.Errorf("build client filter: %w", err)
@@ -320,6 +336,9 @@ func runSocksServerOnce(ctx context.Context, logger pasta.Logger, w *pasta.Works
 
 	if started == 0 {
 		return errors.New("no SOCKS listener configured")
+	}
+	if setListening != nil {
+		setListening(true)
 	}
 
 	select {

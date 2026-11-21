@@ -7,6 +7,7 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
@@ -57,10 +58,12 @@ type dnsServerNode struct {
 
 	config dnsServerConfig
 
-	network  nodekit.NetworkCloser
-	upstream dns.Interface
+	network    links.NetworkPayload
+	listenHost string
+	upstream   dns.Interface
 
 	worker    *dnsServerWorker
+	stopping  *dnsServerWorker
 	server    dnsServerRuntime
 	restartID uint64
 	listenErr string
@@ -95,8 +98,9 @@ func (n *dnsServerNode) OnReady() error {
 
 func (n *dnsServerNode) OnStop() {
 	n.stopServer()
-	_ = nodekit.CloseNetwork(n.network)
-	n.network = nil
+	_ = nodekit.CloseNetwork(n.network.Network)
+	n.network = links.NetworkPayload{}
+	n.listenHost = ""
 	CloseDNS(n.upstream)
 	n.upstream = nil
 	n.networkLink = 0
@@ -140,8 +144,9 @@ func (n *dnsServerNode) OnLinkAdd(link, port uint64, linkType, portDirection str
 func (n *dnsServerNode) OnLinkRemoved(link, port uint64, linkType, portDirection string) error {
 	switch {
 	case port == n.networkIn && portDirection == "right" && linkType == nodekit.TypeNetwork && link == n.networkLink:
-		old := n.network
-		n.network = nil
+		old := n.network.Network
+		n.network = links.NetworkPayload{}
+		n.listenHost = ""
 		n.networkLink = 0
 		n.restartServer()
 		_ = nodekit.CloseNetwork(old)
@@ -159,11 +164,18 @@ func (n *dnsServerNode) OnEvent(event pasta.Event, linkType string, _ []string, 
 		if event.Link != n.networkLink {
 			return nil
 		}
-		next, changed := nodekit.AcceptNetworkPayload(n.W, n.ID, event, n.network)
-		if !changed {
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, n.network)
+		if change == links.NetworkUnchanged {
 			return nil
 		}
 		n.network = next
+		previous := ""
+		if n.server != nil {
+			previous = n.listenHost
+		}
+		if change == links.NetworkUpdated && next.Metadata.UDPListenHost(n.config.network, n.config.host, previous) == n.listenHost {
+			return nil
+		}
 		n.restartServer()
 		return n.updateLabel()
 	}
@@ -184,9 +196,10 @@ func (n *dnsServerNode) OnEvent(event pasta.Event, linkType string, _ []string, 
 
 func (n *dnsServerNode) OnInbox(message pasta.InboxMessage) error {
 	switch payload := message.Payload.(type) {
-	case dnsServerStart:
-		if payload.id == n.restartID && n.worker == nil && nodekit.NetworkIsReady(n.network) && n.formError == "" {
-			n.startServer(payload.id, payload.cfg)
+	case dnsServerStopped:
+		if payload.worker == n.stopping {
+			n.stopping = nil
+			n.restartServer()
 		}
 	case dnsServerReady:
 		n.onServerReady(payload)

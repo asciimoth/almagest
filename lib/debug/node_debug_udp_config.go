@@ -35,15 +35,17 @@ type udpPingConfigPorts struct {
 
 func readUDPPingConfig(cfg configer.Config, server bool) udpPingConfig {
 	localPort := defaultUDPPingClientPort
+	localHost := defaultUDPPingHost
 	remotePort := defaultUDPPingPort
 	if server {
 		localPort = defaultUDPPingPort
+		localHost = ""
 		remotePort = defaultUDPPingClientPort
 	}
 	out := udpPingConfig{
 		network:    normalizeUDPPingNetwork(configer.String(cfg, configer.Path{"network"}, defaultUDPPingNetwork)),
 		socketMode: normalizeUDPPingSocketMode(configer.String(cfg, configer.Path{"socket_mode"}, udpSocketListen)),
-		localHost:  configer.String(cfg, configer.Path{"local_host"}, defaultUDPPingHost),
+		localHost:  configer.String(cfg, configer.Path{"local_host"}, localHost),
 		localPort:  configer.Int(cfg, configer.Path{"local_port"}, localPort),
 		remoteHost: configer.String(cfg, configer.Path{"remote_host"}, defaultUDPPingHost),
 		remotePort: configer.Int(cfg, configer.Path{"remote_port"}, remotePort),
@@ -57,7 +59,7 @@ func readUDPPingConfig(cfg configer.Config, server bool) udpPingConfig {
 func (c *udpPingConfig) normalize(server bool) {
 	c.network = normalizeUDPPingNetwork(c.network)
 	c.socketMode = normalizeUDPPingSocketMode(c.socketMode)
-	if c.localHost == "" {
+	if c.localHost == "" && !server {
 		c.localHost = hostForUDPNetwork(c.network)
 	}
 	if c.remoteHost == "" {
@@ -241,7 +243,7 @@ func (value udpPingConfig) configMap() map[string]any {
 }
 
 func (n *udpPingServerNode) updateLabel() error {
-	return n.SetLabel(n.cfg.label())
+	return n.SetLabel(n.effectiveConfig().label())
 }
 
 func (n *udpPingClientNode) updateLabel() error {

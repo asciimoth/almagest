@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/testkit"
 	"github.com/asciimoth/almagest/lib/testkit/networktest"
@@ -182,6 +183,9 @@ func TestShadowsocksNodesLinkLifecycleAndMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := settledShadowsocksPayload(t, receiver.Events)
+	if len(payload.Metadata.AddrHints) != 0 {
+		t.Fatalf("proxy client advertised listen hints %v", payload.Metadata.AddrHints)
+	}
 	assertShadowsocksPayload(t, payload.Network, address)
 	w.RemoveLink(proxyLink)
 	shadowsocksLabel(t, w, server, "waiting for proxy")
@@ -440,5 +444,22 @@ func TestShadowsocksNodesMissingSecretFailClosed(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("server listened with unavailable password")
+	}
+}
+
+func TestShadowsocksServerSelectsListenAddress(t *testing.T) {
+	n := &shadowsocksServerNode{config: defaultShadowsocksServerConfig()}
+	n.listenMetadata = links.NetworkMetadata{AddrHints: []string{"server.test", "192.0.2.1", "2001:db8::1"}}
+	n.listenHost = n.selectListenHost("")
+	if got := n.listenerConfig().listenAddress(); got != "192.0.2.1:8388" {
+		t.Fatalf("default server listen address = %q", got)
+	}
+	n.config.address = "[::]:8389"
+	n.listenHost = n.selectListenHost("")
+	if got := n.listenerConfig().listenAddress(); got != "[2001:db8::1]:8389" {
+		t.Fatalf("IPv6 server listen address = %q", got)
+	}
+	if got := defaultShadowsocksConfig().address; got != "127.0.0.1:8388" {
+		t.Fatalf("default client address = %q", got)
 	}
 }

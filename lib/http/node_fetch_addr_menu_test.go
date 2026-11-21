@@ -43,7 +43,7 @@ func TestFetchAddrClassShapeAndMenu(t *testing.T) {
 	if provider.Field == nil || provider.Value != DefaultFetchAddrProvider {
 		t.Fatalf("provider field = %#v, want default %q", provider.Field, DefaultFetchAddrProvider)
 	}
-	if want := []any{FetchAddrProviderIPify, FetchAddrProviderIfConfig, FetchAddrProviderYggdrasil}; !reflect.DeepEqual(provider.AllowedValues, want) {
+	if want := []any{DefaultFetchAddrProvider, FetchAddrProviderIPify, FetchAddrProviderIfConfig, FetchAddrProviderYggdrasil}; !reflect.DeepEqual(provider.AllowedValues, want) {
 		t.Fatalf("provider choices = %#v, want %#v", provider.AllowedValues, want)
 	}
 	tlsConfig := configFieldItem(t, state, node, "check", nodeTLSConfigFieldID)

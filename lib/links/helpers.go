@@ -45,7 +45,7 @@ func SameComparableValue(a, b any) bool {
 	if !av.IsValid() || !bv.IsValid() {
 		return !av.IsValid() && !bv.IsValid()
 	}
-	if av.Type() != bv.Type() || !av.Type().Comparable() {
+	if av.Type() != bv.Type() || !av.Comparable() || !bv.Comparable() {
 		return false
 	}
 	return av.Interface() == bv.Interface()

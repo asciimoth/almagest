@@ -119,6 +119,10 @@ rebuild:
 	n.formError = ""
 	n.vtun = vt
 	n.vtunRuntime = runtimeConfig
+	n.outputNetworks.Metadata = links.NetworkMetadata{}
+	for _, addr := range runtimeConfig.localAddrs {
+		n.outputNetworks.Metadata.AddrHints = append(n.outputNetworks.Metadata.AddrHints, addr.String())
+	}
 	n.updateMTUProvider(runtimeConfig)
 	n.vtunNetwork = links.AttachDatagramMTUProvider(vt, n.mtuProvider)
 	_ = n.W.AddNodeResourceLocked(n.ID, vt)

@@ -5,7 +5,9 @@ start a check when [Network](@port/right/Network) becomes ready.
 
 Select one of these providers:
 
-- [ifconfig.co](https://ifconfig.co/) is the default. The node requests
+- **auto** is the default. It selects the Yggdrasil checker when the first
+  Network address hint is in `200::/7`. Otherwise it selects ifconfig.co.
+- [ifconfig.co](https://ifconfig.co/). The node requests
   `https://ifconfig.co/json` and can return
   [Public IP](@port/right/Public%20IP),
   [Country code](@port/right/Country%20code), [City](@port/right/City),

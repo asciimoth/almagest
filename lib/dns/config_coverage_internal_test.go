@@ -14,8 +14,12 @@ func TestDNSServerConfigValidationBranches(t *testing.T) {
 	config.host = ""
 	config.port = 0
 	config.normalize()
-	if config.host != "::1" || config.port != DefaultDNSServerPort {
+	if config.host != "::" || config.port != DefaultDNSServerPort {
 		t.Fatalf("normalized config = %#v", config)
+	}
+	cfg := configer.NewMemory(map[string]any{"network": " udp6 "})
+	if err := config.read(cfg); err != nil || config.host != "::" || config.network != "udp6" {
+		t.Fatalf("restored IPv6 configuration = %#v, error = %v", config, err)
 	}
 	invalid := []dnsServerConfig{
 		{network: "udp", host: "host", port: 53, requestTimeoutMS: -1},

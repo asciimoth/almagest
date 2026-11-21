@@ -15,6 +15,7 @@ import (
 	"github.com/asciimoth/socksgo"
 	"github.com/asciimoth/socksgo/protocol"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/logging"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/testkit"
@@ -177,6 +178,7 @@ func TestRunSocksServerOnceWaitsForAcceptedClientsBeforeReturning(t *testing.T) 
 			stop,
 			cfg,
 			spawner,
+			nil,
 		)
 	}()
 
@@ -532,35 +534,31 @@ func TestSocksServerEnsureWorkerStartedKeepsRunningWorker(t *testing.T) {
 	}
 }
 
-func TestSocksServerAcceptNetworkPayloadReplacesStaleCurrentSameSource(t *testing.T) {
-	// A closed same-source current wrapper should not make the SOCKS server
-	// discard a fresh re-emit from Select or another wrapper-preserving node.
+func TestSocksServerProxyReplacementAndWithdrawal(t *testing.T) {
+	logs := logging.NewDebugLogFactory(16)
+	w := pasta.NewWorkspace(logs)
+	t.Cleanup(w.Close)
+	n := &socksServerNode{NodeBase: NodeBase{W: w, ID: 1, Logger: logs.NodeLogger(1, NodeTypeSocksServer)}, proxy: 2}
 	base := gonnect.NewLoopbackNetwork()
-	current := &testNetworkWrapper{
-		NetworkCloser: gonnect.DetachNetwork(base, nil, nil),
-		wrapped:       base,
-		up:            true,
-	}
-	closeTestNetwork(current)
-	replacement := &testNetworkWrapper{
-		NetworkCloser: gonnect.DetachNetwork(base, nil, nil),
-		wrapped:       base,
-		up:            true,
-	}
+	defer closeTestNetwork(base)
+	n.proxyNetwork = gonnect.DetachNetwork(base, nil, nil)
+	closeTestNetwork(n.proxyNetwork)
+	replacement := gonnect.DetachNetwork(base, nil, nil)
 	defer closeTestNetwork(replacement)
 
-	next, changed := acceptSocksServerNetworkPayload(nil, 0, pasta.Event{
-		Link:    1,
-		Payload: NetworkPayload{Network: replacement},
-	}, current)
-	if !changed {
-		t.Fatal("acceptSocksServerNetworkPayload() changed = false, want true for stale current")
+	send := func(payload NetworkPayload) {
+		t.Helper()
+		if err := n.OnEvent(pasta.Event{ReceiverPort: n.proxy, Payload: payload}, TypeNetwork, nil, "right"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !SameNetworkInstance(next, replacement) {
-		t.Fatal("acceptSocksServerNetworkPayload() did not return replacement")
+	send(NetworkPayload{Network: replacement})
+	if n.proxyNetwork != replacement || !NetworkIsReady(replacement) {
+		t.Fatal("fresh wrapper for the same source did not replace the closed proxy network")
 	}
-	if !NetworkIsReady(replacement) {
-		t.Fatal("replacement network is not ready")
+	send(NetworkPayload{})
+	if n.proxyNetwork != nil || NetworkIsReady(replacement) {
+		t.Fatal("proxy withdrawal retained the old network")
 	}
 }
 
@@ -691,3 +689,30 @@ type socksRouteListener struct{}
 func (l *socksRouteListener) Accept() (net.Conn, error) { return nil, gonnect.ErrUnsupported }
 func (l *socksRouteListener) Close() error              { return nil }
 func (l *socksRouteListener) Addr() net.Addr            { return &net.TCPAddr{} }
+
+func TestSocksServerSelectsBothListenHosts(t *testing.T) {
+	n := &socksServerNode{config: defaultSocksServerConfig()}
+	n.config.wsHost = "::"
+	n.config.wsPort = 8080
+	n.listenMetadata = links.NetworkMetadata{AddrHints: []string{"server.test", "2001:db8::1", "192.0.2.1"}}
+	if socksHost, wsHost := n.listenerHosts("", ""); socksHost != "192.0.2.1" || wsHost != "2001:db8::1" {
+		t.Fatalf("effective hosts = %q, %q", socksHost, wsHost)
+	}
+	n.config.socksHost = "localhost"
+	if socksHost, _ := n.listenerHosts("", ""); socksHost != "localhost" {
+		t.Fatalf("explicit SOCKS host became %q", socksHost)
+	}
+}
+
+func TestLocalProxyDefaultsToLoopbackForBothListeners(t *testing.T) {
+	n := &localProxyNode{config: defaultLocalProxyConfig()}
+	if got := n.config.server.socksHost; got != "127.0.0.1" {
+		t.Fatalf("default SOCKS host = %q", got)
+	}
+	n.config.server.socksHost = " "
+	n.config.server.wsPort = 8080
+	cfg := n.resolvedPasswordConfig()
+	if cfg.socksHost != "127.0.0.1" || cfg.wsHost != "127.0.0.1" {
+		t.Fatalf("blank hosts produced runtime hosts %q and %q", cfg.socksHost, cfg.wsHost)
+	}
+}

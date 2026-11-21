@@ -8,8 +8,8 @@ connected to the service's listen-only Network. A second, independent
 `TorDriver` node provides a client Network to an Almagest HTTP client.
 
 The test waits for onion-service publication, reads the generated onion address
-from the service node's status menu, and configures the HTTP server and client
-through their normal menus. It checks that:
+from the service node's status menu, and sets the HTTP client URL. The HTTP
+server selects the onion hostname from its Network hints. It checks that:
 
 - almagestd starts two different Tor child processes;
 - the service key is created automatically in secrets storage;

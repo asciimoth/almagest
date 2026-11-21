@@ -1,6 +1,10 @@
 package debugnodes
 
 import (
+	"time"
+
+	"github.com/asciimoth/almagest/lib/links"
+	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
@@ -37,14 +41,18 @@ func (c UDPPingServerClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassSt
 type udpPingServerNode struct {
 	NodeBase
 
-	netp uint64
-	cfgp udpPingConfigPorts
-	cfg  udpPingConfig
-	net  NetworkCloser
-	logs []formular.LogLine
+	netp       uint64
+	cfgp       udpPingConfigPorts
+	cfg        udpPingConfig
+	net        NetworkCloser
+	metadata   links.NetworkMetadata
+	listenHost string
+	listening  bool
+	generation uint64
+	logs       []formular.LogLine
 
-	worker    *udpPingServerWorker
-	restartID uint64
+	worker         *udpPingServerWorker
+	workerStopping bool
 }
 
 func (n *udpPingServerNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
@@ -114,6 +122,8 @@ func (n *udpPingServerNode) OnLinkAdd(link, port uint64, _, _ string) error {
 func (n *udpPingServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error {
 	if port == n.netp {
 		n.net = nil
+		n.metadata = links.NetworkMetadata{}
+		n.listenHost = ""
 		n.restartWorker()
 		return nil
 	}
@@ -125,12 +135,14 @@ func (n *udpPingServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) er
 
 func (n *udpPingServerNode) OnEvent(event pasta.Event, linkType string, _ []string, receiverPortDirection string) error {
 	if event.ReceiverPort == n.netp && receiverPortDirection == "right" && linkType == TypeNetwork {
-		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.net)
-		if !changed {
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, links.NetworkPayload{Network: n.net, Metadata: n.metadata})
+		if change == links.NetworkUnchanged {
 			return nil
 		}
-		n.net = next
-		n.restartWorker()
+		n.net, n.metadata = next.Network, next.Metadata
+		if change == links.NetworkReplaced || n.effectiveConfig().localHost != n.listenHost {
+			n.restartWorker()
+		}
 		return nil
 	}
 	if receiverPortDirection == "left" && linkType == std.TypeString {
@@ -146,9 +158,15 @@ func (n *udpPingServerNode) OnInbox(message pasta.InboxMessage) error {
 	case udpPingLog:
 		n.appendLog(payload.level, payload.text)
 		n.sendLogsBlock()
-	case udpPingServerStart:
-		if payload.id == n.restartID && n.worker == nil && payload.net != nil {
-			n.startWorker(payload.cfg, payload.net)
+	case udpPingServerListening:
+		if payload.generation == n.generation {
+			n.listening = true
+		}
+	case udpPingServerStopped:
+		if payload.worker == n.worker {
+			n.worker = nil
+			n.workerStopping = false
+			n.restartWorker()
 		}
 	}
 	return nil
@@ -183,43 +201,75 @@ func (n *udpPingServerNode) afterConfigChanged() {
 	n.restartWorker()
 }
 
+func (n *udpPingServerNode) effectiveConfig() udpPingConfig {
+	cfg := n.cfg
+	if cfg.localHost == "" {
+		switch {
+		case cfg.socketMode == udpSocketDial:
+			cfg.localHost = hostForUDPNetwork(cfg.network)
+		case cfg.network == "udp6":
+			cfg.localHost = "::"
+		default:
+			cfg.localHost = "0.0.0.0"
+		}
+	}
+	if cfg.socketMode == udpSocketListen {
+		previous := ""
+		if n.listening {
+			previous = n.listenHost
+		}
+		cfg.localHost = n.metadata.UDPListenHost(cfg.network, cfg.localHost, previous)
+	}
+	return cfg
+}
+
 func (n *udpPingServerNode) restartWorker() {
-	n.restartID++
-	id := n.restartID
-	old := n.worker
-	if old != nil {
-		n.worker = nil
-		old.Stop()
+	n.generation++
+	n.listening = false
+	cfg := n.effectiveConfig()
+	n.listenHost = cfg.localHost
+	_ = n.updateLabel()
+	if n.worker != nil {
+		if !n.workerStopping {
+			n.workerStopping = true
+			n.worker.Stop()
+		}
+		return
 	}
 	if n.net == nil {
 		n.log(formular.LogWarn, "waiting for network")
 		return
 	}
-	cfg := n.cfg
-	netw := n.net
-	if old != nil {
-		go func() {
-			<-old.Done()
-			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: udpPingServerStart{id: id, cfg: cfg, net: netw}})
-		}()
-		return
-	}
-	n.startWorker(cfg, netw)
+	n.startWorker(cfg, n.net)
 }
 
 func (n *udpPingServerNode) startWorker(cfg udpPingConfig, netw NetworkCloser) {
+	ctx := n.Context()
+	generation := n.generation
 	worker, err := n.NewRestartableWorker("udp ping server", func(stop <-chan struct{}) {
-		runUDPPingServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, netw)
+		runUDPPingServerWorker(ctx, n.Logger, n.W, n.ID, generation, stop, cfg, netw)
+		if ctx.Err() == nil {
+			nodekit.SleepOrStopped(stop, time.Second)
+		}
 	})
 	if err != nil {
 		return
 	}
 	n.worker = worker
+	go func() {
+		<-worker.Done()
+		if ctx.Err() == nil {
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: udpPingServerStopped{worker}})
+		}
+	}()
 }
 
 func (n *udpPingServerNode) stopWorker() {
-	if n.worker != nil {
+	n.generation++
+	n.listening = false
+	if n.worker != nil && !n.workerStopping {
 		n.worker.Stop()
-		n.worker = nil
 	}
+	n.worker = nil
+	n.workerStopping = false
 }

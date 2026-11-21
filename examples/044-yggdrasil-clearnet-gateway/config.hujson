@@ -54,7 +54,7 @@
 			"Class":     "almagest/SocksServer",
 			"Pos":       "{\"x\":220,\"y\":330}",
 			"Links":     ["listen -> [Server IP Stack] Network", "proxy -> [Clearnet] Network"],
-			"socksHost": "202:b29a:28f5:f219:a87a:6e8f:2b59:6597",
+			"socksHost": "::",
 			"socksPort": 1080,
 		},
 		"Clearnet": {

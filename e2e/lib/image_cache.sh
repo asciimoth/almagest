@@ -5,7 +5,7 @@ image_input_label="io.almagest.e2e.input-sha256"
 hash_image_inputs() {
 	local path
 	{
-		find .dockerignore go.work bin certcat lib e2e \
+		find .dockerignore go.work bin certcat lib e2e examples \
 			-path e2e/coverage -prune -o \
 			\( -type f -o -type l \) -print0 \
 			| sort -z \

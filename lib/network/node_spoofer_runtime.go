@@ -36,7 +36,7 @@ type spooferTunFailed struct {
 
 func (n *spooferNode) rebuildStack() {
 	n.stopStack()
-	if n.tun == nil || n.networkValue == nil {
+	if n.tun == nil || n.networkPayload.Network == nil {
 		_ = n.updateLabel()
 		return
 	}
@@ -59,7 +59,7 @@ func (n *spooferNode) rebuildStack() {
 	})
 	runtime.tun = observedTun
 	BindTunResource(n.W, n.ID, 0, observedTun)
-	network := n.networkValue
+	network := n.networkPayload.Network
 	networkNode := n.networkNode
 	report := func(protocol string, ep stack.TransportEndpointID, err error) {
 		n.reportSpooferForwardError(ctx, protocol, ep, networkNode, network, err)

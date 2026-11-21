@@ -2,6 +2,7 @@ package networknodes
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/asciimoth/almagest/lib/links"
@@ -64,9 +65,16 @@ func TestOutNetworkSendsSystemOutNetOnReadyAndRequest(t *testing.T) {
 		t.Fatalf("wrapped network = %T %p, want base %p", got, got, base)
 	}
 	first := payload.Network
+	if !slices.Equal(payload.Metadata.AddrHints, []string{"127.0.0.1", "::1"}) {
+		t.Fatalf("initial hints = %v", payload.Metadata.AddrHints)
+	}
+	payload.Metadata.AddrHints[0] = "changed"
 
 	w.workspace.EmitEvent(receiver.ID, link, std.RequestValue{})
 	payload = networktest.ReceivePayload(t, receiver.Events)
+	if !slices.Equal(payload.Metadata.AddrHints, []string{"127.0.0.1", "::1"}) {
+		t.Fatalf("requested hints = %v", payload.Metadata.AddrHints)
+	}
 	if got := payload.Network.(*gonnect.DetachedNetwork).GetWrapped(); got != base {
 		t.Fatalf("request wrapped network = %T %p, want base %p", got, got, base)
 	}

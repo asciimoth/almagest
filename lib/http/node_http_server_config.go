@@ -35,6 +35,7 @@ func (n *httpServerNode) setHostNoRefresh(value string) bool {
 		return false
 	}
 	n.host = value
+	n.listenHost = ""
 	return true
 }
 

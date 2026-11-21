@@ -18,6 +18,11 @@ type httpServerLog struct {
 	text  string
 }
 
+type httpServerListenStatus struct {
+	generation uint64
+	listening  bool
+}
+
 type httpServerStart struct {
 	previous *httpServerWorker
 }
@@ -32,11 +37,15 @@ type httpServerConfig struct {
 }
 
 func (n *httpServerNode) restartWorker() {
+	n.generation++
+	n.listening = false
 	n.Logger.Debug("worker restarting")
 	n.appendLog(formular.LogInfo, "worker restarting")
 	n.sendLogsBlock()
 	old := n.worker
 	if old != nil {
+		n.listenHost = n.metadata.ListenHost(n.host, "")
+		_ = n.updateLabel()
 		if !n.workerStopping {
 			n.workerStopping = true
 			old.Stop()
@@ -54,20 +63,23 @@ func (n *httpServerNode) restartWorker() {
 }
 
 func (n *httpServerNode) startCurrentWorker() {
+	n.listenHost = n.metadata.ListenHost(n.host, "")
+	_ = n.updateLabel()
 	if n.network == nil {
 		n.Logger.Debug("waiting for network")
 		n.appendLog(formular.LogWarn, "waiting for network")
 		n.sendLogsBlock()
 		return
 	}
-	cfg := httpServerConfig{host: n.host, port: n.port, response: n.response, network: n.network}
+	cfg := httpServerConfig{host: n.listenHost, port: n.port, response: n.response, network: n.network}
 	n.startWorker(cfg)
 }
 
 func (n *httpServerNode) startWorker(cfg httpServerConfig) {
 	n.Logger.Debugf("worker starting on %s", net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)))
+	generation := n.generation
 	worker, err := n.NewRestartableWorker("http server", func(stop <-chan struct{}) {
-		runHTTPServerWorker(n.Context(), n.Logger, n.W, n.ID, stop, cfg, n.WorkerSpawner)
+		runHTTPServerWorker(n.Context(), n.Logger, n.W, n.ID, generation, stop, cfg, n.WorkerSpawner)
 	})
 	if err != nil {
 		return
@@ -76,6 +88,8 @@ func (n *httpServerNode) startWorker(cfg httpServerConfig) {
 }
 
 func (n *httpServerNode) stopWorker() {
+	n.generation++
+	n.listening = false
 	if n.worker != nil {
 		n.Logger.Debug("worker stopping")
 		if !n.workerStopping {
@@ -86,7 +100,10 @@ func (n *httpServerNode) stopWorker() {
 	}
 }
 
-func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node uint64, stop <-chan struct{}, cfg httpServerConfig, spawner EngineWorkerSpawner) {
+func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Workspace, node, generation uint64, stop <-chan struct{}, cfg httpServerConfig, spawner EngineWorkerSpawner) {
+	setListening := func(listening bool) {
+		w.SendInbox(pasta.InboxMessage{ReceiverNode: node, Payload: httpServerListenStatus{generation, listening}})
+	}
 	addr := net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port))
 	for {
 		select {
@@ -110,6 +127,7 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 		if err != nil {
 			logger.Debugf("listen failed on %s: %v", addr, err)
 			sendHTTPServerLog(w, node, formular.LogDebug, "listen failed: "+err.Error())
+			setListening(false)
 			if !sleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")
 				return
@@ -131,12 +149,14 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 			_ = ln.Close()
 			logger.Debugf("failed to spawn server worker: %v", err)
 			sendHTTPServerLog(w, node, formular.LogWarn, "server failed: "+err.Error())
+			setListening(false)
 			if !sleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")
 				return
 			}
 			continue
 		}
+		setListening(true)
 		logger.Debugf("listening on %s", addr)
 		sendHTTPServerLog(w, node, formular.LogInfo, "listening on "+addr)
 		select {
@@ -154,6 +174,7 @@ func runHTTPServerWorker(ctx context.Context, logger pasta.Logger, w *pasta.Work
 				logger.Debugf("server stopped: %v", err)
 				sendHTTPServerLog(w, node, formular.LogWarn, "server stopped: "+err.Error())
 			}
+			setListening(false)
 			if !sleepOrStopped(stop, time.Second) {
 				logger.Debug("worker stopped")
 				return

@@ -64,7 +64,7 @@ func TestYggdrasilTorPeersExample(t *testing.T) {
 			t.Fatalf("%s is missing link %q", link.node, link.target)
 		}
 	}
-	if got := node("Yggdrasil Address", "provider"); got != "yggdrasil" {
+	if got := node("Yggdrasil Address", "provider"); got != "auto" {
 		t.Fatalf("FetchAddr provider = %q", got)
 	}
 	if got := node("Yggdrasil", "networks"); got != "onion=*.onion" {
@@ -109,7 +109,7 @@ func TestYggdrasilTorPeersExample(t *testing.T) {
 		t.Fatal("FetchAddr node missing")
 	}
 	e.SubscribeMenus(addressID)
-	if item, ok := e.MenuItem(addressID, "check", "provider"); !ok || item.Value != "yggdrasil" {
+	if item, ok := e.MenuItem(addressID, "check", "provider"); !ok || item.Value != "auto" {
 		t.Fatalf("runtime FetchAddr provider = %#v", item)
 	}
 }

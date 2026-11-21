@@ -240,7 +240,7 @@ assert_fetch_success "2001:db8::55" "" "" 0 0
 
 # Invalid provider names normalize to the default provider.
 set_fetch_field provider not-a-provider
-[[ "$(menu_value check provider)" == "ifconfig.co" ]] \
+[[ "$(menu_value check provider)" == "auto" ]] \
 	|| fail "FetchAddr did not normalize an invalid provider"
 
 set_mode status_503

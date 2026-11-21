@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -72,7 +73,7 @@ func (c SnifferClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (
 			slotPortName,
 			func(name string) (int, bool) { return slotPortFromName(name, snifferMaxSlots) },
 		),
-		backends: map[int]NetworkCloser{},
+		backends: map[int]links.NetworkPayload{},
 	}, nil
 }
 
@@ -93,7 +94,7 @@ type snifferNode struct {
 	formError string
 	ready     bool
 
-	backends map[int]NetworkCloser
+	backends map[int]links.NetworkPayload
 	outputs  snifferOutputCache
 
 	// dnsCacheStorageName optionally selects a storage.DnsCacheManager storage whose
@@ -106,7 +107,7 @@ type snifferNode struct {
 func (n *snifferNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, isPlaceholderReplacement, _, isRestored bool) error {
 	n.InitBaseNode(w, logger, id)
 	if n.backends == nil {
-		n.backends = map[int]NetworkCloser{}
+		n.backends = map[int]links.NetworkPayload{}
 	}
 	if n.slots.Max() == 0 {
 		n.slots = newSlotPorts(
@@ -233,13 +234,19 @@ func (n *snifferNode) OnEvent(event pasta.Event, linkType string, _ []string, re
 	if slot == 0 || receiverPortDirection != "right" || linkType != TypeNetwork {
 		return nil
 	}
-	next, changed := acceptNetworkPayload(event, n.backends[slot])
-	if !changed {
+	current := n.backends[slot]
+	next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, current)
+	if change == links.NetworkUnchanged {
 		return nil
 	}
-	BindNetworkResource(n.W, n.ID, event.Link, next)
-	n.backends[slot] = next
-	n.outputs.InvalidateAllLocked(n.W, n.ID)
+	if change == links.NetworkReplaced {
+		n.outputs.InvalidateAllLocked(n.W, n.ID)
+	}
+	if next.Network == nil {
+		delete(n.backends, slot)
+	} else {
+		n.backends[slot] = next
+	}
 	if n.ready {
 		n.sendAll()
 	}
@@ -424,6 +431,11 @@ func (n *snifferNode) requestSlots() {
 }
 
 func (n *snifferNode) sendAll() {
+	metadata := make([]links.NetworkMetadata, 0, len(n.backends))
+	for _, slot := range n.neededSlots() {
+		metadata = append(metadata, n.backends[slot].Metadata)
+	}
+	n.outputs.metadata = links.MergeNetworkMetadata(metadata...)
 	BroadcastNetworkPort(n.W, n.ID, n.out, func(link uint64) {
 		n.sendOutputToLink(link)
 	})
@@ -473,8 +485,8 @@ func (n *snifferNode) snifferOutputs() []gonnect.Network {
 	}
 	outputs := make([]gonnect.Network, maxSlot)
 	for slot, backend := range n.backends {
-		if slot >= 1 && slot <= maxSlot && NetworkIsReady(backend) {
-			outputs[slot-1] = backend
+		if slot >= 1 && slot <= maxSlot && NetworkIsReady(backend.Network) {
+			outputs[slot-1] = backend.Network
 		}
 	}
 	return outputs
@@ -506,7 +518,7 @@ func (n *snifferNode) missingSlots() []int {
 	needed := n.neededSlots()
 	missing := make([]int, 0, len(needed))
 	for _, slot := range needed {
-		if !NetworkIsReady(n.backends[slot]) {
+		if !NetworkIsReady(n.backends[slot].Network) {
 			missing = append(missing, slot)
 		}
 	}
@@ -517,7 +529,7 @@ func (n *snifferNode) detachSlot(slot int) {
 	if slot < 1 || slot > snifferMaxSlots {
 		return
 	}
-	if old := n.backends[slot]; old != nil {
+	if old := n.backends[slot].Network; old != nil {
 		_ = closeNetwork(old)
 		delete(n.backends, slot)
 		n.outputs.InvalidateAllLocked(n.W, n.ID)
@@ -585,7 +597,8 @@ type snifferOutputEntry struct {
 }
 
 type snifferOutputCache struct {
-	entries map[uint64]snifferOutputEntry
+	metadata links.NetworkMetadata
+	entries  map[uint64]snifferOutputEntry
 }
 
 func (c *snifferOutputCache) SendLocked(w *pasta.Workspace, node, link uint64, build func() NetworkCloser) bool {
@@ -597,7 +610,7 @@ func (c *snifferOutputCache) SendLocked(w *pasta.Workspace, node, link uint64, b
 	}
 	if c.entries != nil {
 		if entry, ok := c.entries[link]; ok && NetworkIsReady(entry.output) {
-			w.EmitEventLocked(node, link, NetworkPayload{Network: entry.output})
+			w.EmitEventLocked(node, link, NetworkPayload{Network: entry.output, Metadata: c.metadata.Clone()})
 			return true
 		}
 	}
@@ -626,7 +639,7 @@ func (c *snifferOutputCache) emitLocked(w *pasta.Workspace, node, link uint64, b
 		c.entries = map[uint64]snifferOutputEntry{}
 	}
 	c.entries[link] = snifferOutputEntry{output: output}
-	w.EmitEventLocked(node, link, NetworkPayload{Network: output})
+	w.EmitEventLocked(node, link, NetworkPayload{Network: output, Metadata: c.metadata.Clone()})
 	return true
 }
 

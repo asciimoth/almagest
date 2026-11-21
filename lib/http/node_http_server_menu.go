@@ -24,7 +24,7 @@ func (n *httpServerNode) requestListenPort() {
 }
 
 func (n *httpServerNode) updateLabel() error {
-	return n.SetLabel(net.JoinHostPort(n.host, strconv.Itoa(n.port)))
+	return n.SetLabel(net.JoinHostPort(n.metadata.ListenHost(n.host, n.listenHost), strconv.Itoa(n.port)))
 }
 
 func (n *httpServerNode) sendMenuSnapshot() {

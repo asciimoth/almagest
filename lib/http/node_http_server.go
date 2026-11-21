@@ -1,6 +1,7 @@
 package httpnodes
 
 import (
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
@@ -10,7 +11,7 @@ import (
 const (
 	NodeTypeHTTPServer = "almagest/HttpServer"
 
-	DefaultHTTPServerHost     = "127.0.0.1"
+	DefaultHTTPServerHost     = "0.0.0.0"
 	DefaultHTTPServerPort     = 8080
 	DefaultHTTPServerResponse = "Debug http server response"
 )
@@ -49,10 +50,14 @@ type httpServerNode struct {
 	hostp uint64
 	portp uint64
 
-	host     string
-	port     int
-	response string
-	network  NetworkCloser
+	host       string
+	port       int
+	response   string
+	network    NetworkCloser
+	metadata   links.NetworkMetadata
+	listenHost string
+	listening  bool
+	generation uint64
 
 	worker         *httpServerWorker
 	workerStopping bool
@@ -147,6 +152,8 @@ func (n *httpServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error
 	switch port {
 	case n.netp:
 		n.network = nil
+		n.metadata = links.NetworkMetadata{}
+		n.listenHost = ""
 		n.restartWorker()
 
 	case n.in, n.hostp, n.portp:
@@ -158,12 +165,18 @@ func (n *httpServerNode) OnLinkRemoved(_ uint64, port uint64, _, _ string) error
 
 func (n *httpServerNode) OnEvent(event pasta.Event, linkType string, _ []string, receiverPortDirection string) error {
 	if event.ReceiverPort == n.netp && receiverPortDirection == "right" && linkType == TypeNetwork {
-		next, changed := AcceptNetworkPayload(n.W, n.ID, event, n.network)
-		if !changed {
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, links.NetworkPayload{Network: n.network, Metadata: n.metadata})
+		if change == links.NetworkUnchanged {
 			return nil
 		}
-		n.network = next
-		n.restartWorker()
+		n.network, n.metadata = next.Network, next.Metadata
+		previous := ""
+		if n.listening {
+			previous = n.listenHost
+		}
+		if change == links.NetworkReplaced || n.metadata.ListenHost(n.host, previous) != n.listenHost {
+			n.restartWorker()
+		}
 		return nil
 	}
 
@@ -197,6 +210,13 @@ func (n *httpServerNode) OnInbox(message pasta.InboxMessage) error {
 	case httpServerLog:
 		n.appendLog(payload.level, payload.text)
 		n.sendLogsBlock()
+	case httpServerListenStatus:
+		if payload.generation == n.generation {
+			n.listening = payload.listening
+			if !n.listening && n.metadata.ListenHost(n.host, "") != n.listenHost {
+				n.restartWorker()
+			}
+		}
 	case httpServerStart:
 		if payload.previous != nil && payload.previous == n.worker {
 			n.worker = nil
