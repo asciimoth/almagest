@@ -1,0 +1,11 @@
+{
+	"nodes": {
+		"Mapping": {
+			"Class": "almagest/PortMapping",
+			"listenPort": 18141,
+			"targetPort": 18142,
+			"Links": ["Network -> [Carrier] Network"],
+		},
+		"Carrier": {"Class": "almagest/OutNetwork"},
+	},
+}

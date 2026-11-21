@@ -10,6 +10,7 @@ import (
 func Classes(runtime nodekit.Runtime) []pasta.NodeClass {
 	return []pasta.NodeClass{
 		OutNetworkClass{Runtime: runtime},
+		PortMappingClass{Runtime: runtime},
 		MockNetworkClass{},
 		NetworkFirewallClass{},
 		NetworkRouterClass{Runtime: runtime},

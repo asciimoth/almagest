@@ -72,6 +72,7 @@ func TestServersReselectHintDuringBindRetry(t *testing.T) {
 		class, listenPort, address string
 	}{
 		{"almagest/HttpServer", "Network", "127.0.0.1:8080"},
+		{"almagest/PortMapping", "Network", "127.0.0.1:7000"},
 		{"almagest/UDPPingServer", "Network", "127.0.0.1:9099"},
 		{"almagest/DnsServer", "Network", "127.0.0.1:5353"},
 		{"almagest/SocksServer", "listen", "127.0.0.1:1080"},
@@ -80,6 +81,11 @@ func TestServersReselectHintDuringBindRetry(t *testing.T) {
 		t.Run(tc.class, func(t *testing.T) {
 			t.Parallel()
 			serverConfig := map[string]any{"Class": tc.class}
+			if tc.class == "almagest/PortMapping" {
+				serverConfig["protocol"] = "udp"
+				serverConfig["listenPort"] = 7000
+				serverConfig["targetPort"] = 7001
+			}
 			if tc.class == "almagest/ShadowsocksServer" {
 				serverConfig["Links"] = []string{"proxy -> [source] Network"}
 				serverConfig["password"] = "test"

@@ -23,6 +23,7 @@
   "almagest/NetworkRouter": "Network router",
   "almagest/OutDns": "System outbound DNS",
   "almagest/OutNetwork": "System outbound network",
+  "almagest/PortMapping": "Port mapping",
   "almagest/Remapper": "Network remapper",
   "almagest/ShadowsocksClient": "Shadowsocks client",
   "almagest/ShadowsocksServer": "Shadowsocks server",
