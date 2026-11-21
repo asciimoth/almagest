@@ -170,6 +170,16 @@ path. Add [HttpClient](@docs/node/almagest/HttpClient) and
 [HttpServer](@docs/node/almagest/HttpServer) to test the topology and traffic
 path. These HTTP nodes are diagnostic tools, not application services.
 
+[NetCheck](@docs/node/almagest/NetCheck) also checks a connection through a
+Network link. Connect it to the path you want to test and select **Check** to
+measure HTTP latency, download speed, and upload speed. Its report includes
+results from several locations and any failed attempts. The default checks need
+access to external test servers.
+
+Run only one NetCheck at a time, even when nodes use different upstream Network
+links. Checks can share the same internet connection or other network resources
+and affect each other's latency and speed measurements.
+
 ## DNS
 
 A DNS link gives connected nodes a DNS question-and-answer service. It is

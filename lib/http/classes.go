@@ -10,6 +10,7 @@ import (
 func Classes(runtime nodekit.Runtime) []pasta.NodeClass {
 	return []pasta.NodeClass{
 		FetchAddrClass{Runtime: runtime},
+		NetCheckClass{Runtime: runtime},
 		HTTPClientClass{Runtime: runtime},
 		HTTPServerClass{Runtime: runtime},
 	}

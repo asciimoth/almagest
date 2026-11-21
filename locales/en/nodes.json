@@ -18,6 +18,7 @@
   "almagest/LocalProxy": "Local proxy",
   "almagest/MeshNames": "MeshNames DNS",
   "almagest/MockNetwork": "Virtual network mock",
+  "almagest/NetCheck": "Network check",
   "almagest/NetworkFirewall": "Network firewall",
   "almagest/NetworkRouter": "Network router",
   "almagest/OutDns": "System outbound DNS",

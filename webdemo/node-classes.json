@@ -17,6 +17,7 @@
     "almagest/HttpServer",
     "almagest/LocalProxy",
     "almagest/MockNetwork",
+    "almagest/NetCheck",
     "almagest/NetworkFirewall",
     "almagest/NetworkRouter",
     "almagest/OutNetwork",
@@ -576,6 +577,18 @@
       "initial_ports": [
         {
           "direction": "left",
+          "name": "Network",
+          "types": [
+            "almagest/network"
+          ]
+        }
+      ]
+    },
+    "almagest/NetCheck": {
+      "primary_type": "almagest/network",
+      "initial_ports": [
+        {
+          "direction": "right",
           "name": "Network",
           "types": [
             "almagest/network"

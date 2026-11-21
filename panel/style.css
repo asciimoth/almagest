@@ -1758,6 +1758,12 @@ h1 {
   padding: 9px 10px;
 }
 
+[data-node-class="almagest/NetCheck"] #node-menu [data-field-id="report"] textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 #node-menu .formular-array {
   padding: 7px 8px;
 }

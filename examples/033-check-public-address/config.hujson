@@ -5,23 +5,32 @@
 // The schedule does not run on startup. Use Check on Public Address for an
 // immediate request, and inspect its outputs before you connect a VPN or Tor
 // Network instead.
+// Use Check on Network Check to measure HTTP latency and download/upload speed
+// through the same Network. It runs only on demand, not from the timer.
+// Run only one NetCheck at a time, even on different upstream Network links.
+// Parallel checks can share network resources and affect each other's results.
 {
 	"nodes": {
 		"One Minute Timer": {
 			"Class":       "almagest/TimeTrigger",
-			"Pos":         "{\"x\":30,\"y\":180}",
+			"Pos":         "{\"x\":30,\"y\":330}",
 			"Links":       ["Trigger -> [Public Address] Check"],
 			"interval":    "1m",
 			"mode":        "interval",
 		},
 		"Public Address": {
 			"Class":    "almagest/FetchAddr",
-			"Pos":      "{\"x\":300,\"y\":180}",
+			"Pos":      "{\"x\":340,\"y\":330}",
 			"Links":    ["Network -> [Outbound Network] Network"],
+		},
+		"Network Check": {
+			"Class": "almagest/NetCheck",
+			"Pos":   "{\"x\":340,\"y\":130}",
+			"Links": ["Network -> [Outbound Network] Network"],
 		},
 		"Outbound Network": {
 			"Class": "almagest/OutNetwork",
-			"Pos":   "{\"x\":570,\"y\":180}",
+			"Pos":   "{\"x\":730,\"y\":230}",
 		},
 	},
 }

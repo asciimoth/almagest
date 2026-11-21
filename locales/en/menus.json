@@ -577,6 +577,36 @@
       }
     }
   },
+  "almagest/NetCheck": {
+    "blocks": {
+      "check": {
+        "items": {
+          "configuration": {
+            "label": "Test configuration (JSON)"
+          },
+          "connectionTimeoutSeconds": {
+            "label": "Connection timeout (seconds)"
+          },
+          "check": {
+            "label": "Check"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "current": {
+            "label": "Current test"
+          },
+          "progress": {
+            "label": "Total progress"
+          },
+          "report": {
+            "label": "Report"
+          }
+        }
+      }
+    }
+  },
   "almagest/NetworkFirewall": {
     "blocks": {
       "config": {

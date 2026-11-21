@@ -1,5 +1,5 @@
 {
   "format": 1,
   "name": "Check the public address on a schedule",
-  "comment": "Check the public address now or repeat the check every minute through a selected Network path."
+  "comment": "Check the public address now or every minute through a selected Network path. Use NetCheck to measure HTTP latency and download/upload speed on demand."
 }

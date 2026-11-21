@@ -141,6 +141,10 @@
                Guid="1C6593CB-E5BF-52B0-A373-13880B84B360" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_3ef70a0e0e76dc27d739c390" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\MockNetwork.md" KeyPath="yes" />
     </Component>
+    <Component Id="Locales_d66ef03895fa758c90b253f7" Directory="LOCALESFOLDER"
+               Guid="B8AD9F07-D7A5-55D1-BEDC-2608E64A690F" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_d66ef03895fa758c90b253f7" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\NetCheck.md" KeyPath="yes" />
+    </Component>
     <Component Id="Locales_422118356d776f197f7eb1f9" Directory="LOCALESFOLDER"
                Guid="36511F7D-84A4-528D-BE37-6145676BCFBD" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_422118356d776f197f7eb1f9" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\NetworkFirewall.md" KeyPath="yes" />
@@ -904,6 +908,7 @@
       <ComponentRef Id="Locales_c39655b1786ebdf11b901921" />
       <ComponentRef Id="Locales_eed4b6faae79674f1064c9bb" />
       <ComponentRef Id="Locales_3ef70a0e0e76dc27d739c390" />
+      <ComponentRef Id="Locales_d66ef03895fa758c90b253f7" />
       <ComponentRef Id="Locales_422118356d776f197f7eb1f9" />
       <ComponentRef Id="Locales_bd8da52cc97cac5618e8ce73" />
       <ComponentRef Id="Locales_e1944b8399d4c6603b14ad11" />
