@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/gonnect/dns"
 )
 
@@ -21,22 +22,34 @@ type dnsProvider struct {
 	once   sync.Once
 	wg     sync.WaitGroup
 
-	handle dnsRequestHandler
+	handle  dnsRequestHandler
+	spawner gonnect.Spawner
 
 	mu     sync.Mutex
 	closed bool
 }
 
 func newDNSProvider(handle dnsRequestHandler) *dnsProvider {
+	return newDNSProviderWithSpawner(nil, handle)
+}
+
+func newDNSProviderWithSpawner(spawner gonnect.Spawner, handle dnsRequestHandler) *dnsProvider {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &dnsProvider{
-		ch:     make(chan dns.Request),
-		ctx:    ctx,
-		cancel: cancel,
-		done:   make(chan struct{}),
-		handle: handle,
+		ch:      make(chan dns.Request),
+		ctx:     ctx,
+		cancel:  cancel,
+		done:    make(chan struct{}),
+		handle:  handle,
+		spawner: spawner,
 	}
-	go p.run()
+	if spawner == nil {
+		go p.run()
+	} else if _, err := spawner.Spawn(p.run, "dns.provider.loop"); err != nil {
+		p.closed = true
+		cancel()
+		close(p.done)
+	}
 	return p
 }
 
@@ -65,11 +78,12 @@ func (p *dnsProvider) run() {
 	for {
 		select {
 		case req := <-p.ch:
-			p.wg.Add(1)
-			go func() {
-				defer p.wg.Done()
-				p.handle(p.ctx, req)
-			}()
+			work := func() { p.handle(p.ctx, req) }
+			if p.spawner == nil {
+				p.wg.Go(work)
+			} else if _, err := p.spawner.SpawnWg(work, &p.wg, "dns.provider.request"); err != nil {
+				sendDNSResponse(req, nil, err)
+			}
 		case <-p.ctx.Done():
 			return
 		}

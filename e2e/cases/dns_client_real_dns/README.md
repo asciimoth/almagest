@@ -17,3 +17,9 @@ The daemon graph contains two `DnsClient` nodes:
 
 The test drives the existing interactive `almagest/DnsQuery` query nodes through
 the admin API and asserts successful DNS answers from both upstream transports.
+
+The test switches the TLS client to two local DoH servers. Unbound serves a
+static answer at `/dns-query`. PowerDNS dnsdist forwards queries from `/custom`
+to dnsmasq. The two servers return different addresses for the same name. The
+test also checks fallback to UDP after an HTTP error. It removes and restores
+each client link, then restarts the daemon and checks the saved endpoint.

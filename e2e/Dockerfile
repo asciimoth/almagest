@@ -165,6 +165,7 @@ ARG E2E_SYSTEM_FLAVOR=direct
 ARG E2E_SOCKS_COMPAT=0
 ARG E2E_OBFS4_COMPAT=0
 ARG E2E_SHADOWSOCKS_COMPAT=0
+ARG E2E_DOH_COMPAT=0
 ARG E2E_PACKET_ANALYZER=0
 ARG E2E_TOR_PRIVATE=0
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -173,6 +174,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 		|| [ "$E2E_OBFS4_COMPAT" = "1" ] \
 		|| [ "$E2E_SOCKS_COMPAT" = "1" ] \
 		|| [ "$E2E_SHADOWSOCKS_COMPAT" = "1" ] \
+		|| [ "$E2E_DOH_COMPAT" = "1" ] \
 		|| [ "$E2E_PACKET_ANALYZER" = "1" ] \
 		|| [ "$E2E_TOR_PRIVATE" = "1" ]; then \
 		apt-get update; \
@@ -185,6 +187,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	fi \
 	&& if [ "$E2E_SHADOWSOCKS_COMPAT" = "1" ]; then \
 		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends shadowsocks-libev; \
+	fi \
+	&& if [ "$E2E_DOH_COMPAT" = "1" ]; then \
+		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dnsdist unbound; \
 	fi \
 	&& if [ "$E2E_PACKET_ANALYZER" = "1" ]; then \
 		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tcpdump tshark; \

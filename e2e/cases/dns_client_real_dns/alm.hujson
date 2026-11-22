@@ -9,6 +9,7 @@
 		},
 	},
 	"nodes": {
+		"Isolated Network": {"Class": "almagest/MockNetwork"},
 		"OutNetwork": {
 			"Class": "almagest/OutNetwork",
 			"Pos": "{\"x\":720,\"y\":420}",

@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	// NodeTypeDNSClient is the node class name for a DNS transport
-	// client backed by gonnect/dns.Client.
+	// NodeTypeDNSClient is the node class name for the upstream DNS client.
 	NodeTypeDNSClient = "almagest/DnsClient"
 
 	DNSClientConfigBlockID = "config"
@@ -61,6 +60,11 @@ func defaultDNSClientFactory(
 	tlsConfig *tls.Config,
 	servers ...string,
 ) dns.Interface {
+	for _, server := range servers {
+		if isDoHServer(server) {
+			return newDoHTransportClient(dial, bootstrap, spawner, options, tlsConfig, servers)
+		}
+	}
 	client := dns.NewClientWithOptions(dial, bootstrap, spawner, options, servers...)
 	client.TLSConfig = nodekit.CloneTLSClientConfig(tlsConfig)
 	return client
@@ -153,7 +157,7 @@ func (c dnsClientConfig) copy() dnsClientConfig {
 	}
 }
 
-// dnsClientNode owns one gonnect/dns.Client for the current Network,
+// dnsClientNode owns the DNS transport client for the current Network,
 // optional bootstrap DNS, and normalized server list. Every material input or
 // config change closes emitted wrappers and the old client before publishing
 // detached wrappers around the new client to existing consumers.
@@ -621,6 +625,10 @@ func validateDNSClientServerURL(server string) error {
 		return err
 	}
 	switch u.Scheme {
+	case "https":
+		if err := validateDoHAddress(u); err != nil {
+			return err
+		}
 	case "udp", "tcp", "dot":
 	default:
 		return fmt.Errorf("unsupported DNS server scheme %q", u.Scheme)
@@ -628,7 +636,7 @@ func validateDNSClientServerURL(server string) error {
 	if u.User != nil {
 		return errors.New("server URL must not include user info")
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
+	if u.RawQuery != "" || u.Fragment != "" || (u.Scheme == "https" && (u.ForceQuery || strings.Contains(server, "#"))) {
 		return errors.New("server URL must not include query or fragment")
 	}
 	addr := u.Host

@@ -70,12 +70,20 @@ func TestDNSClientServerParsingAndValidationBranches(t *testing.T) {
 			t.Fatalf("servers = %#v", got)
 		}
 	}
-	for _, server := range []string{"", "http://host", "udp://user@host", "udp://host?q=x", "udp://host#fragment", "udp://", "udp://bad host"} {
+	for _, server := range []string{
+		"", "http://host", "udp://user@host", "udp://host?q=x", "udp://host#fragment", "udp://", "udp://bad host",
+		"https:///dns-query", "https://user@host/dns-query", "https://host/?x=y", "https://host/?",
+		"https://host/#fragment", "https://host/#", "https://host:65536/", "https://host:0/",
+		"https://2001:db8::1/", "https://[resolver.test]/",
+	} {
 		if err := validateDNSClientServerURL(server); err == nil {
 			t.Fatalf("accepted server %q", server)
 		}
 	}
-	for _, server := range []string{"udp://host:53", "tcp://host:53", "dot://host:853"} {
+	for _, server := range []string{
+		"udp://host:53", "tcp://host:53", "dot://host:853",
+		"https://dns.example/dns-query", "https://[::1]:8443/custom", "https://[2001:db8::1]/dns%23query",
+	} {
 		if err := validateDNSClientServerURL(server); err != nil {
 			t.Fatalf("rejected server %q: %v", server, err)
 		}
