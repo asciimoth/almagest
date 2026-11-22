@@ -1,0 +1,62 @@
+{
+	"Logs": {
+		"Cache": {
+			"Debug": 2048,
+			"Info": 512,
+			"Warn": 256,
+			"Error": 256,
+			"Fatal": 32,
+		},
+	},
+	"nodes": {
+		"Tor proxy": {
+			"Class": "almagest/LocalProxy",
+			"Pos": "{\"x\":220,\"y\":500}",
+			"Links": ["proxy -> [Tor] Network default"],
+			"socksHost": "127.0.0.1",
+			"socksPort": 1081,
+			"wsHost": "",
+			"wsPort": 0,
+			"wsPath": "/socks",
+			"users": [],
+			"commands": {
+				"cmdBind": true,
+				"cmdConnect": true,
+				"cmdGostMuxBind": true,
+				"cmdTorResolve": true,
+				"cmdTorResolvePtr": true,
+				"cmdUDPAssoc": true,
+			},
+		},
+		"Tor": {
+			"Class": "almagest/TorDriver",
+			"Links": ["out -> [Tor outbound] Network"],
+			"Pos": "{\"x\":440,\"y\":500}",
+			"configuration": {
+				"enabled": true,
+				"driver": {
+					"numCPUs": 2,
+					"useBridges": true,
+					"bridges": [{
+						"transport": "webtunnel",
+						"address": "[2001:db8::1]:443",
+						"fingerprint": "%BRIDGE_FINGERPRINT%",
+						"webTunnelURL": "https://bridge.invalid/private",
+						"webTunnelAddr": "127.0.0.1:18443",
+						"webTunnelVersion": "0.0.7",
+					}],
+				},
+				"networks": [
+					{
+						"name": "default",
+						"circuits": "connection",
+					},
+				],
+			},
+		},
+		"Tor outbound": {
+			"Class": "almagest/OutNetwork",
+			"Pos": "{\"x\":660,\"y\":500}",
+		},
+	},
+}

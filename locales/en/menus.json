@@ -1274,11 +1274,11 @@
           },
           "enableObfs4": {
             "label": "Enable obfs4",
-            "help": "Enable the protected obfs4 or lyrebird transport executable."
+            "help": "Use the built-in obfs4 client for bridges marked obfs4."
           },
           "bridges": {
             "label": "Bridge lines",
-            "help": "Add plain or obfs4 bridges. Enable bridge use before applying a non-empty list.",
+            "help": "Add plain, obfs4, or WebTunnel bridges. Enable bridge use before applying a non-empty list.",
             "templates": {
               "plain": {
                 "label": "Plain bridge",
@@ -1290,6 +1290,31 @@
                   "fingerprint": {
                     "label": "Fingerprint",
                     "help": "Optional 40-character relay fingerprint."
+                  }
+                }
+              },
+              "webtunnel": {
+                "label": "WebTunnel bridge",
+                "items": {
+                  "address": {
+                    "label": "Address",
+                    "help": "Numeric address and port from the bridge line, including a placeholder address."
+                  },
+                  "fingerprint": {
+                    "label": "Fingerprint",
+                    "help": "Copy the relay fingerprint if supplied."
+                  },
+                  "webTunnelURL": {
+                    "label": "Bridge URL",
+                    "help": "Copy the HTTPS url value from the WebTunnel bridge line."
+                  },
+                  "webTunnelAddr": {
+                    "label": "Server IP and port",
+                    "help": "Use the numeric addr endpoint. Required when the URL uses a hostname."
+                  },
+                  "webTunnelVersion": {
+                    "label": "Bridge version",
+                    "help": "Copy the ver value if supplied."
                   }
                 }
               },

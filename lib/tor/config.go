@@ -1,15 +1,18 @@
 package tornodes
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
-	sandbox "github.com/asciimoth/gobox"
+	"github.com/asciimoth/almagest/lib/obfs4"
 	"github.com/asciimoth/pasta/pasta"
 	tor "github.com/asciimoth/tor-driver"
 )
@@ -52,13 +55,16 @@ type TorDriverDaemonConfig struct {
 	Bridges             []TorDriverBridge `json:"bridges"`
 }
 
-// TorDriverBridge is one plain or obfs4 bridge.
+// TorDriverBridge is one plain, obfs4, or WebTunnel bridge.
 type TorDriverBridge struct {
 	Transport        string `json:"transport,omitempty"`
 	Address          string `json:"address"`
 	Fingerprint      string `json:"fingerprint,omitempty"`
 	Obfs4Certificate string `json:"obfs4Certificate,omitempty"`
 	IAT              string `json:"iat,omitempty"`
+	WebTunnelURL     string `json:"webTunnelURL,omitempty"`
+	WebTunnelAddr    string `json:"webTunnelAddr,omitempty"`
+	WebTunnelVersion string `json:"webTunnelVersion,omitempty"`
 }
 
 // TorDriverNetworkConfig creates one independently isolated client Network
@@ -130,6 +136,9 @@ func (c *TorDriverDaemonConfig) normalize() {
 		c.Bridges[i].Fingerprint = strings.TrimSpace(c.Bridges[i].Fingerprint)
 		c.Bridges[i].Obfs4Certificate = strings.TrimSpace(c.Bridges[i].Obfs4Certificate)
 		c.Bridges[i].IAT = strings.TrimSpace(c.Bridges[i].IAT)
+		c.Bridges[i].WebTunnelURL = strings.TrimSpace(c.Bridges[i].WebTunnelURL)
+		c.Bridges[i].WebTunnelAddr = strings.TrimSpace(c.Bridges[i].WebTunnelAddr)
+		c.Bridges[i].WebTunnelVersion = strings.TrimSpace(c.Bridges[i].WebTunnelVersion)
 	}
 }
 
@@ -275,8 +284,8 @@ func validateTorDriverDaemonConfig(c TorDriverDaemonConfig) error {
 		}
 	}
 	for i, bridge := range c.Bridges {
-		if !oneOf(bridge.Transport, "", "plain", "obfs4") {
-			return fmt.Errorf("bridge %d: transport must be plain or obfs4", i)
+		if !oneOf(bridge.Transport, "", "plain", "obfs4", "webtunnel") {
+			return fmt.Errorf("bridge %d: transport must be plain, obfs4, or webtunnel", i)
 		}
 		if bridge.Transport == "obfs4" && !c.EnableObfs4 {
 			return fmt.Errorf("bridge %d: obfs4 transport is not enabled", i)
@@ -300,7 +309,14 @@ func validateTorDriverDaemonConfig(c TorDriverDaemonConfig) error {
 				return fmt.Errorf("bridge %d: obfs4 requires a fingerprint and a 52-byte base64 certificate", i)
 			}
 		} else if bridge.Obfs4Certificate != "" || (bridge.IAT != "" && bridge.IAT != "disabled") {
-			return fmt.Errorf("bridge %d: plain bridges cannot use obfs4 options", i)
+			return fmt.Errorf("bridge %d: other transports cannot use obfs4 options", i)
+		}
+		if bridge.Transport == "webtunnel" {
+			if err := bridge.validateWebTunnel(); err != nil {
+				return fmt.Errorf("bridge %d: %w", i, err)
+			}
+		} else if bridge.WebTunnelURL != "" || bridge.WebTunnelAddr != "" || bridge.WebTunnelVersion != "" {
+			return fmt.Errorf("bridge %d: WebTunnel options require a webtunnel bridge", i)
 		}
 	}
 	if c.UseBridges && len(c.Bridges) == 0 {
@@ -392,23 +408,46 @@ func (c TorDriverConfig) torConfig() tor.Config {
 	out.ExitNodes = torFingerprints(d.ExitNodes)
 	out.ExcludeNodes = torFingerprints(d.ExcludeNodes)
 	out.ExcludeExitNodes = torFingerprints(d.ExcludeExitNodes)
-	if d.EnableObfs4 {
-		out.Transports = []tor.TransportConfig{{Kind: tor.Obfs4, Program: sandbox.ProgramID("obfs4")}}
-	}
+	registered := make(map[tor.Transport]bool)
 	for _, bridge := range d.Bridges {
-		item := tor.Bridge{Address: bridge.Address, Fingerprint: tor.Fingerprint(bridge.Fingerprint), Obfs4Certificate: bridge.Obfs4Certificate}
-		if bridge.Transport == "obfs4" {
-			item.Transport = tor.Obfs4
+		item := tor.Bridge{Address: bridge.Address, Fingerprint: tor.Fingerprint(bridge.Fingerprint)}
+		var method tor.TransportConfig
+		switch bridge.Transport {
+		case "obfs4":
+			method = tor.TransportConfig{Kind: "obfs4", Dial: dialObfs4Bridge}
+			mode := "0"
+			switch bridge.IAT {
+			case "enabled":
+				mode = "1"
+			case "paranoid":
+				mode = "2"
+			}
+			// Older configurations accept padded and noncanonical base64.
+			// Validation checked the certificate length before this conversion.
+			cert, _ := base64.RawStdEncoding.DecodeString(strings.TrimRight(bridge.Obfs4Certificate, "="))
+			item.Args = map[string]string{"cert": base64.RawStdEncoding.EncodeToString(cert), "iat-mode": mode}
+		case "webtunnel":
+			method = tor.TransportConfig{Kind: "webtunnel", Program: "webtunnel"}
+			item.Args = bridge.webTunnelArgs()
 		}
-		switch bridge.IAT {
-		case "enabled":
-			item.IAT = tor.IATEnabled
-		case "paranoid":
-			item.IAT = tor.IATParanoid
+		item.Transport = method.Kind
+		if method.Kind != tor.Plain && !registered[method.Kind] {
+			out.Transports = append(out.Transports, method)
+			registered[method.Kind] = true
 		}
 		out.Bridges = append(out.Bridges, item)
 	}
 	return out
+}
+
+func dialObfs4Bridge(ctx context.Context, address string, args map[string]string, outbound tor.OutboundDial) (net.Conn, error) {
+	mode, err := strconv.Atoi(args["iat-mode"])
+	if err != nil {
+		return nil, fmt.Errorf("invalid obfs4 iat-mode: %w", err)
+	}
+	return obfs4.DialClient(ctx, args["cert"], mode, func() (net.Conn, error) {
+		return outbound(ctx, "tcp", address)
+	})
 }
 
 func torFingerprints(values []string) []tor.Fingerprint {

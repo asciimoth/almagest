@@ -31,8 +31,8 @@ github.com/asciimoth/putback v0.3.0 h1:NKyX1K2yR/pHt9ov7BifA7qd8oMSOhsit4hMf694e
 github.com/asciimoth/putback v0.3.0/go.mod h1:K4u9GV2oQVToze+iKSA/e2V26lusyirYqBZuOZnw2YA=
 github.com/asciimoth/socksgo v0.5.1 h1:VZDBeayD0l6W5752jwuraYAdp4TDW0Y9keTOYI/2NZM=
 github.com/asciimoth/socksgo v0.5.1/go.mod h1:Jatp5TOpkCdF/ZtXh9xiQVSvZBGCaCCNoJSoenGLiBc=
-github.com/asciimoth/tor-driver v0.2.0 h1:aBoFwfEjPkAcOcu4LAXYFrMIw0+8uqZdwBlN57raIgQ=
-github.com/asciimoth/tor-driver v0.2.0/go.mod h1:ZW894PHkfK/dxtch82qRIYEoMTHLfn3xXFvXfPT7jYo=
+github.com/asciimoth/tor-driver v0.3.0 h1:0Zt2YWZgMdid1Tt6kavGiYt1mo2UKEVrxYtGeh01JUI=
+github.com/asciimoth/tor-driver v0.3.0/go.mod h1:3lTETyWCXPKF5XPV95bv55GuxsGB6EmktZj/9YlL3Cw=
 github.com/asciimoth/tuntap v0.4.4 h1:VQAj5lGXWNx0/o3aNo+VHumgiNXFG+6TbFKt7ftvwvQ=
 github.com/asciimoth/tuntap v0.4.4/go.mod h1:Z6/lyE2VRrcjgV6bOi5YPr/tNnqzMxu21CcL6iO/iuA=
 github.com/asciimoth/wgo v0.7.15 h1:0mwfzMdNtSBqiu25N5eZdbqYiw5dDPCoXQHuGiS1aKw=

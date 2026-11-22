@@ -105,10 +105,25 @@ bridges. A bridge address must be a numeric IP address and a nonzero port.
 Optional relay fingerprints contain exactly 40 hexadecimal characters.
 
 For an obfs4 bridge, also enable **Enable obfs4** and supply its fingerprint,
-certificate, and inter-arrival timing setting. Host env must provide the
-optional [obfs4](https://tb-manual.torproject.org/circumvention/) program. A
-missing obfs4 program does not prevent normal Tor or plain bridges from working,
-but an obfs4 configuration cannot start without it.
+certificate, and inter-arrival timing setting. TorDriver uses its built-in obfs4
+client for each bridge marked **obfs4**. Each bridge uses its own certificate
+and timing setting.
+
+For a **WebTunnel bridge**, enter the numeric **Address** and optional relay
+**Fingerprint** from the bridge line. The address can be a placeholder. Copy
+`url` into **Bridge URL** and `ver` into **Bridge version** if present. Use the
+HTTPS URL as supplied, including its path.
+
+**Server IP and port** selects the TCP endpoint for the HTTPS connection. Copy
+the numeric `addr` value if present. If the URL contains a hostname and the line
+omits `addr`, obtain the numeric endpoint for that host and enter it here.
+TorDriver's outbound proxy accepts numeric destinations. Keep the hostname in
+**Bridge URL** for TLS certificate verification. An IP-literal URL can supply
+its own endpoint.
+
+WebTunnel uses the protected program ID `webtunnel`. Ask the administrator to
+map this ID to a WebTunnel-capable Lyrebird executable and permit it in the Tor
+sandbox. Automatic Tor discovery alone does not grant this permission.
 
 The policy section also controls bandwidth, padding, reachable relay ports,
 pending circuits, CPU count, and relay selection. Set **Bandwidth rate** and
@@ -129,16 +144,15 @@ reconnect that Network.
 
 TorDriver cannot select an executable, pass arbitrary command-line arguments,
 run shell commands, or add raw Tor configuration. It requests a fixed Tor
-program from the daemon's protected sandbox configuration. obfs4 uses a separate
-fixed program permission. The administrator controls the executable, fixed
-arguments, storage, resource limits, identity, and operating system isolation.
+program from the daemon's protected sandbox configuration. The administrator
+controls the executable, fixed arguments, storage, resource limits, identity,
+and operating system isolation.
 
 Automatic system-program discovery is off by default. An administrator can
 enable it in the protected daemon configuration or with
-`--discover-system-programs`. It searches for Tor and, when available,
-`lyrebird` or `obfs4proxy`. Explicit protected program configuration takes
-priority. If Tor is missing or its protected profile is invalid, the daemon
-continues to run and TorDriver reports the error.
+`--discover-system-programs`. It searches for Tor. Explicit protected program
+configuration takes priority. If Tor is missing or its protected profile is
+invalid, the daemon continues to run and TorDriver reports the error.
 
 On supported Linux systems, automatic `auto` and `strict` profiles can use the
 full Linux process boundary. On Windows, they use a restricted token and Job

@@ -7,49 +7,16 @@ source /e2e/lib/common.sh
 # contract visible when shellcheck checks the case without following imports.
 daemon_pid=""
 
-export ALMAGEST_E2E_TIMEOUT=120
-export CHUTNEY_DATA_DIR=/tmp/chutney
-export CHUTNEY_DISABLE_IPV6=1
-export CHUTNEY_DNS_CONF=/dev/null
-export CHUTNEY_PATH=/opt/chutney
-export CHUTNEY_START_TIME=300
-export CHUTNEY_TOR=/usr/bin/tor
-export CHUTNEY_TOR_GENCERT=/usr/bin/tor-gencert
-export CHUTNEY_TOR_SANDBOX=0
-export PATH="/opt/chutney-venv/bin:$PATH"
-
-chutney=/opt/chutney/chutney
-network=/e2e/cases/tor_driver_private/network.py
-network_started=0
+# shellcheck disable=SC1091 # The case image supplies this helper.
+source /e2e/lib/private_tor.sh
 target_pid=""
-
-run_chutney() {
-	setpriv --reuid 1000 --regid 1000 --clear-groups -- \
-		env \
-		CHUTNEY_DATA_DIR="$CHUTNEY_DATA_DIR" \
-		CHUTNEY_DISABLE_IPV6="$CHUTNEY_DISABLE_IPV6" \
-		CHUTNEY_DNS_CONF="$CHUTNEY_DNS_CONF" \
-		CHUTNEY_PATH="$CHUTNEY_PATH" \
-		CHUTNEY_START_TIME="$CHUTNEY_START_TIME" \
-		CHUTNEY_TOR="$CHUTNEY_TOR" \
-		CHUTNEY_TOR_GENCERT="$CHUTNEY_TOR_GENCERT" \
-		CHUTNEY_TOR_SANDBOX="$CHUTNEY_TOR_SANDBOX" \
-		"$chutney" "$@"
-}
-
-show_chutney_logs() {
-	find -L "$CHUTNEY_DATA_DIR/nodes" -name notice.log -type f \
-		-print -exec tail -n 80 {} \; 2>/dev/null || true
-}
 
 cleanup() {
 	local status="$?"
 	trap - EXIT INT TERM
 	stop_static_http_target "$target_pid"
 	stop_daemon
-	if ((network_started)); then
-		run_chutney stop >/dev/null 2>&1 || true
-	fi
+	stop_private_tor_network
 	if ((status != 0)); then
 		show_chutney_logs
 	fi
@@ -58,74 +25,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-rm -rf "$CHUTNEY_DATA_DIR"
-install -d -o 1000 -g 1000 -m 700 "$CHUTNEY_DATA_DIR"
-run_chutney init --net-from-script-path "$network"
-run_chutney configure
-run_chutney start --launch-phase 1
-network_started=1
-if ! run_chutney wait_for_bootstrap --launch-phase 1; then
-	show_chutney_logs
-	fail "private Tor relays did not bootstrap"
-fi
-
-client_torrc=""
-for torrc in "$CHUTNEY_DATA_DIR"/nodes/*/torrc; do
-	if grep -q '^SocksPort 127\.0\.0\.1:' "$torrc"; then
-		client_torrc="$torrc"
-		break
-	fi
-done
-[[ -n "$client_torrc" ]] || fail "Chutney did not generate a client template"
-
-private_torrc=/tmp/almagest-private-torrc
-awk '
-	$1 == "TestingTorNetwork" ||
-	$1 == "AddressDisableIPv6" ||
-	$1 == "UseMicrodescriptors" ||
-	$1 == "DirAuthority" ||
-	$1 == "AlternateDirAuthority" ||
-	$1 == "AlternateBridgeAuthority"
-' "$client_torrc" >"$private_torrc"
-chmod 0644 "$private_torrc"
-python3 - "$private_torrc" protected_alm.hujson <<'PY'
-import json
-import os
-import pathlib
-import re
-import subprocess
-import sys
-
-arguments = []
-for raw in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
-    key, value = raw.split(maxsplit=1)
-    arguments.extend(({"Literal": "--" + key}, {"Literal": value}))
-argument_replacement = ",\n".join("\t\t\t\t\t" + json.dumps(item) for item in arguments)
-
-libraries = []
-output = subprocess.run(["ldd", "/usr/bin/tor"], check=True, capture_output=True, text=True).stdout
-for raw in output.splitlines():
-    match = re.match(r"\s*\S+\s+=>\s+(/\S+)", raw)
-    if match is None:
-        match = re.match(r"\s*(/\S+)\s+\(", raw)
-    if match is None:
-        continue
-    target = match.group(1)
-    libraries.append({"Source": os.path.realpath(target), "Target": target, "Executable": True})
-library_replacement = ",\n".join("\t\t\t\t\t" + json.dumps(item) for item in libraries)
-
-path = pathlib.Path(sys.argv[2])
-text = path.read_text(encoding="utf-8")
-replacements = {
-    "\t\t\t\t\t// %E2E_TOR_ARGUMENTS%": argument_replacement,
-    "\t\t\t\t\t// %E2E_TOR_READ_ONLY%": library_replacement,
-}
-for marker, replacement in replacements.items():
-    if text.count(marker) != 1:
-        raise SystemExit(f"Tor policy marker is missing or duplicated: {marker.strip()}")
-    text = text.replace(marker, replacement)
-path.write_text(text, encoding="utf-8")
-PY
+start_private_tor_network /e2e/cases/tor_driver_private/network.py
 
 target_body="TorDriver private Tor response"
 target_log=/tmp/e2e-tor-private-target.log
@@ -165,7 +65,7 @@ sandbox_tor_replaced() {
 request_through_tor() {
 	curl --fail --silent --show-error \
 		--connect-timeout 3 --max-time 10 \
-		--socks5-hostname 127.0.0.1:1081 \
+		--noproxy '' --socks5-hostname 127.0.0.1:1081 \
 		http://127.0.0.1:18092/private-tor \
 		--output /tmp/e2e-tor-private-body.txt \
 		&& [[ "$(cat /tmp/e2e-tor-private-body.txt)" == "$target_body" ]]
@@ -189,6 +89,7 @@ PY
 
 	log "qualifying TorDriver with sandbox=$ALMAGEST_E2E_SANDBOX_MODE"
 	start_daemon
+	trap cleanup EXIT
 	[[ "$(id -u)" == 0 ]] || fail "case container is not running as root"
 	[[ "$(awk '/^Uid:/ { print $2 }' "/proc/$daemon_pid/status")" == 0 ]] \
 		|| fail "almagestd is not running as root"
@@ -269,6 +170,7 @@ PY
 	wait_node_label "$tor_node" "waiting for Network" \
 		|| fail "TorDriver did not withdraw before the next sandbox-mode run"
 	stop_daemon
+	trap cleanup EXIT
 	log "sandbox=$ALMAGEST_E2E_SANDBOX_MODE passed"
 }
 

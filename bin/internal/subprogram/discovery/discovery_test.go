@@ -25,26 +25,25 @@ func TestConfigureDisabledDoesNotSearch(t *testing.T) {
 	}
 }
 
-func TestConfigureBuildsTorAndTransportPolicy(t *testing.T) {
+func TestConfigureBuildsTorPolicy(t *testing.T) {
 	root := t.TempDir()
 	torPath := testExecutable(t, root, "tor")
-	obfsPath := testExecutable(t, root, "lyrebird")
 	dependency := filepath.Join(root, "libtor.so")
 	if err := os.WriteFile(dependency, []byte("library"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	lookups := map[string]string{"tor": torPath, "lyrebird": obfsPath}
 	configured, found, err := Configure(policy.Config{DiscoverSystemPrograms: true}, Options{
 		StateRoot: filepath.Join(root, "state"), GOOS: "linux", LinuxLauncher: filepath.Join(root, "launcher"),
 		LinuxIdentity: policy.Linux{UID: 123, GID: 456},
 		LookPath: func(name string) (string, error) {
-			if path := lookups[name]; path != "" {
-				return path, nil
+			if name == "tor" {
+				return torPath, nil
 			}
+			t.Fatalf("unexpected program lookup: %s", name)
 			return "", exec.ErrNotFound
 		},
 		RuntimeInputs: func(paths ...string) ([]policy.ReadOnly, error) {
-			if len(paths) != 1 || paths[0] != torPath && paths[0] != obfsPath {
+			if len(paths) != 1 || paths[0] != torPath {
 				t.Fatalf("runtime input paths = %q", paths)
 			}
 			return []policy.ReadOnly{{Source: dependency, Target: "/lib/" + filepath.Base(paths[0]) + ".so", Executable: true}}, nil
@@ -53,16 +52,16 @@ func TestConfigureBuildsTorAndTransportPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != 2 || found[0].Program != "tor" || found[1].Program != "obfs4" {
+	if len(found) != 1 || found[0].Program != "tor" {
 		t.Fatalf("found = %+v", found)
 	}
 	tor := configured.Programs["tor"]
-	if tor.Executable != torPath || !slices.Equal(tor.Descendants, []sandbox.ProgramID{"obfs4"}) || len(tor.Arguments) != 4 {
+	if tor.Executable != torPath || len(tor.Descendants) != 0 || len(tor.Arguments) != 4 {
 		t.Fatalf("Tor program = %+v", tor)
 	}
 	template := configured.Templates["tor"]
-	if template.RuntimeProfile != "linux-landlock-v1" || !slices.Equal(template.Programs, []sandbox.ProgramID{"tor", "obfs4"}) ||
-		template.Linux.UID != 123 || len(template.ReadOnly) != 2 {
+	if template.RuntimeProfile != "linux-landlock-v1" || !slices.Equal(template.Programs, []sandbox.ProgramID{"tor"}) ||
+		template.Linux.UID != 123 || len(template.ReadOnly) != 1 {
 		t.Fatalf("Tor template = %+v", template)
 	}
 	if _, err = policy.Normalize(configured); err != nil {
@@ -101,42 +100,6 @@ func TestConfigureMissingTorDefersFailureToTemplateUse(t *testing.T) {
 	}
 	if _, err = policy.Normalize(configured); err != nil {
 		t.Fatalf("deferred failure policy is invalid: %v", err)
-	}
-}
-
-func TestConfigureBrokenOptionalTransportKeepsTorAvailable(t *testing.T) {
-	root := t.TempDir()
-	torPath := testExecutable(t, root, "tor")
-	obfsPath := testExecutable(t, root, "lyrebird")
-	configured, found, err := Configure(policy.Config{DiscoverSystemPrograms: true}, Options{
-		StateRoot: filepath.Join(root, "state"), GOOS: "linux", LinuxLauncher: filepath.Join(root, "launcher"),
-		LookPath: func(name string) (string, error) {
-			if name == "tor" {
-				return torPath, nil
-			}
-			return obfsPath, nil
-		},
-		RuntimeInputs: func(paths ...string) ([]policy.ReadOnly, error) {
-			if paths[0] == obfsPath {
-				return nil, errors.New("missing transport library")
-			}
-			return nil, nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(found) != 1 || found[0].Program != "tor" || configured.Programs["tor"].Executable != torPath {
-		t.Fatalf("Tor discovery result = found=%+v config=%+v", found, configured)
-	}
-	if configured.UnavailableTemplates["tor"] != "" || configured.UnavailablePrograms["obfs4"] == "" {
-		t.Fatalf("discovery diagnostics = templates=%+v programs=%+v", configured.UnavailableTemplates, configured.UnavailablePrograms)
-	}
-	if !slices.Equal(configured.Templates["tor"].Programs, []sandbox.ProgramID{"tor"}) {
-		t.Fatalf("Tor template programs = %q", configured.Templates["tor"].Programs)
-	}
-	if _, err = policy.Normalize(configured); err != nil {
-		t.Fatalf("generated policy is invalid: %v", err)
 	}
 }
 

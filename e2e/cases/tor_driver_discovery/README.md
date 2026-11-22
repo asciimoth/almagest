@@ -19,8 +19,6 @@ It then checks these runtime lifecycle operations:
 Each operation includes a data-plane request after convergence. The full
 sequence runs for all nine daemon-isolation and sandbox-mode combinations.
 
-The image does not provide lyrebird or obfs4proxy. The case also verifies that
-this optional discovery failure is reported but does not stop Tor traffic. In
-direct daemon mode, it then removes the Tor executable and verifies that the
+In direct daemon mode, the case removes the Tor executable and verifies that the
 daemon and an unrelated node continue while TorDriver shows the discovery error
 in its status interface.

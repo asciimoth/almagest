@@ -31,7 +31,7 @@ trap 'kill "$target_pid" 2>/dev/null || true; cleanup_daemon' EXIT
 
 request_through_tor() {
 	curl --fail --silent --show-error --connect-timeout 3 --max-time 10 \
-		--socks5-hostname 127.0.0.1:1081 "http://127.0.0.1:$target_port/discovered" \
+		--noproxy '' --socks5-hostname 127.0.0.1:1081 "http://127.0.0.1:$target_port/discovered" \
 		--output "$E2E_RUNTIME/response.txt" \
 		&& [[ "$(cat "$E2E_RUNTIME/response.txt")" == "$body" ]]
 }
@@ -162,10 +162,6 @@ assert_discovered_runtime() {
 		grep -F -e "Discovered sandbox program tor at /usr/local/bin/tor-e2e-helper" \
 		-e "DEBUG sandbox discovered program=tor path=/usr/local/bin/tor-e2e-helper" "$E2E_DAEMON_LOG" \
 		|| fail "daemon did not report the discovered Tor executable"
-	retry "$ALMAGEST_E2E_TIMEOUT" "optional obfs discovery warning" \
-		grep -F -e "Sandbox program obfs4 is unavailable" \
-		-e "WARN sandbox program=obfs4 unavailable" "$E2E_DAEMON_LOG" \
-		|| fail "daemon did not report the missing optional obfs program"
 	retry "$ALMAGEST_E2E_TIMEOUT" "request through discovered Tor program" request_through_tor \
 		|| fail "discovered Tor program did not carry traffic"
 	cli admin hello --client-name tor-driver-discovery >"$E2E_RUNTIME/hello.json"

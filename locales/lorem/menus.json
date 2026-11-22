@@ -1136,11 +1136,11 @@
           },
           "enableObfs4": {
             "label": "Lorem · Enable obfs4",
-            "help": "Lorem · Enable the protected obfs4 or lyrebird transport executable."
+            "help": "Lorem · Use the built-in obfs4 client for bridges marked obfs4."
           },
           "bridges": {
             "label": "Lorem · Bridge lines",
-            "help": "Lorem · Add plain or obfs4 bridges. Enable bridge use before applying a non-empty list.",
+            "help": "Lorem · Add plain, obfs4, or WebTunnel bridges. Enable bridge use before applying a non-empty list.",
             "templates": {
               "plain": {
                 "label": "Lorem · Plain bridge",
@@ -1152,6 +1152,31 @@
                   "fingerprint": {
                     "label": "Lorem · Fingerprint",
                     "help": "Lorem · Optional 40-character relay fingerprint."
+                  }
+                }
+              },
+              "webtunnel": {
+                "label": "Lorem · WebTunnel bridge",
+                "items": {
+                  "address": {
+                    "label": "Lorem · Address",
+                    "help": "Lorem · Numeric address and port from the bridge line, including a placeholder address."
+                  },
+                  "fingerprint": {
+                    "label": "Lorem · Fingerprint",
+                    "help": "Lorem · Copy the relay fingerprint if supplied."
+                  },
+                  "webTunnelURL": {
+                    "label": "Lorem · Bridge URL",
+                    "help": "Lorem · Copy the HTTPS url value from the WebTunnel bridge line."
+                  },
+                  "webTunnelAddr": {
+                    "label": "Lorem · Server IP and port",
+                    "help": "Lorem · Use the numeric addr endpoint. Required when the URL uses a hostname."
+                  },
+                  "webTunnelVersion": {
+                    "label": "Lorem · Bridge version",
+                    "help": "Lorem · Copy the ver value if supplied."
                   }
                 }
               },

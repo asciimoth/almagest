@@ -1,14 +1,15 @@
 package tornodes
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/asciimoth/configer/configer"
-	sandbox "github.com/asciimoth/gobox"
 	tor "github.com/asciimoth/tor-driver"
 )
 
@@ -85,20 +86,36 @@ func TestTorDriverConfigMapsDaemonFeatures(t *testing.T) {
 
 func TestTorDriverConfigMapsBridgesNetworksAndServices(t *testing.T) {
 	fingerprint := strings.Repeat("e", 40)
+	certificate := base64.StdEncoding.EncodeToString(make([]byte, 52))
 	config := TorDriverConfig{Driver: TorDriverDaemonConfig{
 		UseBridges: true, EnableObfs4: true,
 		Bridges: []TorDriverBridge{{
 			Transport: "obfs4", Address: "192.0.2.1:443", Fingerprint: fingerprint,
-			Obfs4Certificate: "certificate", IAT: "paranoid",
-		}},
+			Obfs4Certificate: certificate, IAT: "paranoid",
+		}, {Transport: "plain", Address: "192.0.2.2:443"}},
 	}}
 	got := config.torConfig()
-	if !got.UseBridges || len(got.Transports) != 1 || got.Transports[0].Kind != tor.Obfs4 || got.Transports[0].Program != sandbox.ProgramID("obfs4") {
-		t.Fatalf("managed transports = %#v", got.Transports)
+	if !got.UseBridges || len(got.Transports) != 1 || got.Transports[0].Kind != "obfs4" || got.Transports[0].Program != "" || got.Transports[0].Dial == nil {
+		t.Fatalf("transports = %#v", got.Transports)
 	}
-	if len(got.Bridges) != 1 || got.Bridges[0].Transport != tor.Obfs4 || got.Bridges[0].Address != "192.0.2.1:443" ||
-		got.Bridges[0].Fingerprint != tor.Fingerprint(fingerprint) || got.Bridges[0].Obfs4Certificate != "certificate" || got.Bridges[0].IAT != tor.IATParanoid {
+	if len(got.Bridges) != 2 || got.Bridges[0].Transport != "obfs4" || got.Bridges[0].Address != "192.0.2.1:443" ||
+		got.Bridges[0].Fingerprint != tor.Fingerprint(fingerprint) || got.Bridges[0].Args["cert"] != strings.TrimRight(certificate, "=") || got.Bridges[0].Args["iat-mode"] != "2" {
 		t.Fatalf("bridges = %#v", got.Bridges)
+	}
+
+	if got.Bridges[1].Transport != tor.Plain || len(got.Bridges[1].Args) != 0 {
+		t.Fatalf("plain bridge = %#v", got.Bridges[1])
+	}
+	rejected := errors.New("outbound rejected the connection")
+	bridge := got.Bridges[0]
+	stream, err := got.Transports[0].Dial(t.Context(), bridge.Address, bridge.Args, func(ctx context.Context, network, address string) (net.Conn, error) {
+		if ctx != t.Context() || network != "tcp" || address != bridge.Address {
+			t.Fatalf("unexpected outbound dial: %s %s", network, address)
+		}
+		return nil, rejected
+	})
+	if stream != nil || !errors.Is(err, rejected) {
+		t.Fatalf("rejected bridge dial = %v, %v", stream, err)
 	}
 
 	network := TorDriverNetworkConfig{

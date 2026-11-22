@@ -14,23 +14,22 @@ Configuration and secret changes while Off do not start a process. Legacy
 
 The node has no direct process or filesystem access. It requests the owner slot
 `tor`, template `tor`, and program `tor` from Almagest's `gobox` sandbox
-service. Obfs4 uses the additional program ID `obfs4`. Protected sandbox policy
-maps these logical IDs to executable images, child identity, storage, resource
+service. For obfs4 bridges, the node completes the handshake with the built-in
+client through the attached outbound Network. Protected sandbox policy maps
+these logical IDs to executable images, child identity, storage, resource
 limits, and isolation mode. The node cannot fall back to host execution.
 
 The daemon can create this policy at startup from programs on its host `PATH`.
 Set protected `Sandbox.DiscoverSystemPrograms` to `true`, or pass
-`--discover-system-programs`. Discovery is off by default. It resolves `tor`
-and, when present, `lyrebird` or `obfs4proxy`. Explicit protected program and
-template entries take precedence over generated entries.
+`--discover-system-programs`. Discovery is off by default. It resolves `tor`.
+Explicit protected program and template entries take precedence over generated
+entries.
 
 Automatic discovery is best effort. A missing executable, unreadable ELF record,
 or missing runtime library does not stop the daemon and does not affect
 unrelated nodes or explicit sandbox templates. The daemon records the failure on
 the affected generated capability. `TorDriver` shows that error when it tries to
-use the capability. Tor and each optional transport are inspected separately: an
-unusable `lyrebird` or `obfs4proxy` disables only `obfs4`, so Tor continues to
-work unless the node configuration requests that transport.
+use the capability.
 
 On Linux, discovery reads the executable's ELF metadata without running it. The
 generated profile includes the dynamic loader, the complete linked-library
@@ -81,8 +80,30 @@ tor-driver:
 ```
 
 Use the platform-qualified runtime profile and limits that match the daemon
-deployment. Add `obfs4` to the template and to the `tor` program descendants
-when managed transports are enabled.
+deployment.
+
+## WebTunnel program
+
+A WebTunnel bridge registers the managed program ID `webtunnel`. Configure these
+entries in the protected sandbox policy together with the Tor arguments and
+inputs shown above:
+
+- Set `Programs.webtunnel` to a fixed program definition, for example
+  `{"Executable": "/usr/bin/lyrebird", "Builder": "fixed-v1"}`.
+- Include `webtunnel` in `Programs.tor.Descendants` and include both `tor` and
+  `webtunnel` in `Templates.tor.Programs`.
+- In a private filesystem, map the TLS CA bundle and any required shared
+  libraries as read-only inputs. For example, mount the system CA bundle at
+  `/etc/ssl/certs/ca-certificates.crt`.
+
+Allow enough virtual address space for Tor and the Go runtime. The Linux e2e
+case uses an 8 GiB sandbox memory limit.
+
+Use a Lyrebird build with WebTunnel and upstream SOCKS5 proxy support. The
+standalone WebTunnel client v0.0.7 rejects the upstream proxy that Tor supplies.
+The graph can select a WebTunnel bridge and its connection settings. Executable
+paths and child process permissions come from protected policy. Plain and obfs4
+bridges work without a WebTunnel program definition.
 
 Private service keys and client authorization keys use node-scoped Almagest
 secrets. Generated selectors are saved only after durable node configuration

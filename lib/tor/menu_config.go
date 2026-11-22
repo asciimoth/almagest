@@ -112,7 +112,7 @@ func torNetworkElements(template formular.ArrayTemplate, values []TorDriverNetwo
 }
 
 func (n *torDriverNode) bridgesBlock() formular.Block {
-	templates := []formular.ArrayTemplate{torPlainBridgeTemplate(), torObfs4BridgeTemplate()}
+	templates := []formular.ArrayTemplate{torPlainBridgeTemplate(), torObfs4BridgeTemplate(), torWebTunnelBridgeTemplate()}
 	return torFormBlock(torBridgesBlockID, 60, true, true, []formular.Item{
 		n.torCheckbox(torBridgesBlockID, torFieldUseBridges, "Use bridges", n.config.Driver.UseBridges),
 		n.torCheckbox(torBridgesBlockID, torFieldEnableObfs4, "Enable obfs4", n.config.Driver.EnableObfs4),
@@ -136,16 +136,30 @@ func torObfs4BridgeTemplate() formular.ArrayTemplate {
 	}}
 }
 
+func torWebTunnelBridgeTemplate() formular.ArrayTemplate {
+	return formular.ArrayTemplate{Name: "webtunnel", Label: "WebTunnel bridge", Items: []formular.Item{
+		formular.TextField("address", "Address", "", formular.Required, formular.Placeholder("[2001:db8::1]:443")),
+		formular.TextField("fingerprint", "Fingerprint", "", formular.Placeholder(torFingerprintPlaceholder)),
+		formular.TextField("webTunnelURL", "Bridge URL", "", formular.Required),
+		formular.TextField("webTunnelAddr", "Server IP and port", ""),
+		formular.TextField("webTunnelVersion", "Bridge version", ""),
+	}}
+}
+
 func torBridgeElements(templates []formular.ArrayTemplate, values []TorDriverBridge) []formular.ArrayElement {
 	out := make([]formular.ArrayElement, 0, len(values))
 	for i, value := range values {
 		template := templates[0]
-		if value.Transport == "obfs4" {
+		switch value.Transport {
+		case "obfs4":
 			template = templates[1]
+		case "webtunnel":
+			template = templates[2]
 		}
 		out = append(out, formular.InstantiateArrayTemplate(template, torElementID("bridge", i), map[string]any{
 			"address": value.Address, "fingerprint": value.Fingerprint,
 			"obfs4Certificate": value.Obfs4Certificate, "iat": torMenuDefault(value.IAT),
+			"webTunnelURL": value.WebTunnelURL, "webTunnelAddr": value.WebTunnelAddr, "webTunnelVersion": value.WebTunnelVersion,
 		}))
 	}
 	return out

@@ -26,6 +26,19 @@ type network struct {
 
 func tcp(network string) bool { return network == "tcp" || network == "tcp4" || network == "tcp6" }
 
+// DialClient dials an obfs4 peer and completes the client handshake.
+func DialClient(ctx context.Context, certificate string, iatMode int, dial func() (net.Conn, error)) (net.Conn, error) {
+	t, err := (config{cert: certificate, iat: iatMode}).buildClient()
+	if err != nil {
+		return nil, err
+	}
+	stream, err := t.dial(ctx, dial)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
 func (n *network) Dial(ctx context.Context, proto, address string) (net.Conn, error) {
 	if n.client == nil || !tcp(proto) {
 		return nil, gonnect.ErrUnsupported
@@ -53,7 +66,7 @@ func (n *network) DialTCP(ctx context.Context, proto, local, address string) (go
 	return &tcpConn{TCPConn: raw, stream: wrapped}, nil
 }
 
-func (n *network) dial(ctx context.Context, dial func() (net.Conn, error)) (*conn, error) {
+func (t transport) dial(ctx context.Context, dial func() (net.Conn, error)) (*conn, error) {
 	// Prepare an ephemeral key before connecting, as required by obfs4.
 	session, err := ntor.NewKeypair(true)
 	if err != nil {
@@ -64,7 +77,7 @@ func (n *network) dial(ctx context.Context, dial func() (net.Conn, error)) (*con
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
-	stream, err := n.client.wrapConn(raw, session)
+	stream, err := t.client.wrapConn(raw, session)
 	if !stop() {
 		return nil, ctx.Err()
 	}

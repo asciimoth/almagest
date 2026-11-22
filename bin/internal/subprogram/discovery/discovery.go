@@ -18,7 +18,6 @@ import (
 
 const (
 	torProgram     sandbox.ProgramID  = "tor"
-	obfsProgram    sandbox.ProgramID  = "obfs4"
 	torTemplate    sandbox.TemplateID = "tor"
 	torDriverClass                    = "almagest/TorDriver"
 )
@@ -68,8 +67,7 @@ func Configure(input policy.Config, options Options) (policy.Config, []Found, er
 	out.Programs = clonePrograms(input.Programs)
 	out.Templates = cloneTemplates(input.Templates)
 	out.UnavailableTemplates = cloneTemplateDiagnostics(input.UnavailableTemplates)
-	out.UnavailablePrograms = cloneProgramDiagnostics(input.UnavailablePrograms)
-	found := make([]Found, 0, 2)
+	found := make([]Found, 0, 1)
 	var discoveredInputs []policy.ReadOnly
 
 	if out.TemporaryRoot == "" || out.RegistryRoot == "" {
@@ -118,35 +116,7 @@ func Configure(input policy.Config, options Options) (policy.Config, []Found, er
 		out.Programs[torProgram] = tor
 		found = append(found, Found{Program: torProgram, Executable: path})
 		delete(out.UnavailableTemplates, torTemplate)
-		discoveredInputs = appendUniqueInputs(discoveredInputs, inputs)
-	}
-
-	// Managed transports are optional. Prefer the current lyrebird name, but
-	// retain compatibility with distributions that package obfs4proxy.
-	if !torDefined {
-		if _, exists := out.Programs[obfsProgram]; !exists {
-			path, err := findExecutable(options.LookPath, "lyrebird", "obfs4proxy")
-			if err != nil {
-				if errors.Is(err, exec.ErrNotFound) {
-					out.UnavailablePrograms[obfsProgram] = "automatic obfs4 sandbox discovery failed: neither \"lyrebird\" nor \"obfs4proxy\" was found in the host search path"
-				} else {
-					out.UnavailablePrograms[obfsProgram] = discoveryFailure("automatic obfs4 sandbox discovery failed: locate executable", err)
-				}
-			} else {
-				inputs, inputErr := options.RuntimeInputs(path)
-				if inputErr != nil {
-					out.UnavailablePrograms[obfsProgram] = discoveryFailure("automatic obfs4 sandbox discovery failed: inspect runtime dependencies", inputErr)
-				} else {
-					out.Programs[obfsProgram] = policy.Program{Executable: path, Builder: "fixed-v1"}
-					tor := out.Programs[torProgram]
-					tor.Descendants = append(tor.Descendants, obfsProgram)
-					out.Programs[torProgram] = tor
-					found = append(found, Found{Program: obfsProgram, Executable: path})
-					delete(out.UnavailablePrograms, obfsProgram)
-					discoveredInputs = appendUniqueInputs(discoveredInputs, inputs)
-				}
-			}
-		}
+		discoveredInputs = inputs
 	}
 
 	template, templateDefined := out.Templates[torTemplate]
@@ -159,7 +129,6 @@ func Configure(input policy.Config, options Options) (policy.Config, []Found, er
 			out.UnavailableTemplates[torTemplate] = "automatic Tor sandbox discovery failed: almagest-subprogram-launcher was not found beside the daemon executable"
 			if !torDefined {
 				delete(out.Programs, torProgram)
-				delete(out.Programs, obfsProgram)
 				found = nil
 			}
 			return out, found, nil
@@ -179,36 +148,21 @@ func Configure(input policy.Config, options Options) (policy.Config, []Found, er
 			},
 		}
 	}
-	if _, exists := out.Programs[obfsProgram]; exists && !slices.Contains(template.Programs, obfsProgram) && !templateDefined {
-		template.Programs = append(template.Programs, obfsProgram)
-	}
-	// Runtime inputs were discovered independently for each executable above.
-	// This keeps an optional transport failure from disabling Tor itself.
 	template.ReadOnly = appendUniqueInputs(template.ReadOnly, discoveredInputs)
 	out.Templates[torTemplate] = template
 	return out, found, nil
 }
 
-func findExecutable(lookPath func(string) (string, error), names ...string) (string, error) {
-	for _, name := range names {
-		path, err := lookPath(name)
-		if errors.Is(err, exec.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		path, err = filepath.Abs(path)
-		if err != nil {
-			return "", err
-		}
-		path, err = filepath.EvalSymlinks(path)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Clean(path), nil
+func findExecutable(lookPath func(string) (string, error), name string) (string, error) {
+	path, err := lookPath(name)
+	if err != nil {
+		return "", err
 	}
-	return "", exec.ErrNotFound
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 func discoveryFailure(operation string, err error) string {
@@ -275,14 +229,6 @@ func cloneTemplates(input map[sandbox.TemplateID]policy.Template) map[sandbox.Te
 
 func cloneTemplateDiagnostics(input map[sandbox.TemplateID]string) map[sandbox.TemplateID]string {
 	out := make(map[sandbox.TemplateID]string, len(input)+1)
-	for id, reason := range input {
-		out[id] = reason
-	}
-	return out
-}
-
-func cloneProgramDiagnostics(input map[sandbox.ProgramID]string) map[sandbox.ProgramID]string {
-	out := make(map[sandbox.ProgramID]string, len(input)+1)
 	for id, reason := range input {
 		out[id] = reason
 	}

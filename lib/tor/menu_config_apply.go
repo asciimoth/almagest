@@ -200,6 +200,8 @@ func applyTorBridges(config *TorDriverConfig, values map[string]any) error {
 			allowed = []string{"address", "fingerprint"}
 		case "obfs4":
 			allowed = []string{"address", "fingerprint", "obfs4Certificate", "iat"}
+		case "webtunnel":
+			allowed = []string{"address", "fingerprint", "webTunnelURL", "webTunnelAddr", "webTunnelVersion"}
 		default:
 			return fmt.Errorf("bridge %d: template %q is not supported", i+1, element.Template)
 		}
@@ -218,6 +220,17 @@ func applyTorBridges(config *TorDriverConfig, values map[string]any) error {
 				return fmt.Errorf("bridge %d: %w", i+1, err)
 			}
 			if item.IAT, err = torChoice(element.Values, "iat", "default", "disabled", "enabled", "paranoid"); err != nil {
+				return fmt.Errorf("bridge %d: %w", i+1, err)
+			}
+		}
+		if element.Template == "webtunnel" {
+			if item.WebTunnelURL, err = torString(element.Values, "webTunnelURL"); err != nil {
+				return fmt.Errorf("bridge %d: %w", i+1, err)
+			}
+			if item.WebTunnelAddr, err = torString(element.Values, "webTunnelAddr"); err != nil {
+				return fmt.Errorf("bridge %d: %w", i+1, err)
+			}
+			if item.WebTunnelVersion, err = torString(element.Values, "webTunnelVersion"); err != nil {
 				return fmt.Errorf("bridge %d: %w", i+1, err)
 			}
 		}

@@ -119,6 +119,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         CGO_ENABLED=0 go test -C bin -c -o /qualification/subprogram-service.test ./internal/subprogram/service; \
     fi
 
+# Build the reference WebTunnel peers only for the managed transport case.
+ARG E2E_WEBTUNNEL=0
+RUN --mount=type=cache,target=/go/pkg/mod \
+	--mount=type=cache,target=/root/.cache/go-build \
+	if [ "$E2E_WEBTUNNEL" = "1" ]; then \
+		export CGO_ENABLED=0 GOBIN=/out GOWORK=off; \
+		go install gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird/cmd/lyrebird@v0.0.0-20261104192811-59ac7e400c38 \
+		&& go install gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/webtunnel/main/server@v0.0.7 \
+		&& mv /out/server /out/webtunnel-server; \
+	fi
+
 FROM headscale/headscale:v0.29.3@sha256:0e7f1c6e4ce6c2a2a001103ecd3fa645a045adf30ac8a5234fe037b43000cd72 AS headscale
 
 FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
