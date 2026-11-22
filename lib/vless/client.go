@@ -160,7 +160,7 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("invalid VLESS config")
 		return
 	}
-	n.network = &clientNetwork{upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client}
+	n.network = &clientNetwork{upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	_ = n.SetLabel(n.config.address)
 	n.sendAll()
 }

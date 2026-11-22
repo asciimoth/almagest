@@ -35,11 +35,11 @@ func (VlessClientClass) ShortDescription() string { return "VLESS client" }
 func (VlessServerClass) ShortDescription() string { return "VLESS server" }
 
 func (VlessClientClass) LongDescription() string {
-	return "Routes TCP connections through a VLESS server."
+	return "Routes TCP and optional UDP traffic through a VLESS server."
 }
 
 func (VlessServerClass) LongDescription() string {
-	return "Accepts authenticated VLESS TCP requests and routes them through the proxy Network."
+	return "Accepts authenticated VLESS requests and routes them through the proxy Network."
 }
 
 func (VlessClientClass) DefaultNodeParams() pasta.NodeClassParams {
@@ -233,6 +233,9 @@ func (n *settings) block() formular.Block {
 	} else {
 		items = append(items, nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]))
 	}
+	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp"))
+	formular.ReadonlyWhen(formular.FieldEquals("udpEnabled", false))(&encoding)
+	items = append(items, formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled), encoding)
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
 	toggle.Help = "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need the TLS connection require built-in TLS."
 	items = append(items, toggle)

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/gonnect"
 	"golang.getoutline.org/sdk/transport"
 	ss "golang.getoutline.org/sdk/transport/shadowsocks"
@@ -109,7 +109,7 @@ func (n *shadowsocksNetwork) ListenUDP(ctx context.Context, network, address str
 	if err != nil {
 		return nil, err
 	}
-	return &shadowsocksUDPConn{PacketConn: conn}, nil
+	return &links.PacketUDPConn{PacketConn: conn}, nil
 }
 func (n *shadowsocksNetwork) DialUDP(ctx context.Context, network, laddr, raddr string) (gonnect.UDPConn, error) {
 	if laddr != "" && laddr != ":0" && laddr != "0.0.0.0:0" && laddr != "[::]:0" {
@@ -119,7 +119,7 @@ func (n *shadowsocksNetwork) DialUDP(ctx context.Context, network, laddr, raddr 
 	if err != nil {
 		return nil, err
 	}
-	return &shadowsocksUDPConn{PacketConn: conn}, nil
+	return &links.PacketUDPConn{PacketConn: conn}, nil
 }
 func (n *shadowsocksNetwork) ListenPacketConfig(ctx context.Context, lc *gonnect.ListenConfig, network, address string) (gonnect.PacketConn, error) {
 	if lc != nil && lc.Control != nil {
@@ -195,49 +195,6 @@ type shadowsocksUnboundPacket struct{ gonnect.PacketConn }
 func (c *shadowsocksUnboundPacket) Read([]byte) (int, error)  { return 0, gonnect.ErrUnsupported }
 func (c *shadowsocksUnboundPacket) Write([]byte) (int, error) { return 0, gonnect.ErrUnsupported }
 
-type shadowsocksUDPConn struct{ gonnect.PacketConn }
-
-func (c *shadowsocksUDPConn) ReadFromUDP(b []byte) (int, *net.UDPAddr, error) {
-	n, addr, err := c.ReadFrom(b)
-	if err != nil {
-		return n, nil, err
-	}
-	udp, ok := addr.(*net.UDPAddr)
-	if !ok {
-		return n, nil, gonnect.ErrUnsupported
-	}
-	return n, udp, nil
-}
-func (c *shadowsocksUDPConn) ReadFromUDPAddrPort(b []byte) (int, netip.AddrPort, error) {
-	n, addr, err := c.ReadFromUDP(b)
-	if err != nil {
-		return n, netip.AddrPort{}, err
-	}
-	return n, addr.AddrPort(), nil
-}
-func (c *shadowsocksUDPConn) WriteToUDP(b []byte, addr *net.UDPAddr) (int, error) {
-	return c.WriteTo(b, addr)
-}
-func (c *shadowsocksUDPConn) WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error) {
-	return c.WriteTo(b, net.UDPAddrFromAddrPort(addr))
-}
-func (c *shadowsocksUDPConn) ReadMsgUDP(b, oob []byte) (int, int, int, *net.UDPAddr, error) {
-	return 0, 0, 0, nil, gonnect.ErrUnsupported
-}
-func (c *shadowsocksUDPConn) ReadMsgUDPAddrPort(b, oob []byte) (int, int, int, netip.AddrPort, error) {
-	return 0, 0, 0, netip.AddrPort{}, gonnect.ErrUnsupported
-}
-func (c *shadowsocksUDPConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {
-	if len(oob) != 0 {
-		return 0, 0, gonnect.ErrUnsupported
-	}
-	n, err := c.WriteTo(b, addr)
-	return n, 0, err
-}
-func (c *shadowsocksUDPConn) WriteMsgUDPAddrPort(b, oob []byte, addr netip.AddrPort) (int, int, error) {
-	return c.WriteMsgUDP(b, oob, net.UDPAddrFromAddrPort(addr))
-}
-
 func (c *shadowsocksBoundPacket) RemoteAddr() net.Addr { return c.remote }
 func (c *shadowsocksBoundPacket) Read(b []byte) (int, error) {
 	host, port, err := net.SplitHostPort(c.remote.String())
@@ -273,4 +230,3 @@ var _ gonnect.Network = (*shadowsocksNetwork)(nil)
 var _ gonnect.TCPConn = (*shadowsocksTCPConn)(nil)
 var _ gonnect.PacketConn = (*shadowsocksBoundPacket)(nil)
 var _ gonnect.PacketConn = (*shadowsocksUnboundPacket)(nil)
-var _ gonnect.UDPConn = (*shadowsocksUDPConn)(nil)

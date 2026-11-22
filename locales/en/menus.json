@@ -1800,6 +1800,12 @@
           "address": {
             "label": "Server address"
           },
+          "udpEnabled": {
+            "label": "Enable UDP"
+          },
+          "packetEncoding": {
+            "label": "Packet encoding"
+          },
           "tlsEnabled": {
             "label": "Built-in TLS",
             "help": "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need direct TLS access require built-in TLS."
@@ -1827,6 +1833,12 @@
         "items": {
           "address": {
             "label": "Listen address"
+          },
+          "udpEnabled": {
+            "label": "Enable UDP"
+          },
+          "packetEncoding": {
+            "label": "Packet encoding"
           },
           "tlsEnabled": {
             "label": "Built-in TLS",

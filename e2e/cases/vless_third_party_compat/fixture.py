@@ -73,6 +73,51 @@ outbounds.append({"tag": "frontend", "protocol": "vless", "settings": {"vnext": 
                   "streamSettings": stream(False, "builtin")})
 rules.append({"type": "field", "inboundTag": ["frontend"], "outboundTag": "frontend"})
 
+# Each peer sends UDP to a target reachable only through the server's proxy.
+# The reverse path has a separate target on the reference peer's network.
+for name, network, port in (("graph", "Backend", 18100), ("peer", "Transport", 18101)):
+    node("UDP target " + name, "UDPPingServer", [f"Network -> [{network}] Network"],
+         network="udp4", local_host="127.0.0.1", local_port=port)
+
+for index, encoding in enumerate(("native", "xudp")):
+    base = 12100 + index * 10
+    client, server = "Client " + encoding, "Server " + encoding
+    allowed.extend((client, server))
+    settings = {"udpEnabled": True, "packetEncoding": encoding, "tlsEnabled": False}
+    node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
+         uuidSecret="peer", **settings)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+         address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
+    node("Ping " + encoding, "UDPPingClient", [f"Network -> [{client}] Network"],
+         network="udp4", socket_mode="dial", local_host="0.0.0.0", local_port=0,
+         remote_host="127.0.0.1", remote_port=18101, payload=encoding)
+    if encoding == "native":
+        Path("sing.json").write_text(json.dumps({
+            "inbounds": [
+                {"type": "vless", "tag": "server", "listen": "127.0.0.1", "listen_port": base+1,
+                 "users": [{"uuid": identity}]},
+                {"type": "direct", "tag": "forward", "network": "udp", "listen": "127.0.0.1",
+                 "listen_port": base+2, "override_address": "127.0.0.1", "override_port": 18100}],
+            "outbounds": [{"type": "direct", "tag": "direct"},
+                          {"type": "vless", "tag": "client", "server": "127.0.0.1",
+                           "server_port": base, "uuid": identity, "packet_encoding": ""}],
+            "route": {"rules": [{"inbound": ["forward"], "action": "route", "outbound": "client"}]}
+        }))
+    else:
+        node("XUDP association", "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{client}] Network"],
+             socksHost="127.0.0.1", socksPort=12113, wsHost="", wsPort=0,
+             defaultListenHost="0.0.0.0", commands={"cmdUDPAssoc": True})
+        inbounds.extend([
+            {"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
+             "settings": {"decryption": "none", "clients": [{"id": identity}]}},
+            {"tag": "udp-forward", "listen": "127.0.0.1", "port": base+2, "protocol": "dokodemo-door",
+             "settings": {"address": "127.0.0.1", "port": 18100, "network": "udp"}}])
+        outbounds.append({"tag": client, "protocol": "vless",
+                          "mux": {"enabled": True, "concurrency": -1, "xudpConcurrency": 1},
+                          "settings": {"vnext": [{"address": "127.0.0.1", "port": base,
+                                                  "users": [{"id": identity, "encryption": "none"}]}]}})
+        rules.append({"type": "field", "inboundTag": ["udp-forward"], "outboundTag": client})
+
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}

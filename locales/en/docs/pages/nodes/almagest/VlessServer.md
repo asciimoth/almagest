@@ -5,6 +5,13 @@ Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
 node publishes its bound address after the listener opens. It accepts VLESS
 version 0 TCP connections with an empty flow and decryption `none`.
 
+To accept datagrams, select **Enable UDP** and match **Packet encoding** to the
+client. Choose `native` for one destination per stream or `xudp` for addressed
+datagrams. **listen** accepts TCP for both. All UDP sockets and destination
+lookups use **proxy**. The server closes idle packet associations after one
+minute. It accepts up to 256 carrier connections, with up to 16 XUDP
+associations per carrier.
+
 Add one row per user. Enter a display name and select a secret containing a
 canonical UUID. Grant this node access to each secret. Unavailable, invalid, or
 duplicate UUIDs disable the affected rows. The listener stops when no valid

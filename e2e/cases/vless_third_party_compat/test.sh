@@ -5,7 +5,9 @@ source /e2e/lib/common.sh
 target_pid=''
 xray_pid=''
 frontend_pid=''
+sing_pid=''
 cleanup() {
+ if [[ -n "$sing_pid" ]]; then kill "$sing_pid" 2>/dev/null || true; wait "$sing_pid" 2>/dev/null || true; fi
  if [[ -n "$xray_pid" ]]; then kill "$xray_pid" 2>/dev/null || true; wait "$xray_pid" 2>/dev/null || true; fi
  if [[ -n "$frontend_pid" ]]; then kill "$frontend_pid" 2>/dev/null || true; wait "$frontend_pid" 2>/dev/null || true; fi
  stop_static_http_target "$target_pid"
@@ -17,6 +19,8 @@ socat OPENSSL-LISTEN:12030,bind=127.0.0.1,reuseaddr,fork,cert=server.pem,key=ser
 frontend_pid=$!
 xray run -config xray.json >"$E2E_RUNTIME/xray.log" 2>&1 &
 xray_pid=$!
+sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
+sing_pid=$!
 start_daemon
 get_target() {
  curl --fail --silent --show-error --max-time 4 --noproxy '' --socks5-hostname "127.0.0.1:$1" "$2"
@@ -33,4 +37,29 @@ done
 if get_target 12004 http://target.almagest.test:18090/; then fail 'untrusted server certificate accepted'; fi
 retry "$ALMAGEST_E2E_TIMEOUT" 'Xray certificate verification failure' \
  grep -Fq 'certificate signed by unknown authority' "$E2E_RUNTIME/xray.log" || fail 'missing certificate rejection from Xray'
+wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18100' || fail 'missing graph UDP target'
+wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18101' || fail 'missing peer UDP target'
+for encoding in native xudp; do
+ if [[ $encoding == native ]]; then base=12100; else base=12110; fi
+ wait_node_label "$(node_id_by_name "Server $encoding")" "127.0.0.1:$base" || fail "server $encoding did not bind"
+ wait_node_label "$(node_id_by_name "Client $encoding")" "127.0.0.1:$((base+1))" || fail "client $encoding unavailable"
+ python3 - "$base" "$((base+2))" "$encoding" <<'PYTHON'
+import socket
+import sys
+
+# The VLESS listener must leave its UDP port available.
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+    probe.bind(("127.0.0.1", int(sys.argv[1])))
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.settimeout(5)
+    for data in (sys.argv[3].encode(), b"second datagram"):
+        sock.sendto(data, ("127.0.0.1", int(sys.argv[2])))
+        assert sock.recv(256) == b"pong:" + data
+PYTHON
+ cli graph click-menu-button --name "Ping $encoding" --block config --button send >/dev/null
+ wait_node_label "$(node_id_by_name "Ping $encoding")" ok || fail "Almagest $encoding client"
+done
+wait_log_contains almagest/SocksServer 'socks listening on 127.0.0.1:12113' || fail 'XUDP association listener did not bind'
+python3 xudp_association.py
 log 'case passed'

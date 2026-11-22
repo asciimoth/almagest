@@ -8,3 +8,20 @@ external TLS endpoint also forwards a connection over a private backend link. An
 additional Xray client must reject the server when it lacks the test CA.
 
 Setup generates a UUID, CA, and server certificate for each run.
+
+The packet fixtures use separate bare TCP listeners inside the test container.
+Each row runs in both directions. A peer client sends two datagrams to a UDP
+target on the graph. An Almagest client sends a ping to a target on the peer
+network and checks the reply.
+
+| Almagest packet encoding | Reference peer  | Peer outbound settings                                          |
+| ------------------------ | --------------- | --------------------------------------------------------------- |
+| `native`                 | sing-box 1.12.0 | VLESS with explicit `"packet_encoding": ""`                     |
+| `xudp`                   | Xray 25.3.6     | VLESS with mux enabled, `concurrency: -1`, `xudpConcurrency: 1` |
+
+Both Almagest endpoints use `udpEnabled: true`. The case also checks that the
+TCP listener leaves its UDP port available.
+
+A SOCKS5 UDP association on the Almagest client sends to two sockets through the
+Xray server. Both sockets receive their datagrams before either replies. The
+test sends replies in reverse order and checks each source address.

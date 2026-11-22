@@ -1,0 +1,670 @@
+package vless
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/asciimoth/gonnect"
+	"github.com/gofrs/uuid/v5"
+	vmess "github.com/sagernet/sing-vmess"
+	wire "github.com/sagernet/sing-vmess/vless"
+	M "github.com/sagernet/sing/common/metadata"
+)
+
+type packetProxy struct{ *gonnect.LoopbackNetwork }
+
+func (p packetProxy) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	if network == "ip" && host == "backend.test" {
+		// A graph resolver can return an IPv4-mapped IPv6 address for an A record.
+		return []netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")}, nil
+	}
+	return p.LoopbackNetwork.LookupNetIP(ctx, network, host)
+}
+
+// The two graphs have separate socket registries. The carrier Network exposes
+// only TCP Dial. The targets can only receive packets sent on the proxy graph.
+func packetFixture(t *testing.T, encoding string) (*clientNetwork, *gonnect.LoopbackNetwork, context.CancelFunc) {
+	t.Helper()
+	proxy := gonnect.NewLoopbackNetwork()
+	t.Cleanup(func() { _ = proxy.Close() })
+	id := uuid.Must(uuid.NewV4())
+	client, _ := wire.NewClient(id.String(), "", nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	server := inbound{proxy: packetProxy{proxy}, users: map[uuid.UUID]bool{id: true}, udpEnabled: true, packetEncoding: encoding}
+	upstream := &dialNetwork{dial: func(_ context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" || address != "carrier.test:443" {
+			return nil, gonnect.ErrUnsupported
+		}
+		a, b := net.Pipe()
+		go server.serve(ctx, b, handshakeTimeout)
+		return a, nil
+	}}
+	return &clientNetwork{client: client, credential: id, upstream: upstream, address: "carrier.test:443", udpEnabled: true, packetEncoding: encoding}, proxy, cancel
+}
+
+// A wire peer controls exactly how much of a packet the carrier transfers.
+func packetPipe(t *testing.T, encoding string) (*clientNetwork, net.Conn, net.Conn) {
+	t.Helper()
+	raw, peer := net.Pipe()
+	t.Cleanup(func() { _ = raw.Close(); _ = peer.Close() })
+	upstream := &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		return raw, nil
+	}}
+	return &clientNetwork{udpEnabled: true, packetEncoding: encoding, upstream: upstream}, raw, peer
+}
+
+func targetSocket(t *testing.T, proxy gonnect.Network, family, address string) gonnect.PacketConn {
+	t.Helper()
+	c, err := proxy.ListenPacket(t.Context(), family, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err = c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func receive(t *testing.T, c net.PacketConn, want string) net.Addr {
+	t.Helper()
+	data := make([]byte, 100)
+	n, from, err := c.ReadFrom(data)
+	if err != nil || string(data[:n]) != want {
+		t.Fatalf("received %q from %v, want %q: %v", data[:n], from, want, err)
+	}
+	return from
+}
+
+func send(t *testing.T, c net.PacketConn, to net.Addr, data string) {
+	t.Helper()
+	n, err := c.WriteTo([]byte(data), to)
+	if err != nil || n != len(data) {
+		t.Fatalf("write to %v = %d, %v", to, n, err)
+	}
+}
+
+func TestXUDPInterleavedReplies(t *testing.T) {
+	client, proxy, cancel := packetFixture(t, "xudp")
+	first := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+	second := targetSocket(t, proxy, "udp6", "[::1]:0")
+	third := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+	c, err := client.ListenUDP(t.Context(), "udp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err = c.Write([]byte("no destination")); !errors.Is(err, gonnect.ErrUnsupported) {
+		t.Fatal(err)
+	}
+	send(t, c, first.LocalAddr(), "first")
+	send(t, c, second.LocalAddr(), "second")
+	send(t, c, third.LocalAddr(), "third")
+	a := receive(t, first, "first")
+	b := receive(t, second, "second")
+	if from := receive(t, third, "third"); a.String() != from.String() {
+		t.Fatalf("IPv4 destinations saw different source addresses: %v and %v", a, from)
+	}
+	send(t, second, b, "second reply")
+	if src := receive(t, c, "second reply"); src.String() != second.LocalAddr().String() {
+		t.Fatal(src)
+	}
+	send(t, first, a, "first reply")
+	if src := receive(t, c, "first reply"); src.String() != first.LocalAddr().String() {
+		t.Fatal(src)
+	}
+	send(t, c, first.LocalAddr(), "")
+	receive(t, first, "")
+	cancel()
+	if _, _, err = c.ReadFrom(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatal("canceled relay", err)
+	}
+}
+
+func TestNativeDatagramBoundaries(t *testing.T) {
+	client, proxy, _ := packetFixture(t, "native")
+	if _, err := client.ListenPacket(t.Context(), "udp", ""); !errors.Is(err, gonnect.ErrUnsupported) {
+		t.Fatal(err)
+	}
+	for _, family := range []string{"udp4", "udp6"} {
+		t.Run(family, func(t *testing.T) {
+			host := "127.0.0.1"
+			if family == "udp6" {
+				host = "::1"
+			}
+			target := targetSocket(t, proxy, family, net.JoinHostPort(host, "0"))
+			c, err := client.PacketDial(t.Context(), family, target.LocalAddr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err = c.WriteTo(nil, M.ParseSocksaddr("another.test:1234")); !errors.Is(err, gonnect.ErrUnsupported) {
+				t.Fatal(err)
+			}
+			if _, err = c.Write(make([]byte, 65536)); err == nil {
+				t.Fatal("accepted oversized datagram")
+			}
+			for _, data := range []string{"hello", "next"} {
+				if _, err = c.Write([]byte(data)); err != nil {
+					t.Fatal(err)
+				}
+				from := receive(t, target, data)
+				send(t, target, from, data)
+				// A short read consumes exactly one datagram.
+				var one [1]byte
+				n, src, err := c.ReadFrom(one[:])
+				if err != nil || n != 1 || one[0] != data[0] || src.String() != target.LocalAddr().String() {
+					t.Fatal(n, src, err)
+				}
+			}
+		})
+	}
+}
+
+func TestConnectedUDPMessageWrites(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, proxy, _ := packetFixture(t, encoding)
+			target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+			c, err := client.DialUDP(t.Context(), "udp4", "", target.LocalAddr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetWriteDeadline(time.Now().Add(time.Second))
+			if _, _, err := c.WriteMsgUDP([]byte("control"), []byte{1}, nil); !errors.Is(err, gonnect.ErrUnsupported) {
+				t.Fatalf("control data: %v", err)
+			}
+			if n, oobn, err := c.WriteMsgUDP([]byte("first"), nil, nil); err != nil || n != 5 || oobn != 0 {
+				t.Fatalf("WriteMsgUDP = %d, %d, %v", n, oobn, err)
+			}
+			receive(t, target, "first")
+			if n, oobn, err := c.WriteMsgUDPAddrPort([]byte("next"), nil, netip.AddrPort{}); err != nil || n != 4 || oobn != 0 {
+				t.Fatalf("WriteMsgUDPAddrPort = %d, %d, %v", n, oobn, err)
+			}
+			receive(t, target, "next")
+		})
+	}
+}
+
+func TestPacketIdleExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, encoding := range []string{"xudp", "native"} {
+			client, _, peer := packetPipe(t, encoding)
+			// The peer has no idle timer. Only the client can close the carrier.
+			go func() {
+				_, _ = wire.ReadRequest(peer)
+				_, _ = io.Copy(io.Discard, peer)
+			}()
+			c, err := client.PacketDial(t.Context(), "udp", "target.test:53")
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(packetIdleTimeout * 3 / 4)
+			if _, err = c.Write([]byte("ping")); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(packetIdleTimeout / 2)
+			if got := client.packetCount.Load(); got != 1 {
+				t.Fatalf("%s active slots after traffic = %d, want 1", encoding, got)
+			}
+			time.Sleep(packetIdleTimeout / 2)
+			synctest.Wait()
+			if got := client.packetCount.Load(); got != 0 {
+				t.Fatalf("%s active slots after idle timeout = %d, want 0", encoding, got)
+			}
+			_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+			if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+				t.Fatalf("%s carrier after idle timeout: %v", encoding, err)
+			}
+		}
+	})
+}
+
+func TestXUDPRejectsMuxTCP(t *testing.T) {
+	var frame bytes.Buffer
+	if _, err := writeFrame(&frame, true, packetFrame{status: vmess.StatusNew, destination: M.ParseSocksaddr("private.test:80"), payload: []byte("data")}); err != nil {
+		t.Fatal(err)
+	}
+	frame.Bytes()[6] = vmess.NetworkTCP
+	if _, err := readFrame(packetReader(&frame), true); !errors.Is(err, errPacketFrame) {
+		t.Fatal(err)
+	}
+}
+
+func TestPacketEncodingConfig(t *testing.T) {
+	for _, server := range []bool{true, false} {
+		c := defaults(server)
+		if c.udpEnabled || c.packetEncoding != "native" {
+			t.Fatal("invalid defaults")
+		}
+		for _, stored := range []bool{true, false} {
+			if _, err := c.withValues(map[string]any{"packetEncoding": "packetaddr"}, stored); err == nil {
+				t.Fatal("accepted unsupported encoding")
+			}
+		}
+		next, err := c.withValues(map[string]any{"packetEncoding": "xudp", "udpEnabled": true}, false)
+		if err != nil || c.sameRuntime(next) {
+			t.Fatal("UDP edit did not replace runtime", err)
+		}
+		restored, err := defaults(server).withValues(next.values(), true)
+		if err != nil || !next.sameRuntime(restored) {
+			t.Fatal("lost packet profile", err)
+		}
+	}
+}
+
+func TestPacketDomainDestination(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, proxy, _ := packetFixture(t, encoding)
+			target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+			_, port, _ := net.SplitHostPort(target.LocalAddr().String())
+			host := "localhost"
+			if encoding == "xudp" {
+				host = "backend.test"
+			}
+			dst := net.JoinHostPort(host, port)
+			c, err := client.Dial(t.Context(), "udp", dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetDeadline(time.Now().Add(time.Second))
+			if c.RemoteAddr().String() != dst {
+				t.Fatal(c.RemoteAddr())
+			}
+			if _, err = c.Write([]byte("dns")); err != nil {
+				t.Fatal(err)
+			}
+			from := receive(t, target, "dns")
+			send(t, target, from, "reply")
+			var reply [8]byte
+			if n, err := c.Read(reply[:]); err != nil || string(reply[:n]) != "reply" {
+				t.Fatal("domain reply", err)
+			}
+		})
+	}
+}
+
+func TestServerRejectsPacketCommand(t *testing.T) {
+	for _, tt := range []struct {
+		name, clientEncoding, serverEncoding string
+		udpEnabled                           bool
+	}{
+		{"native disabled", "native", "native", false},
+		{"xudp disabled", "xudp", "xudp", false},
+		{"native sent to xudp server", "native", "xudp", true},
+		{"xudp sent to native server", "xudp", "native", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			id := uuid.Must(uuid.NewV4())
+			client, _ := wire.NewClient(id.String(), "", nil)
+			a, b := net.Pipe()
+			defer a.Close() //nolint:errcheck
+			// No proxy is present. Any attempt at UDP egress fails the test.
+			server := inbound{users: map[uuid.UUID]bool{id: true}, udpEnabled: tt.udpEnabled, packetEncoding: tt.serverEncoding}
+			done := make(chan struct{})
+			go func() { server.serve(t.Context(), b, time.Second); close(done) }()
+			n := clientNetwork{client: client, credential: id, udpEnabled: true, packetEncoding: tt.clientEncoding, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }}}
+			c, err := n.PacketDial(t.Context(), "udp", "graph.test:53")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetDeadline(time.Now().Add(time.Second))
+			if _, err = c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+				t.Fatal("server did not close the rejected carrier", err)
+			}
+			<-done
+		})
+	}
+}
+
+func TestCancelPacketDial(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, _, b := packetPipe(t, encoding)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { _, err := client.PacketDial(ctx, "udp", "host.test:53"); done <- err }()
+			// Interrupt the request after the carrier has accepted its version byte.
+			_ = b.SetReadDeadline(time.Now().Add(time.Second))
+			if _, err := b.Read(make([]byte, 1)); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) || client.packetCount.Load() != 0 {
+				t.Fatal("canceled packet dial", err)
+			}
+		})
+	}
+}
+
+func TestServerExpiresIdlePacketRelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, encoding := range []string{"native", "xudp"} {
+			network := gonnect.NewLoopbackNetwork()
+			defer network.Close() //nolint:errcheck
+			target := targetSocket(t, network, "udp4", "127.0.0.1:0")
+			id := uuid.Must(uuid.NewV4())
+			a, b := net.Pipe()
+			defer a.Close() //nolint:errcheck
+			s := inbound{proxy: network, users: map[uuid.UUID]bool{id: true}, udpEnabled: true, packetEncoding: encoding}
+			done := make(chan struct{})
+			go func() { s.serve(t.Context(), b, handshakeTimeout); close(done) }()
+			dst := M.ParseSocksaddr(target.LocalAddr().String())
+			mux := encoding == "xudp"
+			cmd := byte(vmess.CommandUDP)
+			if mux {
+				cmd = vmess.CommandMux
+			}
+			if err := wire.WriteRequest(a, wire.Request{UUID: id, Command: cmd, Destination: dst}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writeFrame(a, mux, packetFrame{destination: dst, status: vmess.StatusNew, payload: []byte("active")}); err != nil {
+				t.Fatal(err)
+			}
+			receive(t, target, "active")
+			time.Sleep(packetIdleTimeout + time.Second)
+			synctest.Wait()
+			select {
+			case <-done:
+			default:
+				t.Fatal("server retained the idle", encoding, "relay")
+			}
+		}
+	})
+}
+
+func TestXUDPAssociationLimit(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	a, b := net.Pipe()
+	defer a.Close() //nolint:errcheck
+	_ = a.SetDeadline(time.Now().Add(time.Second))
+	server := inbound{udpEnabled: true, packetEncoding: "xudp", users: map[uuid.UUID]bool{id: true}}
+	go server.serve(t.Context(), b, handshakeTimeout)
+	if err := wire.WriteRequest(a, wire.Request{UUID: id, Command: vmess.CommandMux}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var frame bytes.Buffer
+	if _, err := writeFrame(&frame, true, packetFrame{status: vmess.StatusNew, destination: M.ParseSocksaddr("host.test:53")}); err != nil {
+		t.Fatal(err)
+	}
+	// Open idle associations without asking for a UDP socket.
+	header := frame.Bytes()[:frame.Len()-2]
+	header[5] = 0
+	for i := 0; i <= maxMuxAssociations; i++ {
+		header[3] = byte(i)
+		if _, err := a.Write(header); err != nil {
+			t.Fatal("opening association", i, err)
+		}
+	}
+	if err := wire.ReadResponse(a); err != nil {
+		t.Fatal(err)
+	}
+	r := packetReader(a)
+	header, err := r.Peek(6)
+	if err != nil || header[5] != vmess.OptionError {
+		t.Fatalf("association limit must signal a failed session: %x, %v", header, err)
+	}
+	f, err := readFrame(r, true)
+	if err != nil || f.status != vmess.StatusEnd || f.id != maxMuxAssociations {
+		t.Fatalf("association above limit: %v, %v", f, err)
+	}
+	// A session admitted before the limit must still be present.
+	if _, err := writeFrame(a, true, packetFrame{id: 1, status: vmess.StatusEnd}); err != nil {
+		t.Fatal(err)
+	}
+	f, err = readFrame(r, true)
+	if err != nil || f.status != vmess.StatusEnd || f.id != 1 {
+		t.Fatalf("close existing association: %v, %v", f, err)
+	}
+}
+
+func TestXUDPPeerEndReleasesClientSlot(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		flags byte
+		want  error
+	}{
+		{"closed", 0, io.EOF},
+		{"failed", vmess.OptionError, net.ErrClosed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, _, peer := packetPipe(t, "xudp")
+			go func() {
+				_, _ = wire.ReadRequest(peer)
+				_, _ = peer.Write([]byte{wire.Version, 0})
+				_, _ = peer.Write([]byte{0, 4, 0, 0, vmess.StatusEnd, tt.flags})
+			}()
+			c, err := client.ListenPacket(t.Context(), "udp", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetDeadline(time.Now().Add(time.Second))
+			if _, _, err := c.ReadFrom(nil); !errors.Is(err, tt.want) {
+				t.Fatalf("end frame: %v", err)
+			}
+			if _, _, err := c.ReadFrom(nil); !errors.Is(err, tt.want) {
+				t.Fatalf("second read after peer end: %v", err)
+			}
+			if slots := client.packetCount.Load(); slots != 0 {
+				t.Fatalf("peer ended the association but %d slot remains in use", slots)
+			}
+		})
+	}
+}
+
+func TestXUDPLatePacketKeepsOtherAssociation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		proxy := gonnect.NewLoopbackNetwork()
+		defer proxy.Close() //nolint:errcheck
+		target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+		_ = target.SetDeadline(time.Time{})
+		id := uuid.Must(uuid.NewV4())
+		server := inbound{proxy: proxy, users: map[uuid.UUID]bool{id: true}, udpEnabled: true, packetEncoding: "xudp"}
+		peer, raw := net.Pipe()
+		defer peer.Close() //nolint:errcheck
+		go server.serve(t.Context(), raw, handshakeTimeout)
+		if err := wire.WriteRequest(peer, wire.Request{UUID: id, Command: vmess.CommandMux}, nil); err != nil {
+			t.Fatal(err)
+		}
+		sendFrame := func(id uint16, status byte, payload string) {
+			t.Helper()
+			if _, err := writeFrame(peer, true, packetFrame{id: id, status: status, destination: M.ParseSocksaddr(target.LocalAddr().String()), payload: []byte(payload)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sendFrame(1, vmess.StatusNew, "first")
+		receive(t, target, "first")
+		time.Sleep(packetIdleTimeout * 2 / 3)
+		sendFrame(2, vmess.StatusNew, "second")
+		receive(t, target, "second")
+		time.Sleep(packetIdleTimeout * 2 / 3)
+		sendFrame(1, vmess.StatusKeep, "late")
+		if err := wire.ReadResponse(peer); err != nil {
+			t.Fatal("late packet closed the carrier", err)
+		}
+		f, err := readFrame(packetReader(peer), true)
+		if err != nil || f.id != 1 || f.status != vmess.StatusEnd {
+			t.Fatalf("expired session response = %v, %v", f, err)
+		}
+		sendFrame(2, vmess.StatusKeep, "still active")
+		receive(t, target, "still active")
+	})
+}
+
+func TestPacketWriteAfterDeadline(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, proxy, _ := packetFixture(t, encoding)
+			target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+			c, err := client.PacketDial(t.Context(), "udp", target.LocalAddr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetWriteDeadline(time.Now())
+			if _, err := c.Write([]byte("expired")); !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("expired write = %v", err)
+			}
+			if err := c.SetDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Write([]byte("retry")); err != nil {
+				t.Fatal(err)
+			}
+			receive(t, target, "retry")
+		})
+	}
+}
+
+func TestXUDPRejectsScopedUDPAddr(t *testing.T) {
+	client, _, _ := packetFixture(t, "xudp")
+	c, err := client.ListenUDP(t.Context(), "udp6", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	addr := &net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "eth0", Port: 1234}
+	if _, err := c.WriteToUDP(nil, addr); err == nil {
+		t.Fatal("XUDP accepted an address with a zone it cannot transmit")
+	}
+}
+
+func TestPacketReadAfterPartialDatagramDeadline(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, raw, peer := packetPipe(t, encoding)
+			dst := M.ParseSocksaddr("127.0.0.1:53")
+			var frame bytes.Buffer
+			frame.Write([]byte{wire.Version, 0})
+			if _, err := writeFrame(&frame, encoding == "xudp", packetFrame{status: vmess.StatusKeep, destination: dst, payload: []byte("reply")}); err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				_, _ = wire.ReadRequest(peer)
+				// Leave the last byte of the packet pending until the caller retries.
+				_, _ = peer.Write(frame.Bytes()[:frame.Len()-1])
+				_ = raw.SetReadDeadline(time.Now())
+			}()
+			c, err := client.PacketDial(t.Context(), "udp", dst.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			var data [16]byte
+			if n, _, err := c.ReadFrom(data[:]); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("incomplete packet = %d bytes, %v", n, err)
+			}
+			if err := c.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			go func() { _, _ = peer.Write(frame.Bytes()[frame.Len()-1:]) }()
+			if src := receive(t, c, "reply"); src.String() != dst.String() {
+				t.Fatalf("reply from %v, want %v", src, dst)
+			}
+		})
+	}
+}
+
+func TestPacketFrameEOF(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			mux := encoding == "xudp"
+			var frame bytes.Buffer
+			if _, err := writeFrame(&frame, mux, packetFrame{
+				status: vmess.StatusKeep, destination: M.ParseSocksaddr("target.test:53"), payload: []byte("reply"),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for end := 0; end < frame.Len(); end++ {
+				want := io.ErrUnexpectedEOF
+				if end == 0 {
+					want = io.EOF
+				}
+				r := packetReader(bytes.NewReader(frame.Bytes()[:end]))
+				if f, err := readFrame(r, mux); f.payload != nil || !errors.Is(err, want) {
+					t.Fatalf("frame cut at byte %d: payload %q, error %v, want %v", end, f.payload, err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestClosedPacketSocketDiscardsBufferedReplies(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, _, peer := packetPipe(t, encoding)
+			dst := M.ParseSocksaddr("127.0.0.1:53")
+			var replies bytes.Buffer
+			replies.Write([]byte{wire.Version, 0})
+			for _, payload := range []string{"first", "second"} {
+				if _, err := writeFrame(&replies, encoding == "xudp", packetFrame{
+					status: vmess.StatusKeep, destination: dst, payload: []byte(payload),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			go func() {
+				_, _ = wire.ReadRequest(peer)
+				_, _ = readFrame(packetReader(peer), encoding == "xudp")
+				_, _ = peer.Write(replies.Bytes())
+			}()
+			c, err := client.PacketDial(t.Context(), "udp", dst.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = c.SetDeadline(time.Now().Add(time.Second))
+			if _, err := c.Write([]byte("request")); err != nil {
+				t.Fatal(err)
+			}
+			receive(t, c, "first")
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if n, addr, err := c.ReadFrom(make([]byte, 8)); n != 0 || addr != nil || !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("read after close = %d, %v, %v", n, addr, err)
+			}
+		})
+	}
+}
+
+func TestPacketPartialWriteClosesCarrier(t *testing.T) {
+	for _, encoding := range []string{"native", "xudp"} {
+		t.Run(encoding, func(t *testing.T) {
+			client, raw, peer := packetPipe(t, encoding)
+			go func() {
+				_, _ = wire.ReadRequest(peer)
+				_, _ = io.ReadFull(peer, make([]byte, 1))
+				_ = raw.SetWriteDeadline(time.Now())
+			}()
+			c, err := client.PacketDial(t.Context(), "udp", "127.0.0.1:53")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			if n, err := c.Write([]byte("incomplete")); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("partial packet write = %d, %v", n, err)
+			}
+			_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+			if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+				t.Fatalf("carrier after partial frame = %v", err)
+			}
+		})
+	}
+}

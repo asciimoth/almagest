@@ -8,37 +8,50 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
-	M "github.com/sagernet/sing/common/metadata"
 )
 
 const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
 	gonnect.RejectNetwork
-	upstream   gonnect.Network
-	address    string
-	tls        *tls.Config
-	credential uuid.UUID
-	client     *wire.Client
+	upstream       gonnect.Network
+	address        string
+	tls            *tls.Config
+	credential     uuid.UUID
+	client         *wire.Client
+	packetCount    atomic.Int32
+	udpEnabled     bool
+	packetEncoding string
 }
 
 func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.Conn, error) {
+	if isUDP(network) {
+		return n.PacketDial(ctx, network, address)
+	}
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, gonnect.ErrUnsupported
 	}
-	if err := validateAddress(address, false); err != nil {
+	dst, err := parseDestination(network, address)
+	if err != nil {
 		return nil, err
 	}
-	dst := M.ParseSocksaddr(address)
-	if !dst.IsValid() || len(dst.Fqdn) > 255 || dst.Addr.Zone() != "" {
-		return nil, errors.New("invalid VLESS destination")
-	}
+	return n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
+		conn, err := n.client.DialConn(response, dst)
+		if err != nil {
+			return nil, err
+		}
+		return &tcpStream{Conn: conn, transport: stream}, nil
+	})
+}
+
+func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *responseConn) (net.Conn, error)) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	raw, err := n.upstream.Dial(ctx, "tcp", n.address)
@@ -57,7 +70,7 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 		stream = conn
 	}
 	response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
-	conn, err := n.client.DialConn(response, dst)
+	conn, err := handshake(stream, response)
 	if !stop() || ctx.Err() != nil {
 		_ = raw.Close()
 		return nil, ctx.Err()
@@ -66,11 +79,11 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 		_ = raw.Close()
 		return nil, err
 	}
-	return &tcpStream{Conn: conn, transport: stream}, nil
+	return conn, nil
 }
 
 func (n *clientNetwork) DialTCP(ctx context.Context, network, laddr, raddr string) (gonnect.TCPConn, error) {
-	if laddr != "" {
+	if laddr != "" || (network != "tcp" && network != "tcp4" && network != "tcp6") {
 		return nil, gonnect.ErrUnsupported
 	}
 	conn, err := n.Dial(ctx, network, raddr)
@@ -97,11 +110,11 @@ func (c *responseConn) Read(p []byte) (int, error) {
 		if version[0] != wire.Version {
 			return 0, errors.New("invalid VLESS response version")
 		}
-		header, err := c.reader.Peek(2)
+		header, err := peekFull(c.reader, 2)
 		if err != nil {
 			return 0, err
 		}
-		if _, err := c.reader.Peek(2 + int(header[1])); err != nil {
+		if _, err := peekFull(c.reader, 2+int(header[1])); err != nil {
 			return 0, err
 		}
 		c.headerReady = true
@@ -113,21 +126,34 @@ func (c *responseConn) Read(p []byte) (int, error) {
 // readers and route half-close to the layer that owns the TLS session.
 type tcpStream struct {
 	net.Conn
-	transport net.Conn
-	readMu    sync.Mutex
+	transport  net.Conn
+	readMu     sync.Mutex
+	readClosed atomic.Bool
 }
 
 func (c *tcpStream) Read(p []byte) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
+	if c.readClosed.Load() {
+		return 0, net.ErrClosed
+	}
 	return c.Conn.Read(p)
+}
+
+func (c *tcpStream) Close() error {
+	c.readClosed.Store(true)
+	return c.Conn.Close()
 }
 
 func (c *tcpStream) CloseWrite() error { return closeWrite(c.transport) }
 
 func (c *tcpStream) CloseRead() error {
 	if v, ok := c.transport.(interface{ CloseRead() error }); ok {
-		return v.CloseRead()
+		if err := v.CloseRead(); err != nil {
+			return err
+		}
+		c.readClosed.Store(true)
+		return nil
 	}
 	return gonnect.ErrUnsupported
 }
@@ -154,9 +180,11 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
-	tls   *tls.Config
-	users map[uuid.UUID]bool
-	proxy gonnect.Network
+	tls            *tls.Config
+	users          map[uuid.UUID]bool
+	proxy          gonnect.Network
+	udpEnabled     bool
+	packetEncoding string
 }
 
 func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration) {
@@ -176,12 +204,39 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		conn = secure
 	}
 	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux
-	// internally before our handler could enforce the outer TCP-only command.
+	// internally before our handler could enforce the allowed command.
 	req, err := wire.ReadRequest(conn)
-	if err != nil || req.Command != vmess.CommandTCP || req.Flow != "" || !s.users[req.UUID] || !req.Destination.IsValid() || req.Destination.Port == 0 {
+	if err != nil || req.Flow != "" || !s.users[req.UUID] {
 		return
 	}
 	if handshake.Err() != nil {
+		return
+	}
+	if req.Command != vmess.CommandMux {
+		if !validDestination(req.Destination) {
+			return
+		}
+		req.Destination = req.Destination.Unwrap()
+	}
+	switch req.Command {
+	case vmess.CommandTCP:
+		// Continue with a stream dial.
+	case vmess.CommandUDP, vmess.CommandMux:
+		if !s.udpEnabled {
+			return
+		}
+		if req.Command == vmess.CommandUDP && s.packetEncoding != "native" {
+			return
+		}
+		if req.Command == vmess.CommandMux && s.packetEncoding != "xudp" {
+			return
+		}
+		if expire() {
+			cancel()
+			s.servePackets(ctx, conn, req)
+		}
+		return
+	default:
 		return
 	}
 	target, err := s.proxy.Dial(handshake, "tcp", req.Destination.String())

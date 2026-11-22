@@ -258,7 +258,7 @@ func (n *serverNode) start() {
 	_, port, _ := net.SplitHostPort(n.config.address)
 	address := net.JoinHostPort(n.listenHost, port)
 	generation, listen, ctx := n.generation, n.listenNetwork, n.Context()
-	service := inbound{cfg, users, n.proxyNetwork}
+	service := inbound{tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()

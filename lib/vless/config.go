@@ -1,4 +1,4 @@
-// Package vless implements the TCP profile of VLESS version 0.
+// Package vless implements TCP and UDP for VLESS version 0.
 package vless
 
 import (
@@ -18,7 +18,8 @@ import (
 type user struct{ ID, Name, Secret string }
 
 type config struct {
-	server                                           bool
+	server, udpEnabled                               bool
+	packetEncoding                                   string
 	address, uuidSecret, tlsConfig, serverName, alpn string
 	tlsEnabled                                       bool
 	users                                            []user
@@ -26,6 +27,9 @@ type config struct {
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
+	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
+		return false
+	}
 	if c.address != next.address || c.uuidSecret != next.uuidSecret || c.tlsEnabled != next.tlsEnabled {
 		return false
 	}
@@ -49,7 +53,7 @@ func (c config) sameRuntime(next config) bool {
 }
 
 func defaults(server bool) config {
-	c := config{server: server, address: "127.0.0.1:8443", tlsEnabled: true}
+	c := config{server: server, address: "127.0.0.1:8443", tlsEnabled: true, packetEncoding: "native"}
 	if server {
 		c.serverName = "127.0.0.1"
 	}
@@ -95,6 +99,20 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			return c, errors.New("invalid TLS mode")
 		}
 		c.tlsEnabled = v
+	}
+	if raw, ok := values["udpEnabled"]; ok {
+		v, ok := formular.BoolValue(raw)
+		if !ok {
+			return c, errors.New("invalid UDP mode")
+		}
+		c.udpEnabled = v
+	}
+	if raw, ok := values["packetEncoding"]; ok {
+		v, ok := formular.StringValue(raw)
+		if !ok || (v != "native" && v != "xudp") {
+			return c, errors.New("select native or xudp packet encoding")
+		}
+		c.packetEncoding = v
 	}
 	if err := validateProfile(values, c.tlsEnabled); err != nil {
 		return c, err
@@ -203,7 +221,7 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 }
 
 func (c config) values() map[string]any {
-	v := map[string]any{"address": c.address, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
+	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "packetEncoding": c.packetEncoding, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
 	if !c.server {
 		v["tlsConfig"] = c.tlsConfig
 		v["uuidSecret"] = c.uuidSecret

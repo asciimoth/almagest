@@ -79,7 +79,7 @@ func TestUserRevocationAndListenerLifecycle(t *testing.T) {
 		applyConfig(e, server, values)
 	}
 	rows := []formular.ArrayElementValue{{ID: "first", Template: "user", Values: map[string]any{"name": "user one", "uuidSecret": "one"}}, {ID: "second", Template: "user", Values: map[string]any{"name": "user two", "uuidSecret": "two"}}}
-	apply(map[string]any{"address": address, "tlsEnabled": false, "users": rows})
+	apply(map[string]any{"address": address, "tlsEnabled": false, "udpEnabled": true, "users": rows})
 	link := func(port string) uint64 {
 		return e.MustAddTypedLinkByPortName(links.TypeNetwork, transport, "left", "Network", server, "right", port)
 	}
@@ -215,7 +215,31 @@ func TestUserRevocationAndListenerLifecycle(t *testing.T) {
 	issue("first", "")
 	e.WaitNodeLabel(server, address)
 	roundTrip(dial(id1))
+	targetUDP, err := network.ListenUDP(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer targetUDP.Close() //nolint:errcheck
+	carrier, err := network.Dial(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer carrier.Close() //nolint:errcheck
+	udpClient, _ := wire.NewClient(id1, "", nil)
+	packets, err := udpClient.DialEarlyPacketConn(carrier, M.ParseSocksaddr(targetUDP.LocalAddr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = packets.Write([]byte("active")); err != nil {
+		t.Fatal(err)
+	}
+	_ = targetUDP.SetReadDeadline(time.Now().Add(time.Second))
+	var data [16]byte
+	if n, _, err := targetUDP.ReadFrom(data[:]); err != nil || string(data[:n]) != "active" {
+		t.Fatal("active UDP relay", err)
+	}
 	e.Engine.RemoveLink("main", proxy)
+	requireClosedConnection(t, carrier)
 	e.WaitNodeLabel(server, "waiting for proxy")
 	// With an omitted host, publish the endpoint selected by the Network.
 	apply(map[string]any{"address": ":18888"})

@@ -216,18 +216,22 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	esac \
 	&& chmod 0755 /
 
-# Install the pinned Xray peer only in the VLESS compatibility image.
+# Install the pinned VLESS peers only in the VLESS compatibility image.
 ARG E2E_VLESS_COMPAT=0
 RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
         case "$(dpkg --print-architecture)" in \
-            amd64) asset=64; sha=82d4be3a5ed8bd2621df9c9913c3a2761b86a42ae8485da836f7447ff2ec3d4d ;; \
-            arm64) asset=arm64-v8a; sha=1595f446b3d3a2bfe4a737e3cdb4c189c8c4e271322a7a2a0f5ea735b9511e80 ;; \
+            amd64) sing_sha=f59b1253ae0143997cb46915af30d14a33431dcbd7e39edacfcde8d73050faaf; asset=64; sha=82d4be3a5ed8bd2621df9c9913c3a2761b86a42ae8485da836f7447ff2ec3d4d ;; \
+            arm64) sing_sha=90e8b40320971db689b789ab95f54e9762bc24250f29ba59012049ab7867f456; asset=arm64-v8a; sha=1595f446b3d3a2bfe4a737e3cdb4c189c8c4e271322a7a2a0f5ea735b9511e80 ;; \
             *) exit 1 ;; \
         esac \
         && curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v25.3.6/Xray-linux-$asset.zip" -o /tmp/xray.zip \
         && echo "$sha  /tmp/xray.zip" | sha256sum -c - \
         && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/usr/local/bin")' \
-        && chmod 0755 /usr/local/bin/xray && rm /tmp/xray.zip; \
+        && chmod 0755 /usr/local/bin/xray && rm /tmp/xray.zip \
+        && sing_dir="sing-box-1.12.0-linux-$(dpkg --print-architecture)" \
+        && curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v1.12.0/$sing_dir.tar.gz" -o /tmp/sing.tar.gz \
+        && echo "$sing_sha  /tmp/sing.tar.gz" | sha256sum -c - \
+        && tar -xzf /tmp/sing.tar.gz -C /usr/local/bin --strip-components=1 "$sing_dir/sing-box" && rm /tmp/sing.tar.gz; \
     fi
 
 ARG CHUTNEY_COMMIT=6cc158868d722e652975cb4efd5b278d95ff2fbb

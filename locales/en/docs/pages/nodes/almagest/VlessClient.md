@@ -5,6 +5,12 @@ Connect applications to [Network](@port/left/Network). Connect
 sends the requested destination hostname to the server for resolution. It
 supports VLESS version 0 over raw TCP with an empty flow and encryption `none`.
 
+To send datagrams, select **Enable UDP** and match **Packet encoding** to the
+server. The default encoding, `native`, sends packets to one destination per TCP
+connection. Select `xudp` for a packet socket that can send to several
+destinations and report the source of each reply. The client uses TCP on **out**
+for both encodings.
+
 Select a secret that contains a UUID in the standard 36-character form. Grant
 this node access in Secrets. Revoking the secret closes its connections.
 

@@ -1,6 +1,7 @@
 package vless
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -32,6 +33,20 @@ func (n dialNetwork) Dial(ctx context.Context, network, address string) (net.Con
 	return n.dial(ctx, network, address)
 }
 
+func TestDialRejectsMismatchedIPFamily(t *testing.T) {
+	n := clientNetwork{udpEnabled: true, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		t.Error("opened a carrier for an incompatible address")
+		return nil, gonnect.ErrUnsupported
+	}}}
+	for _, network := range []string{"tcp", "udp"} {
+		for family, address := range map[string]string{"4": "[::1]:53", "6": "127.0.0.1:53"} {
+			if _, err := n.Dial(t.Context(), network+family, address); err == nil {
+				t.Errorf("accepted %s%s %s", network, family, address)
+			}
+		}
+	}
+}
+
 func TestClientWireDestination(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	client, err := wire.NewClient(id.String(), "", nil)
@@ -49,7 +64,7 @@ func TestClientWireDestination(t *testing.T) {
 				return a, nil
 			}}}
 			got := make(chan *wire.Request, 1)
-			go func() { req, _ := wire.ReadRequest(b); got <- req; _, _ = b.Write([]byte{0, 0, 'x'}) }()
+			go func() { req, _ := wire.ReadRequest(b); got <- req; _, _ = b.Write([]byte{0, 0, 'x', 'y'}) }()
 			c, err := n.DialTCP(t.Context(), "tcp", "", dest)
 			if err != nil {
 				t.Fatal(err)
@@ -63,6 +78,12 @@ func TestClientWireDestination(t *testing.T) {
 			var response [1]byte
 			if _, err = io.ReadFull(c, response[:]); err != nil || response[0] != 'x' {
 				t.Fatal("incorrect response", err)
+			}
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := c.Read(response[:]); n != 0 || !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("read after close = %d, %v", n, err)
 			}
 			if _, err = n.Dial(t.Context(), "udp", dest); !errors.Is(err, gonnect.ErrUnsupported) {
 				t.Fatal("accepted UDP")
@@ -106,6 +127,23 @@ func TestClientResumesResponseAfterReadDeadline(t *testing.T) {
 	go func() { _, _ = peer.Write([]byte{'b', 'x'}) }()
 	if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
 		t.Fatalf("read after deadline reset = %q, %v", b, err)
+	}
+}
+
+func TestResponseHeaderEOF(t *testing.T) {
+	header := []byte{wire.Version, 2, 'a', 'b'}
+	for end := 0; end <= len(header); end++ {
+		var want error
+		switch {
+		case end == 0:
+			want = io.EOF
+		case end < len(header):
+			want = io.ErrUnexpectedEOF
+		}
+		c := &responseConn{reader: bufio.NewReader(bytes.NewReader(header[:end]))}
+		if err := wire.ReadResponse(c); !errors.Is(err, want) {
+			t.Fatalf("header cut at byte %d: error %v, want %v", end, err, want)
+		}
 	}
 }
 
@@ -253,27 +291,43 @@ func TestServerAcceptsPayloadBeforeClientReadsResponse(t *testing.T) {
 func TestTLSFailureDoesNotSendUUID(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	client, _ := wire.NewClient(id.String(), "", nil)
-	a, b := net.Pipe()
-	n := clientNetwork{client: client, tls: &tls.Config{ServerName: "test", MinVersion: tls.VersionTLS12}, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }}}
-	var received bytes.Buffer
-	done := make(chan struct{})
-	go func() {
-		header := make([]byte, 5)
-		_, _ = io.ReadFull(b, header)
-		received.Write(header)
-		size := int(header[3])<<8 | int(header[4])
-		_, _ = io.CopyN(&received, b, int64(size))
-		_, _ = b.Write([]byte("error"))
-		_, _ = io.Copy(&received, b)
-		_ = b.Close()
-		close(done)
-	}()
-	if _, err := n.Dial(t.Context(), "tcp", "target.test:443"); err == nil {
-		t.Fatal("TLS failure accepted")
-	}
-	<-done
-	if bytes.Contains(received.Bytes(), id[:]) {
-		t.Fatal("UUID sent after handshake failure")
+	for _, tt := range []struct{ network, encoding string }{
+		{"tcp", "native"}, {"udp", "native"}, {"udp", "xudp"},
+	} {
+		t.Run(tt.network+"/"+tt.encoding, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer b.Close() //nolint:errcheck
+			_ = b.SetDeadline(time.Now().Add(time.Second))
+			n := clientNetwork{
+				client: client, credential: id, udpEnabled: true, packetEncoding: tt.encoding,
+				tls:      &tls.Config{ServerName: "test", MinVersion: tls.VersionTLS12},
+				upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }},
+			}
+			var received bytes.Buffer
+			done := make(chan struct{})
+			go func() {
+				header := make([]byte, 5)
+				_, _ = io.ReadFull(b, header)
+				received.Write(header)
+				size := int(header[3])<<8 | int(header[4])
+				_, _ = io.CopyN(&received, b, int64(size))
+				_, _ = b.Write([]byte("error"))
+				_, _ = io.Copy(&received, b)
+				_ = b.Close()
+				close(done)
+			}()
+			if c, err := n.Dial(t.Context(), tt.network, "target.test:443"); err == nil {
+				_ = c.Close()
+				t.Fatal("TLS failure accepted")
+			}
+			<-done
+			if received.Len() < 5 || received.Bytes()[0] != 22 {
+				t.Fatal("missing TLS handshake")
+			}
+			if bytes.Contains(received.Bytes(), id[:]) {
+				t.Fatal("UUID sent after handshake failure")
+			}
+		})
 	}
 }
 
