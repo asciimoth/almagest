@@ -166,7 +166,13 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("invalid VLESS config")
 		return
 	}
-	n.network = &clientNetwork{reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	enc, err := n.config.encryptionClient()
+	if err != nil {
+		n.runtimeError = err.Error()
+		_ = n.SetLabel("invalid VLESS encryption")
+		return
+	}
+	n.network = &clientNetwork{stream: n.config.stream, encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	_ = n.SetLabel(n.config.address)
 	n.sendAll()
 }

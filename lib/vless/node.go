@@ -108,6 +108,10 @@ func (n *settings) form(msg any, rebuild func()) error {
 		case "uuidSecret":
 			selector, _ := formular.StringValue(m.Value)
 			err = n.validateSelector(m.Field, selector)
+		case "decryptionSecret":
+			candidate := n.config
+			candidate.decryptionSecret, _ = formular.StringValue(m.Value)
+			_, _, err = candidate.decryptionServer(&n.Base)
 		case "privateKeySecret":
 			if n.config.security == "reality" {
 				candidate := n.config
@@ -161,6 +165,9 @@ func (n *settings) validateEdit(next config) error {
 	} else if _, err := resolveUUID(&n.Base, next.uuidSecret); err != nil {
 		return err
 	}
+	if _, _, err := next.decryptionServer(&n.Base); err != nil {
+		return err
+	}
 	if _, err := next.realitySettings(&n.Base); err != nil {
 		return err
 	}
@@ -185,6 +192,7 @@ func (n *settings) changed(msg any) bool {
 		change(&n.config.uuidSecret)
 		if n.config.server {
 			change(&n.config.privateKeySecret)
+			change(&n.config.decryptionSecret)
 		}
 		for i := range n.config.users {
 			change(&n.config.users[i].Secret)
@@ -245,6 +253,7 @@ func (n *settings) block() formular.Block {
 	} else {
 		items = append(items, flowField(c.flow), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]))
 	}
+	items = append(items, streamFields(c)...)
 	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp"))
 	formular.ReadonlyWhen(formular.FieldEquals("udpEnabled", false))(&encoding)
 	items = append(items, formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled), encoding)
@@ -288,4 +297,25 @@ func (n *settings) block() formular.Block {
 
 func flowField(value string) formular.Item {
 	return formular.TextField("flow", "VLESS flow", value, formular.AllowedValues("", visionFlow))
+}
+
+func streamFields(c config) []formular.Item {
+	host := formular.TextField("host", "HTTP host", c.stream.Host)
+	formular.ReadonlyWhen(formular.FieldEquals("network", "raw"))(&host)
+	path := formular.TextField("path", "HTTP path", c.stream.Path)
+	formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "grpc")))(&path)
+	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
+	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
+	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("stream-one"))
+	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
+	items := []formular.Item{
+		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "xhttp")),
+		host, path, service, mode,
+	}
+	if !c.server {
+		return append(items, formular.TextField("encryption", "VLESS encryption", c.encryption))
+	}
+	key := nodekit.ConfigSecretNameField("decryptionSecret", "VLESS decryption key secret", c.decryptionSecret, false, "")
+	formular.ReadonlyWhen(formular.FieldEquals("decryption", "none"))(&key)
+	return append(items, formular.TextField("decryption", "VLESS decryption", c.decryption, formular.AllowedValues("none", decryptionProfile)), key)
 }

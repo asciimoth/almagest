@@ -7,12 +7,10 @@ import (
 	"io"
 	"net"
 	"sync"
-	"time"
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/common/buf"
 	"github.com/metacubex/mihomo/transport/vless/vision"
-	"github.com/sagernet/sing/common/bufio/deadline"
 )
 
 // The backend's TLS detector is mutable in both directions. Give the reader
@@ -153,18 +151,3 @@ func (c *visionStream) CloseWrite() error {
 }
 
 func (c *visionStream) Close() error { return c.raw.Close() }
-
-// A client can reset a read deadline partway through a Vision header. Keep
-// the decoder running until the rest of that frame arrives or the stream closes.
-type visionClientConn struct{ net.Conn }
-
-func (c *visionStream) clientConn() visionClientConn {
-	return visionClientConn{deadline.NewConn(c)}
-}
-
-func (c visionClientConn) SetDeadline(t time.Time) error {
-	if err := c.SetReadDeadline(t); err != nil {
-		return err
-	}
-	return c.SetWriteDeadline(t)
-}

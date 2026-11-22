@@ -4,12 +4,14 @@ set -euo pipefail
 source /e2e/lib/common.sh
 target_pid=''
 xray_pid=''
+encryption_pid=''
 frontend_pid=''
 sing_pid=''
 tls_target_pid=''
 cleanup() {
  if [[ -n "$tls_target_pid" ]]; then kill "$tls_target_pid" 2>/dev/null || true; wait "$tls_target_pid" 2>/dev/null || true; fi
  if [[ -n "$sing_pid" ]]; then kill "$sing_pid" 2>/dev/null || true; wait "$sing_pid" 2>/dev/null || true; fi
+ if [[ -n "$encryption_pid" ]]; then kill "$encryption_pid" 2>/dev/null || true; wait "$encryption_pid" 2>/dev/null || true; fi
  if [[ -n "$xray_pid" ]]; then kill "$xray_pid" 2>/dev/null || true; wait "$xray_pid" 2>/dev/null || true; fi
  if [[ -n "$frontend_pid" ]]; then kill "$frontend_pid" 2>/dev/null || true; wait "$frontend_pid" 2>/dev/null || true; fi
  stop_static_http_target "$target_pid"
@@ -26,6 +28,8 @@ frontend_pid=$!
 tls_target_pid=$!
 xray run -config xray.json >"$E2E_RUNTIME/xray.log" 2>&1 &
 xray_pid=$!
+xray-encryption run -config encryption.json >"$E2E_RUNTIME/encryption.log" 2>&1 &
+encryption_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
 sing_pid=$!
 start_daemon
@@ -42,13 +46,26 @@ expect_rejection() {
    *) fail "unexpected curl status $status on rejection fixture $1" ;;
  esac
 }
-for mode in builtin external bare vision reality reality-vision; do
- case "$mode" in builtin) base=12000;; external) base=12010;; bare) base=12020;; vision) base=12040;; reality) base=12050;; reality-vision) base=12060;; esac
+for mode in builtin external bare vision reality reality-vision ws ws-external grpc grpc-external xhttp xhttp-external encrypted encrypted-external; do
+ case "$mode" in builtin) base=12000;; external) base=12010;; bare) base=12020;; vision) base=12040;; reality) base=12050;; reality-vision) base=12060;;
+ ws) base=12300;; ws-external) base=12310;; grpc) base=12320;; grpc-external) base=12330;;
+ xhttp) base=12340;; xhttp-external) base=12350;; encrypted) base=12360;; encrypted-external) base=12370;; esac
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_log_contains almagest/LocalProxy "socks listening on 127.0.0.1:$((base+2))" || fail "SOCKS $mode did not bind"
  [[ "$(get_target "$((base+3))" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
  [[ "$(get_target "$((base+2))" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
+ if ((base >= 12300)); then
+   # Two requests on the same client can share a peer HTTP/2 carrier.
+   for port in "$((base+2))" "$((base+3))"; do
+     if ((port == base+2)); then url=http://target.xray.test:18091/; body='Xray target'; else url=http://target.almagest.test:18090/; body='Almagest target'; fi
+     get_target "$port" "$url" >"$E2E_RUNTIME/parallel-body" &
+     request=$!
+     [[ "$(get_target "$port" "$url")" == "$body" ]] || fail "concurrent request on $port"
+     wait "$request"
+     [[ "$(cat "$E2E_RUNTIME/parallel-body")" == "$body" ]] || fail "concurrent response on $port"
+   done
+ fi
  if [[ $mode == vision || $mode == reality* ]]; then
    for socks in "$((base+2))" "$((base+3))"; do
      curl --fail --silent --show-error --max-time 15 --noproxy '' --socks5-hostname "127.0.0.1:$socks" \

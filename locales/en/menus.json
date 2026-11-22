@@ -1797,6 +1797,24 @@
     "blocks": {
       "config": {
         "items": {
+          "network": {
+            "label": "Stream transport"
+          },
+          "host": {
+            "label": "HTTP host"
+          },
+          "path": {
+            "label": "HTTP path"
+          },
+          "serviceName": {
+            "label": "gRPC service name"
+          },
+          "xhttpMode": {
+            "label": "XHTTP mode"
+          },
+          "encryption": {
+            "label": "VLESS encryption"
+          },
           "address": {
             "label": "Server address"
           },
@@ -1849,6 +1867,27 @@
     "blocks": {
       "config": {
         "items": {
+          "network": {
+            "label": "Stream transport"
+          },
+          "host": {
+            "label": "HTTP host"
+          },
+          "path": {
+            "label": "HTTP path"
+          },
+          "serviceName": {
+            "label": "gRPC service name"
+          },
+          "xhttpMode": {
+            "label": "XHTTP mode"
+          },
+          "decryption": {
+            "label": "VLESS decryption"
+          },
+          "decryptionSecret": {
+            "label": "VLESS decryption key secret"
+          },
           "address": {
             "label": "Listen address"
           },

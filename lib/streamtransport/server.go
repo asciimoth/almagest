@@ -1,0 +1,164 @@
+package streamtransport
+
+import (
+	"context"
+	"crypto/tls"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"golang.org/x/net/netutil"
+)
+
+// Serve accepts carriers only from listener. Limit physical connections and
+// HTTP requests independently because an HTTP/2 client can multiplex requests.
+func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Config, limit int, timeout time.Duration, handle func(context.Context, net.Conn)) error {
+	endpoint, err := p.endpoint()
+	if err != nil {
+		_ = listener.Close()
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	slots := make(chan struct{}, limit)
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(p.Network == "ws")
+	if p.Network != "ws" {
+		protocols.SetHTTP2(cfg != nil)
+		protocols.SetUnencryptedHTTP2(cfg == nil)
+	}
+	srv := &http.Server{Protocols: protocols, TLSConfig: cfg, ReadHeaderTimeout: timeout, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Handler:     p.handler(ctx, endpoint, slots, handle),
+	}
+	limited := netutil.LimitListener(listener, limit)
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	if cfg != nil {
+		err = srv.ServeTLS(limited, "", "")
+	} else {
+		err = srv.Serve(limited)
+	}
+	cancel()
+	_ = srv.Close()
+	stop()
+	// Drain handlers, including hijacked WebSockets, before releasing the worker.
+	for range limit {
+		slots <- struct{}{}
+	}
+	return err
+}
+
+func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, handle func(context.Context, net.Conn)) http.Handler {
+	path := endpoint.EscapedPath()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if ctx.Err() != nil || !strings.EqualFold(r.Host, endpoint.Host) || r.URL.EscapedPath() != path {
+			http.NotFound(w, r)
+			return
+		}
+		if p.Network == "ws" {
+			ws, err := websocket.Accept(w, r, nil)
+			if err == nil {
+				defer ws.CloseNow() //nolint:errcheck
+				handle(ctx, websocket.NetConn(ctx, ws, websocket.MessageBinary))
+			}
+			return
+		}
+		if r.Method != http.MethodPost || r.ProtoMajor != 2 || (p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
+			http.NotFound(w, r)
+			return
+		}
+		if p.Network == "grpc" {
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Set("Trailer", "Grpc-Status")
+		} else {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
+		ctrl := http.NewResponseController(w)
+		if ctrl.Flush() != nil {
+			return
+		}
+		stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl, local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
+		if p.Network == "grpc" {
+			stream.reader = &hunkReader{source: r.Body}
+			stream.writer = hunkWriter{w}
+		}
+		handle(r.Context(), stream)
+		if p.Network == "grpc" {
+			w.Header().Set("Grpc-Status", "0")
+		}
+	})
+}
+
+type httpAddr string
+
+func (a httpAddr) Network() string { return "tcp" }
+func (a httpAddr) String() string  { return string(a) }
+
+type serverStream struct {
+	body            io.ReadCloser
+	reader          io.Reader
+	writer          io.Writer
+	ctrl            *http.ResponseController
+	local, remote   net.Addr
+	readMu, writeMu sync.Mutex
+	mu              sync.Mutex
+	closed, writing bool
+}
+
+func (c *serverStream) Read(b []byte) (int, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	return c.reader.Read(b)
+}
+func (c *serverStream) Write(b []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return 0, net.ErrClosed
+	}
+	c.writing = true
+	c.mu.Unlock()
+	n, err := c.writer.Write(b)
+	if err == nil {
+		err = c.ctrl.Flush()
+	}
+	c.mu.Lock()
+	c.writing = false
+	c.mu.Unlock()
+	return n, err
+}
+func (c *serverStream) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	if c.writing {
+		_ = c.ctrl.SetWriteDeadline(time.Now())
+	}
+	return c.body.Close()
+}
+func (c *serverStream) LocalAddr() net.Addr  { return c.local }
+func (c *serverStream) RemoteAddr() net.Addr { return c.remote }
+func (c *serverStream) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
+}
+func (c *serverStream) SetReadDeadline(t time.Time) error  { return c.ctrl.SetReadDeadline(t) }
+func (c *serverStream) SetWriteDeadline(t time.Time) error { return c.ctrl.SetWriteDeadline(t) }

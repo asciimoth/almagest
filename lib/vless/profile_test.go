@@ -6,6 +6,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/gofrs/uuid/v5"
 	utls "github.com/metacubex/utls"
@@ -402,5 +404,77 @@ func TestVisionFullDuplex(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("server retained closed connection")
+	}
+}
+
+func TestStreamTLSVerification(t *testing.T) {
+	// The test server's certificate is absent from the client's root pool.
+	for _, transport := range []string{"ws", "grpc", "xhttp", "encrypted"} {
+		t.Run(transport, func(t *testing.T) {
+			peer := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("received HTTP before certificate verification") }))
+			peer.EnableHTTP2 = true
+			peer.StartTLS()
+			defer peer.Close()
+			n := clientNetwork{address: peer.Listener.Addr().String(), tls: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: x509.NewCertPool(), ServerName: "example.com"}, upstream: &dialNetwork{dial: new(net.Dialer).DialContext}}
+			if transport == "encrypted" {
+				key, err := ecdh.X25519().GenerateKey(rand.Reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := defaults(false)
+				cfg.encryption = encPrefix + base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+				n.encryption, err = cfg.encryptionClient()
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				n.stream = streamtransport.Profile{Network: transport, Host: "example.com", Path: "/path", ServiceName: "Tunnel", Mode: "stream-one"}
+				n.tls.NextProtos = []string{n.stream.ALPN()}
+			}
+			c, err := n.Dial(t.Context(), "tcp", "example.test:443")
+			if c != nil {
+				_ = c.Close()
+			}
+			var untrusted x509.UnknownAuthorityError
+			if !errors.As(err, &untrusted) {
+				t.Fatalf("expected untrusted CA, got %v", err)
+			}
+		})
+	}
+}
+
+func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
+	for _, server := range []bool{true, false} {
+		for _, network := range []string{"ws", "grpc", "xhttp"} {
+			for _, builtin := range []bool{true, false} {
+				fields := map[string]any{"network": network, "host": "relay.test", "path": "/relay", "serviceName": "Graph", "xhttpMode": "stream-one", "tlsEnabled": builtin}
+				cfg, err := readConfig(configer.NewMemory(fields), server)
+				if err != nil {
+					t.Fatal(err)
+				}
+				explicit, err := cfg.withValues(map[string]any{"alpn": cfg.stream.ALPN()}, false)
+				if err != nil || !cfg.sameRuntime(explicit) {
+					t.Fatal("explicit transport ALPN would replace active streams", err)
+				}
+				saved := configer.NewMemory(nil)
+				if err := (&settings{config: cfg}).OnSave(saved); err != nil {
+					t.Fatal(err)
+				}
+				restored, err := readConfig(saved, server)
+				if err != nil || !cfg.sameRuntime(restored) {
+					t.Fatal("lost transport on restore", err)
+				}
+				for _, bad := range []map[string]any{{"network": ""}, {"security": "reality"}, {"udpEnabled": true}, {"flow": visionFlow}} {
+					if _, err := cfg.withValues(bad, false); err == nil {
+						t.Fatal("accepted incompatible profile edit", bad)
+					}
+					invalid := maps.Clone(fields)
+					maps.Copy(invalid, bad)
+					if _, err := readConfig(configer.NewMemory(invalid), server); err == nil {
+						t.Fatal("accepted incompatible stored profile", bad)
+					}
+				}
+			}
+		}
 	}
 }

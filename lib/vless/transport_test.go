@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/gonnect"
@@ -299,15 +300,16 @@ func TestServerAcceptsPayloadBeforeClientReadsResponse(t *testing.T) {
 func TestTLSFailureDoesNotSendUUID(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	client, _ := wire.NewClient(id.String(), "", nil)
-	for _, tt := range []struct{ network, encoding string }{
-		{"tcp", "native"}, {"udp", "native"}, {"udp", "xudp"},
+	for _, tt := range []struct{ network, encoding, transport string }{
+		{"tcp", "native", "raw"}, {"udp", "native", "raw"}, {"udp", "xudp", "raw"},
+		{"tcp", "native", "ws"}, {"tcp", "native", "grpc"}, {"tcp", "native", "xhttp"},
 	} {
-		t.Run(tt.network+"/"+tt.encoding, func(t *testing.T) {
+		t.Run(tt.network+"/"+tt.encoding+"/"+tt.transport, func(t *testing.T) {
 			a, b := net.Pipe()
 			defer b.Close() //nolint:errcheck
 			_ = b.SetDeadline(time.Now().Add(time.Second))
 			n := clientNetwork{
-				client: client, credential: id, udpEnabled: true, packetEncoding: tt.encoding,
+				stream: streamtransport.Profile{Network: tt.transport, Host: "http.test", ServiceName: "Graph", Path: "/test", Mode: "stream-one"}, client: client, credential: id, udpEnabled: true, packetEncoding: tt.encoding,
 				tls:      &tls.Config{ServerName: "test", MinVersion: tls.VersionTLS12},
 				upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }},
 			}

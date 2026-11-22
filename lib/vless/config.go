@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/gofrs/uuid/v5"
@@ -18,6 +19,8 @@ import (
 type user struct{ ID, Name, Secret, Flow string }
 
 type config struct {
+	stream                                   streamtransport.Profile
+	encryption, decryption, decryptionSecret string
 	profile
 	server, udpEnabled                               bool
 	packetEncoding                                   string
@@ -29,6 +32,9 @@ type config struct {
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
 	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
+		return false
+	}
+	if c.stream.Active() != next.stream.Active() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
 		return false
 	}
 	if c.flow != next.flow || c.security != next.security {
@@ -55,7 +61,7 @@ func (c config) sameRuntime(next config) bool {
 	if c.tlsEnabled && c.serverName != next.serverName {
 		return false
 	}
-	if c.tlsEnabled && c.security != "reality" && (c.tlsConfig != next.tlsConfig || c.alpn != next.alpn) {
+	if c.tlsEnabled && c.security != "reality" && (c.tlsConfig != next.tlsConfig || c.effectiveALPN() != next.effectiveALPN()) {
 		return false
 	}
 	if len(c.users) != len(next.users) {
@@ -75,7 +81,13 @@ func (c config) sameRuntime(next config) bool {
 }
 
 func defaults(server bool) config {
-	c := config{profile: profile{fingerprint: "chrome120"}, server: server, address: "127.0.0.1:8443", tlsEnabled: true, packetEncoding: "native"}
+	c := config{
+		profile:    profile{fingerprint: "chrome120"},
+		stream:     streamtransport.Profile{Network: "raw", Path: "/", Mode: "stream-one"},
+		encryption: "none", decryption: "none",
+		server: server, address: "127.0.0.1:8443",
+		tlsEnabled: true, packetEncoding: "native",
+	}
 	if server {
 		c.serverName = "127.0.0.1"
 	}
@@ -97,6 +109,8 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		ptr *string
 	}{
 		{"address", &c.address},
+		{"network", &c.stream.Network}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
+		{"encryption", &c.encryption}, {"decryption", &c.decryption}, {"decryptionSecret", &c.decryptionSecret},
 		{"flow", &c.flow}, {"security", &c.security},
 		{"publicKey", &c.publicKey}, {"shortId", &c.shortID},
 		{"privateKeySecret", &c.privateKeySecret}, {"realityTarget", &c.target},
@@ -113,6 +127,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			}
 			*field.ptr = strings.TrimSpace(value)
 		}
+	}
+	if c.stream.Network == "tcp" {
+		c.stream.Network = "raw"
 	}
 	if c.tlsConfig == nodekit.DefaultTLSConfigName {
 		// An explicit default and the empty selector resolve to the same policy.
@@ -159,25 +176,10 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
 func validateExtensions(values map[string]any) error {
-	for _, key := range []string{"network", "encryption", "decryption", "reality", "realitySettings", "privateKey"} {
-		raw, exists := values[key]
-		if !exists {
-			continue
+	for _, key := range []string{"reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "xhttpSettings"} {
+		if _, exists := values[key]; exists {
+			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 		}
-		value, ok := raw.(string)
-		if ok {
-			switch key {
-			case "network":
-				if value == "tcp" || value == "raw" {
-					continue
-				}
-			case "encryption", "decryption":
-				if value == "none" {
-					continue
-				}
-			}
-		}
-		return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 	}
 	return nil
 }
@@ -244,6 +246,17 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 
 func (c config) values() map[string]any {
 	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "packetEncoding": c.packetEncoding, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
+	v["network"] = c.stream.Network
+	v["host"] = c.stream.Host
+	v["path"] = c.stream.Path
+	v["serviceName"] = c.stream.ServiceName
+	v["xhttpMode"] = c.stream.Mode
+	if c.server {
+		v["decryption"] = c.decryption
+		v["decryptionSecret"] = c.decryptionSecret
+	} else {
+		v["encryption"] = c.encryption
+	}
 	v["security"] = c.security
 	v["shortId"] = c.shortID
 	if !c.server {
@@ -341,11 +354,18 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]string, map[strin
 	return ids, issues
 }
 
+func (c config) effectiveALPN() string {
+	if alpn := c.stream.ALPN(); alpn != "" {
+		return alpn
+	}
+	return c.alpn
+}
+
 func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	if !c.tlsEnabled || c.security == "reality" {
 		return nil, "", nil
 	}
-	protocols := nodekit.SplitListText(c.alpn)
+	protocols := nodekit.SplitListText(c.effectiveALPN())
 	if c.server {
 		ca, err := nodekit.ResolveTLSLocalCA(base)
 		if err != nil {

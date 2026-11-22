@@ -32,6 +32,8 @@ def keypair():
 
 graph_private, graph_public = keypair()
 peer_private, peer_public = keypair()
+graph_decryption, graph_encryption = keypair()
+peer_decryption, peer_encryption = keypair()
 short_id = "9a1104"
 Path("tls-target").mkdir(exist_ok=True)
 Path("tls-target/large.bin").write_bytes(os.urandom(512 * 1024))
@@ -60,24 +62,56 @@ def stream(server, mode, wrong_ca=False):
         tls = {"serverName": "vless.test", "disableSystemRoot": True}
         if not wrong_ca:
             tls["certificates"] = [{"usage": "verify", "certificateFile": str(directory / "ca.pem")}]
-    return {"network": "tcp", "security": "tls", "tlsSettings": tls}
+    profile = mode.removesuffix("-external")
+    transport = {}
+    if profile in ("ws", "grpc", "xhttp"):
+        tls["alpn"] = ["http/1.1" if profile == "ws" else "h2"]
+        transport = {"network": profile}
+        if profile == "grpc":
+            transport["grpcSettings"] = {"serviceName": "GraphTunnel", "authority": "vless.test"}
+        else:
+            transport[profile + "Settings"] = {"host": "vless.test", "path": "/graph"}
+            if profile == "xhttp":
+                transport["xhttpSettings"]["mode"] = "stream-one"
+    return {"network": "tcp", "security": "tls", "tlsSettings": tls, **transport}
 
 
-for index, mode in enumerate(("builtin", "external", "bare", "vision", "reality", "reality-vision")):
+stream_modes = ["builtin", "external", "bare", "vision", "reality", "reality-vision"]
+for profile in ("ws", "grpc", "xhttp", "encrypted"):
+    stream_modes.extend((profile, profile + "-external"))
+for index, mode in enumerate(stream_modes):
     base = 12000 + 10 * index + (10 if index >= 3 else 0)
+    if index >= 6:
+        base = 12300 + 10 * (index - 6)
+    profile = mode.removesuffix("-external")
     flow = "xtls-rprx-vision" if "vision" in mode else ""
-    builtin = mode not in ("external", "bare")
+    builtin = mode not in ("external", "bare") and not mode.endswith("-external")
     reality = {"security": "reality", "shortId": short_id} if mode.startswith("reality") else {}
     client_security = dict(reality, publicKey=peer_public, fingerprint="firefox120" if flow else "chrome120") if reality else {}
     server_security = dict(reality, privateKeySecret="reality-key",
                            realityTarget="handshake.graph.test:18094", serverName="vless.test") if reality else {}
+    if profile in ("ws", "grpc", "xhttp"):
+        fields = {"network": profile, "host": "vless.test"}
+        if profile == "grpc":
+            fields["serviceName"] = "GraphTunnel"
+        else:
+            fields["path"] = "/graph"
+        if profile == "xhttp":
+            fields["xhttpMode"] = "stream-one"
+        client_security.update(fields)
+        server_security.update(fields)
+    if profile == "encrypted":
+        client_security["encryption"] = "mlkem768x25519plus.native.1rtt." + peer_encryption
+        server_security.update(decryption="mlkem768x25519plus.native.0s", decryptionSecret="decrypt-key")
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
     for role, name in (("Client", client), ("Server", server)):
         network = "Transport"
-        if mode == "external":
+        if mode == "external" or mode.endswith("-external"):
+            alpn = {"ws": "http/1.1", "grpc": "h2", "xhttp": "h2"}.get(profile, "")
             network = "TLS " + name
-            node(network, "TlsWrapper", ["Network -> [Transport] Network"], clientServerName="vless.test")
+            node(network, "TlsWrapper", ["Network -> [Transport] Network"], clientServerName="vless.test",
+                 clientAlpn=alpn, serverAlpn=alpn)
         if role == "Client":
             node(name, "VlessClient", [f"out -> [{network}] Network"], address=f"127.0.0.1:{base+1}",
                  tlsEnabled=builtin, serverName="vless.test", uuidSecret="peer", flow=flow, **client_security)
@@ -91,6 +125,8 @@ for index, mode in enumerate(("builtin", "external", "bare", "vision", "reality"
     inbounds.append({"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
                      "settings": {"decryption": "none", "clients": [{"id": identity, "flow": flow}]},
                      "streamSettings": stream(True, mode)})
+    if profile == "encrypted":
+        inbounds[-1]["settings"]["decryption"] = "mlkem768x25519plus.native.0s." + peer_decryption
     for wrong in ([False, True] if mode == "builtin" else [False]):
         tag = "wrong-ca" if wrong else client
         inbounds.append({"tag": tag, "listen": "127.0.0.1", "port": base+(4 if wrong else 3),
@@ -98,6 +134,8 @@ for index, mode in enumerate(("builtin", "external", "bare", "vision", "reality"
         outbounds.append({"tag": tag, "protocol": "vless", "settings": {"vnext": [{
             "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none", "flow": flow}]}]},
                           "streamSettings": stream(False, mode, wrong)})
+        if profile == "encrypted":
+            outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = "mlkem768x25519plus.native.1rtt." + graph_encryption
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
 # Both servers also receive clients with a single incorrect profile field.
@@ -179,12 +217,19 @@ for index, encoding in enumerate(("native", "xudp")):
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {"Value": graph_private, "Nodes": ["Server reality", "Server reality-vision"]}
+config["Secrets"]["decrypt-key"] = {"Value": graph_decryption, "Nodes": ["Server encrypted", "Server encrypted-external"]}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
 protected.write_text(json.dumps(config))
 Path("alm.hujson").write_text(json.dumps({"nodes": nodes}))
-Path("xray.json").write_text(json.dumps({
+peer_config = {
     "log": {"loglevel": "info"},
     "inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": rules},
     "dns": {"hosts": {"target.xray.test": "127.0.0.1", "vless.test": "127.0.0.1"}, "servers": ["localhost"]},
-}))
+}
+for encrypted, name in ((False, "xray.json"), (True, "encryption.json")):
+    profile = dict(peer_config)
+    profile["inbounds"] = [i for i in inbounds if ("encrypted" in i["tag"]) == encrypted]
+    profile["outbounds"] = [o for o in outbounds if o["tag"] == "target" or ("encrypted" in o["tag"]) == encrypted]
+    profile["routing"] = {"rules": [r for r in rules if ("encrypted" in r["outboundTag"]) == encrypted]}
+    Path(name).write_text(json.dumps(profile))

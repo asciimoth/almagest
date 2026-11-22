@@ -2,8 +2,8 @@
 
 Connect applications to [Network](@port/left/Network). Connect
 [out](@port/right/out) to a Network that can dial the server address. The client
-sends the requested destination hostname to the server for resolution. It
-supports VLESS version 0 over raw TCP with encryption `none`.
+sends the requested destination hostname to the server for resolution. The
+default profile uses VLESS version 0 over raw TCP with encryption `none`.
 
 To send datagrams, select **Enable UDP** and match **Packet encoding** to the
 server. The default encoding, `native`, sends packets to one destination per TCP
@@ -30,11 +30,33 @@ Keep **Built-in TLS** enabled and **Enable UDP** disabled for these profiles.
 The short ID accepts zero to eight bytes in hexadecimal.
 
 To use external TLS, disable **Built-in TLS** and connect **out** to a
-[TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. The VLESS
-node sends its UUID and payload in cleartext on this link. Use a bare stream
-only on an explicitly trusted path. External TLS cannot support features that
-need direct access to the TLS connection, such as Vision and REALITY.
+[TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. With VLESS
+encryption set to `none`, this link carries the UUID and payload in cleartext.
+Use a bare stream only on an explicitly trusted path. External TLS cannot
+support features that need direct access to the TLS connection, such as Vision
+and REALITY.
 
 Restore either VLESS example from **Snapshots → Examples**, then send a request
 from **HTTP Client**. Each example includes a demo UUID in its database. Only
 **VLESS Client** and **VLESS Server** can read it.
+
+## HTTP transports and VLESS Encryption
+
+Select the same **Stream transport** on both nodes. Use TCP destinations and an
+empty flow. The client first connects through **out**, completes TLS, then opens
+the HTTP stream and sends the VLESS request. The HTTP host can differ from the
+dial address and certificate name.
+
+| Transport | Peer settings                                                                               |
+| --------- | ------------------------------------------------------------------------------------------- |
+| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.                       |
+| `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and the single-hunk `Tun` RPC.        |
+| `xhttp`   | Match the host and path. Select `stream-one` over HTTP/2. One POST carries both directions. |
+
+With external TLS, configure the wrapper's client ALPN to match the transport.
+Use `http/1.1` for WebSocket or `h2` for HTTP/2.
+
+For VLESS Encryption, select `raw` and set **VLESS encryption** to
+`mlkem768x25519plus.native.1rtt.PUBLIC_KEY`. Replace `PUBLIC_KEY` with the
+server's X25519 public key in unpadded base64url. The encryption handshake runs
+after TLS and before UUID authentication. Keep `none` for ordinary VLESS.

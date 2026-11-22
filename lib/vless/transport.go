@@ -11,16 +11,21 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
+	"github.com/metacubex/mihomo/transport/vless/encryption"
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
+	"github.com/sagernet/sing/common/bufio/deadline"
 )
 
 const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
 	gonnect.RejectNetwork
+	stream         streamtransport.Profile
+	encryption     *encryption.ClientInstance
 	upstream       gonnect.Network
 	address        string
 	flow           string
@@ -54,7 +59,7 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 			if _, err = protocol.Write(nil); err != nil {
 				return nil, err
 			}
-			return &tcpStream{Conn: v.clientConn(), transport: v}, nil
+			return &tcpStream{Conn: withReadDeadline(v), transport: v}, nil
 		}
 		conn, err := n.client.DialConn(response, dst)
 		if err != nil {
@@ -87,15 +92,39 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 			return nil, err
 		}
 		stream = conn
+		if alpn := n.stream.ALPN(); alpn == "h2" && conn.ConnectionState().NegotiatedProtocol != alpn {
+			_ = raw.Close()
+			return nil, errors.New("peer did not negotiate HTTP/2")
+		}
+	}
+	if n.stream.HTTP() {
+		stream, err = n.stream.Client(ctx, stream)
+		if err == nil && n.stream.Network == "ws" {
+			// The WebSocket adapter closes the carrier when a pending
+			// read times out. Keep that read alive across graph deadlines.
+			stream = withReadDeadline(stream)
+		}
+	} else if n.encryption != nil {
+		var encrypted *encryption.CommonConn
+		encrypted, err = n.encryption.Handshake(stream)
+		if err == nil {
+			stream = withReadDeadline(&encryptedStream{CommonConn: encrypted})
+		}
+	}
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
 	}
 	response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
 	conn, err := handshake(stream, response)
 	if !stop() || ctx.Err() != nil {
 		_ = raw.Close()
+		_ = stream.Close()
 		return nil, ctx.Err()
 	}
 	if err != nil {
 		_ = raw.Close()
+		_ = stream.Close()
 		return nil, err
 	}
 	return conn, nil
@@ -139,6 +168,26 @@ func (c *responseConn) Read(p []byte) (int, error) {
 		c.headerReady = true
 	}
 	return c.reader.Read(p)
+}
+
+// Keep the decoder running if a caller resets its deadline in the middle
+// of a framed stream. Closing the carrier stops the read.
+type framedClientConn struct {
+	net.Conn
+	transport net.Conn
+}
+
+func withReadDeadline(c net.Conn) framedClientConn {
+	return framedClientConn{deadline.NewConn(c), c}
+}
+
+func (c framedClientConn) CloseWrite() error { return closeWrite(c.transport) }
+
+func (c framedClientConn) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
 }
 
 // sing's first Read consumes the VLESS response header. Serialize concurrent
@@ -202,6 +251,8 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
+	stream         streamtransport.Profile
+	decryption     *encryption.ServerInstance
 	reality        *realityProfile
 	tls            *tls.Config
 	users          map[uuid.UUID]string
@@ -231,6 +282,13 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			return
 		}
 		conn = secure
+	}
+	if s.decryption != nil {
+		decrypted, err := s.decryption.Handshake(conn, nil)
+		if err != nil {
+			return
+		}
+		conn = &encryptedStream{CommonConn: decrypted}
 	}
 	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux
 	// internally before our handler could enforce the allowed command.

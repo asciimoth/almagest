@@ -6,9 +6,11 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +37,10 @@ func requireClosedConnection(t *testing.T, conn net.Conn) {
 	t.Helper()
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	var b [1]byte
+	var timeout net.Error
 	if _, err := conn.Read(b[:]); err == nil {
 		t.Fatal("old connection remained open")
-	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+	} else if errors.As(err, &timeout) && timeout.Timeout() {
 		t.Fatal("old connection timed out instead of closing")
 	}
 }
@@ -602,5 +605,131 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 	snapshot, _ := json.Marshal(saved.Snapshot())
 	if strings.Contains(string(snapshot), firstKey) || strings.Contains(string(snapshot), secondKey) || !strings.Contains(string(snapshot), "relay-key") {
 		t.Fatal("incorrect REALITY key persistence")
+	}
+}
+
+func TestStreamProfileReplacement(t *testing.T) {
+	for _, profile := range []string{"ws", "grpc", "xhttp", "encrypted"} {
+		t.Run(profile, func(t *testing.T) {
+			secrets := e2etest.NewSecretsStorage()
+			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
+			sys := e2etest.NewDebugSystem()
+			logs := logging.NewDebugLogFactory(128)
+			rc := receiverClass{&receiver{Receiver: networktest.NewReceiver(32)}}
+			engine, err := almagest.BuildEngine(t.Context(), nil, logs, sys, nil, nil, secrets, nil, []pasta.NodeClass{rc}, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close() //nolint:errcheck
+			e := e2etest.NewNodeE2EFromEngine(t, engine, logs, sys, secrets)
+			source := e.AddNode("almagest/OutNetwork", "carrier")
+			server := e.AddNode(vless.NodeTypeVlessServer, "server")
+			client := e.AddNode(vless.NodeTypeVlessClient, "client")
+			receiver := e.AddNode(rc.ClassName(), "receiver")
+			addr := "127.0.0.1:18892"
+			target, err := sys.OutNetwork.Listen(t.Context(), "tcp", "127.0.0.1:18893")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer target.Close() //nolint:errcheck
+			go func() {
+				for {
+					c, err := target.Accept()
+					if err != nil {
+						return
+					}
+					go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+				}
+			}()
+			clientConfig := map[string]any{"address": addr, "tlsEnabled": false, "uuidSecret": "credential"}
+			serverConfig := map[string]any{"address": addr, "tlsEnabled": false, "users": []formular.ArrayElementValue{{ID: "one", Template: "user", Values: map[string]any{"uuidSecret": "credential"}}}}
+			rotate := func() string {
+				k, err := ecdh.X25519().GenerateKey(rand.Reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				secrets.SetSecret("private", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(k.Bytes())}, "server")
+				return "mlkem768x25519plus.native.1rtt." + base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())
+			}
+			if profile == "encrypted" {
+				clientConfig["encryption"] = rotate()
+				serverConfig["decryption"] = "mlkem768x25519plus.native.0s"
+				serverConfig["decryptionSecret"] = "private"
+			} else {
+				for _, c := range []map[string]any{clientConfig, serverConfig} {
+					c["network"] = profile
+					c["host"] = "relay.test"
+					c["serviceName"] = "Graph"
+					c["path"] = "/stream"
+				}
+			}
+			attach := func(n uint64, port string) uint64 {
+				return e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", n, "right", port)
+			}
+			attach(server, "listen")
+			attach(server, "proxy")
+			e.MustAddTypedLinkByPortName(links.TypeNetwork, client, "left", "Network", receiver, "right", "Network")
+			link := attach(client, "out")
+			applyConfig(e, server, serverConfig)
+			e.WaitNodeLabel(server, addr)
+			applyConfig(e, client, clientConfig)
+			out := networktest.ReceivePayload(t, rc.receiver.Events)
+			dial := func() (net.Conn, error) { return out.Network.Dial(t.Context(), "tcp", target.Addr().String()) }
+			connect := func() net.Conn {
+				t.Helper()
+				e.WaitNodeLabel(server, addr)
+				c, err := dial()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = c.Close() })
+				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+				if _, err = c.Write([]byte("ok")); err != nil {
+					t.Fatal(err)
+				}
+				var b [2]byte
+				if _, err = io.ReadFull(c, b[:]); err != nil || string(b[:]) != "ok" {
+					t.Fatal("echo failed", err)
+				}
+				return c
+			}
+			a, b := connect(), connect()
+			// An application can time out while waiting for data, then
+			// extend the deadline and continue on the same connection.
+			var reply [2]byte
+			_ = a.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+			if _, err := a.Read(reply[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("idle read deadline: %v", err)
+			}
+			_ = a.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if _, err := a.Write([]byte("go")); err != nil {
+				t.Fatal("write after read deadline", err)
+			}
+			if _, err := io.ReadFull(a, reply[:]); err != nil || string(reply[:]) != "go" {
+				t.Fatalf("reply after read deadline = %q, %v", reply, err)
+			}
+			e.Engine.RemoveLink("main", link)
+			requireClosedConnection(t, a)
+			requireClosedConnection(t, b)
+			attach(client, "out")
+			out = networktest.ReceivePayload(t, rc.receiver.Events)
+			a = connect()
+			if profile == "encrypted" {
+				next := rotate()
+				if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "private", SecretNameNew: "private"}}}) {
+					t.Fatal("missing secret change")
+				}
+				requireClosedConnection(t, a)
+				e.WaitNodeLabel(server, addr)
+				c, err := dial()
+				if err == nil {
+					_ = c.Close()
+					t.Fatal("old key accepted")
+				}
+				applyConfig(e, client, map[string]any{"encryption": next})
+				out = networktest.ReceivePayload(t, rc.receiver.Events)
+				connect()
+			}
+		})
 	}
 }

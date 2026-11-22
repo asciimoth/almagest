@@ -64,6 +64,7 @@ require (
 	golang.getoutline.org/sdk v0.0.23 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20260209203927-2842357ff358 // indirect
 	golang.zx2c4.com/wireguard/windows v1.1.1 // indirect
+	google.golang.org/protobuf v1.36.11 // indirect
 	honnef.co/go/tools v0.7.0 // indirect
 )
 

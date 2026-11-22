@@ -14,8 +14,8 @@ graph's MockNetwork. The Almagest REALITY client uses `chrome120` for empty flow
 and `firefox120` for Vision. Both endpoints reject incorrect public keys, short
 IDs, and flows.
 
-Setup generates a UUID, two X25519 key pairs, a CA, and a server certificate for
-each run.
+Setup generates a UUID, four X25519 key pairs, a CA, and a server certificate
+for each run.
 
 The packet fixtures use separate bare TCP listeners inside the test container.
 Each row runs in both directions. A peer client sends two datagrams to a UDP
@@ -33,3 +33,22 @@ TCP listener leaves its UDP port available.
 A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The
 test sends replies in reverse order and checks each source address.
+
+The HTTP transport fixtures run with Xray 25.3.6 in both roles. Each row has a
+built-in TLS case and an `-external` case with a graph TLS wrapper. The HTTP
+authority is `vless.test`. All use empty flow and TCP destinations.
+
+| Fixture | Xray stream settings                                                                   | ALPN       |
+| ------- | -------------------------------------------------------------------------------------- | ---------- |
+| `ws`    | `network: ws`, host `vless.test`, path `/graph`, no early data                         | `http/1.1` |
+| `grpc`  | `network: grpc`, serviceName `GraphTunnel`, authority `vless.test`, multiMode false    | `h2`       |
+| `xhttp` | `network: xhttp`, mode `stream-one`, host `vless.test`, path `/graph`, default padding | `h2`       |
+
+The `encrypted` and `encrypted-external` fixtures run a separate Xray 26.3.27
+process. They use raw TCP, one X25519 key pair per server, and empty flow. Xray
+uses `mlkem768x25519plus.native.1rtt.PUBLIC_KEY` on its outbound and
+`mlkem768x25519plus.native.0s.PRIVATE_KEY` on its inbound. Almagest stores the
+private key in a node-scoped secret. TLS completes before the encryption
+handshake, then VLESS authenticates the UUID. The node uses the Xray-derived
+encryption package in the existing Mihomo dependency. The upstream Xray 26.3.27
+encryption package also compiles with the project's Go 1.26.11.

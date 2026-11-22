@@ -2,8 +2,8 @@
 
 Connect [listen](@port/right/listen) to the Network that accepts clients.
 Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
-node publishes its bound address after the listener opens. It accepts VLESS
-version 0 TCP connections with decryption `none`.
+node publishes its bound address after the listener opens. By default, it
+accepts VLESS version 0 TCP connections with decryption `none`.
 
 To accept datagrams, select **Enable UDP** and match **Packet encoding** to the
 client. Choose `native` for one destination per stream or `xudp` for addressed
@@ -40,7 +40,23 @@ The short ID accepts zero to eight bytes in hexadecimal.
 
 To terminate TLS elsewhere, disable **Built-in TLS** and connect **listen** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted private link
-from an external TLS endpoint. Protect this link because it carries the client
-UUID and payload in cleartext. External termination cannot support features that
-need direct TLS access, such as Vision and REALITY. See the
+from an external TLS endpoint. With VLESS decryption set to `none`, this link
+carries the UUID and payload in cleartext. External termination cannot support
+features that need direct TLS access, such as Vision and REALITY. See the
 [VLESS client example setup](@docs/node/almagest/VlessClient).
+
+## HTTP transports and VLESS Encryption
+
+Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
+the request path. For gRPC, set the service name. For XHTTP, select `stream-one`
+and set the path. Use TCP destinations and empty user flows. The server
+completes TLS, checks the HTTP request, then authenticates VLESS on that stream.
+The HTTP listener accepts up to 256 carriers and 256 active streams. With
+external TLS, set the wrapper's server ALPN to `http/1.1` for WebSocket or `h2`
+for gRPC and XHTTP.
+
+For VLESS Encryption, select `raw` and set **VLESS decryption** to
+`mlkem768x25519plus.native.0s`. Store the X25519 private key in Secrets as
+unpadded base64url. Grant the node access and select that secret in **VLESS
+decryption key secret**. Give the public key to the client. A key change closes
+existing connections. Set decryption to `none` for ordinary VLESS.

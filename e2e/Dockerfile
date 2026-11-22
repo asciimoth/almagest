@@ -220,14 +220,18 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 ARG E2E_VLESS_COMPAT=0
 RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
         case "$(dpkg --print-architecture)" in \
-            amd64) sing_sha=f59b1253ae0143997cb46915af30d14a33431dcbd7e39edacfcde8d73050faaf; asset=64; sha=82d4be3a5ed8bd2621df9c9913c3a2761b86a42ae8485da836f7447ff2ec3d4d ;; \
-            arm64) sing_sha=90e8b40320971db689b789ab95f54e9762bc24250f29ba59012049ab7867f456; asset=arm64-v8a; sha=1595f446b3d3a2bfe4a737e3cdb4c189c8c4e271322a7a2a0f5ea735b9511e80 ;; \
+            amd64) enc_sha=23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae; sing_sha=f59b1253ae0143997cb46915af30d14a33431dcbd7e39edacfcde8d73050faaf; asset=64; sha=82d4be3a5ed8bd2621df9c9913c3a2761b86a42ae8485da836f7447ff2ec3d4d ;; \
+            arm64) enc_sha=4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c; sing_sha=90e8b40320971db689b789ab95f54e9762bc24250f29ba59012049ab7867f456; asset=arm64-v8a; sha=1595f446b3d3a2bfe4a737e3cdb4c189c8c4e271322a7a2a0f5ea735b9511e80 ;; \
             *) exit 1 ;; \
         esac \
         && curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v25.3.6/Xray-linux-$asset.zip" -o /tmp/xray.zip \
         && echo "$sha  /tmp/xray.zip" | sha256sum -c - \
         && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/usr/local/bin")' \
         && chmod 0755 /usr/local/bin/xray && rm /tmp/xray.zip \
+        && curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-$asset.zip" -o /tmp/xray.zip \
+        && echo "$enc_sha  /tmp/xray.zip" | sha256sum -c - \
+        && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/tmp")' \
+        && install -m 0755 /tmp/xray /usr/local/bin/xray-encryption && rm /tmp/xray /tmp/xray.zip \
         && sing_dir="sing-box-1.12.0-linux-$(dpkg --print-architecture)" \
         && curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v1.12.0/$sing_dir.tar.gz" -o /tmp/sing.tar.gz \
         && echo "$sing_sha  /tmp/sing.tar.gz" | sha256sum -c - \

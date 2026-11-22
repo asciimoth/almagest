@@ -26,6 +26,7 @@ type serverNode struct {
 	listenHost                           string
 	worker                               *nodekit.RestartableWorker
 	activeReality                        *realityProfile
+	activeDecryptionKey                  string
 	activeUsers                          map[uuid.UUID]string
 	stopping                             *nodekit.RestartableWorker
 	generation                           uint64
@@ -78,6 +79,7 @@ func (n *serverNode) OnStop() {
 		n.worker = nil
 		n.activeUsers = nil
 		n.activeReality = nil
+		n.activeDecryptionKey = ""
 	}
 	_ = links.CloseNetwork(n.listenNetwork)
 	_ = links.CloseNetwork(n.proxyNetwork)
@@ -204,7 +206,11 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		}
 		if _, ok := msg.(storage.SecretValueChanged); ok && n.worker != nil {
 			users, issues := n.config.credentials(&n.Base)
-			if maps.Equal(users, n.activeUsers) && n.sameRealityKey() {
+			key := ""
+			if n.config.decryption != "none" {
+				key, _ = nodeSecret(&n.Base, n.config.decryptionSecret)
+			}
+			if maps.Equal(users, n.activeUsers) && n.sameRealityKey() && key == n.activeDecryptionKey {
 				n.issues = issues
 				n.sendConfig()
 				return nil
@@ -239,6 +245,7 @@ func (n *serverNode) restart() {
 		n.worker = nil
 		n.activeUsers = nil
 		n.activeReality = nil
+		n.activeDecryptionKey = ""
 		n.stopping = old
 		old.Stop()
 		go func() {
@@ -283,7 +290,12 @@ func (n *serverNode) start() {
 	_, port, _ := net.SplitHostPort(n.config.address)
 	address := net.JoinHostPort(n.listenHost, port)
 	generation, listen, ctx := n.generation, n.listenNetwork, n.Context()
-	service := inbound{reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	dec, key, err := n.config.decryptionServer(&n.Base)
+	if err != nil {
+		n.runtimeError = err.Error()
+		return
+	}
+	service := inbound{stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -316,6 +328,7 @@ func (n *serverNode) start() {
 	}
 	n.worker = worker
 	n.activeUsers = users
+	n.activeDecryptionKey = key
 	n.activeReality = reality
 }
 
@@ -357,6 +370,11 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		label = bound.String()
 	}
 	ready(label)
+	if s.stream.HTTP() {
+		cfg := s.tls
+		s.tls = nil // Serve owns the outer TLS handshake on this listener.
+		return s.stream.Serve(ctx, listener, cfg, maxSessions, handshakeTimeout, func(ctx context.Context, conn net.Conn) { s.serve(ctx, conn, handshakeTimeout) })
+	}
 	slots := make(chan struct{}, maxSessions)
 	for {
 		conn, err := listener.Accept()

@@ -34,6 +34,35 @@ type profile struct {
 }
 
 func (c config) validateProfile() error {
+	if err := c.stream.Validate(); err != nil {
+		return err
+	}
+	if c.server && c.encryption != "none" || !c.server && (c.decryption != "none" || c.decryptionSecret != "") {
+		return errors.New("VLESS encryption setting belongs to the other endpoint")
+	}
+	if _, err := c.encryptionClient(); err != nil {
+		return err
+	}
+	if c.decryption != "none" && (c.decryption != decryptionProfile || c.decryptionSecret == "") {
+		return errors.New("select native VLESS decryption and a key secret")
+	}
+	encrypted := c.encryption != "none" || c.decryption != "none"
+	if encrypted && c.stream.HTTP() {
+		return errors.New("VLESS Encryption requires raw transport")
+	}
+	if c.stream.HTTP() || encrypted {
+		if c.security != "" || c.udpEnabled || c.flow != "" {
+			return errors.New("this profile requires TCP, ordinary TLS or external TLS, and empty flow")
+		}
+		for _, u := range c.users {
+			if u.Flow != "" {
+				return errors.New("this profile requires empty flow for each user")
+			}
+		}
+		if alpn := c.stream.ALPN(); c.tlsEnabled && alpn != "" && c.alpn != "" && c.alpn != alpn {
+			return errors.New("incompatible ALPN for this HTTP transport")
+		}
+	}
 	if c.security != "" && (c.security != "reality" || !c.tlsEnabled) {
 		return errors.New("unsupported VLESS security for the selected TLS mode")
 	}
