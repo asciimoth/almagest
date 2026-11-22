@@ -98,6 +98,13 @@ from this protected policy, not graph configuration. Policy validation rejects
 overlapping writable roots, unsafe read-only sources and targets, unknown
 features, invalid environment inheritance, and incomplete limit requirements.
 
+Child processes do not receive proxy environment variables in any sandbox mode,
+including `off`. Names equal to `PROXY` or ending in `_PROXY` are removed
+without regard to letter case. This includes `HTTP_PROXY`, `HTTPS_PROXY`,
+`ALL_PROXY`, `NO_PROXY`, and protocol-specific variables such as `FTP_PROXY`.
+Templates cannot inherit or set these variables. Nodes configure their network
+paths explicitly.
+
 `DiscoverSystemPrograms` or `--discover-system-programs` can generate the
 built-in Tor policy from the host `PATH`. Discovery is off by default and
 explicit entries take precedence. Discovery is best effort: failure is stored as

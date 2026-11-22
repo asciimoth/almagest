@@ -514,6 +514,11 @@ func (c *command) closeOutputWritersLocked() error {
 func (c *command) environment() []string {
 	if c.instance.backend.policy.Mode == sandbox.Off {
 		result := os.Environ()
+		// Proxy settings belong to the node's network path, even in off mode.
+		result = slices.DeleteFunc(result, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return policy.IsProxyEnvironment(name)
+		})
 		slices.Sort(result)
 		return result
 	}

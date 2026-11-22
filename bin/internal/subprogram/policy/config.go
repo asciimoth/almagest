@@ -486,15 +486,25 @@ func validEnvironmentName(name string) bool {
 }
 
 func reservedEnvironment(name string) bool {
+	if IsProxyEnvironment(name) {
+		return true
+	}
 	switch strings.ToUpper(name) {
 	case "ALMAGEST_SANDBOX_TEMP", "ALMAGEST_SANDBOX_STATE", "TMPDIR", "TMP", "TEMP", "HOME", "PATH",
 		"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
 		"BASH_ENV", "ENV", "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "PYTHONPATH", "PYTHONHOME", "NODE_OPTIONS",
-		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN":
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN":
 		return true
 	default:
 		return strings.HasSuffix(strings.ToUpper(name), "_PASSWORD") || strings.HasSuffix(strings.ToUpper(name), "_SECRET") || strings.HasSuffix(strings.ToUpper(name), "_TOKEN")
 	}
+}
+
+// IsProxyEnvironment reports whether name is PROXY or ends in _PROXY,
+// without regard to letter case.
+func IsProxyEnvironment(name string) bool {
+	name = strings.ToUpper(name)
+	return name == "PROXY" || strings.HasSuffix(name, "_PROXY")
 }
 
 func hasDescendantCycle(programs map[sandbox.ProgramID]Program) bool {

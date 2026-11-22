@@ -36,6 +36,16 @@ func TestDirectHelperProcess(t *testing.T) {
 		if _, err := fmt.Fprintf(os.Stdout, "%s|%s|%s", os.Getenv("ALMAGEST_SANDBOX_TEMP"), os.Getenv("HOME"), os.Getenv("UNLISTED_SANDBOX_TEST")); err != nil {
 			os.Exit(92)
 		}
+	case "environment-names":
+		var present []string
+		for _, name := range strings.Split(os.Args[separator+2], ",") {
+			if _, ok := os.LookupEnv(name); ok {
+				present = append(present, name)
+			}
+		}
+		if _, err := fmt.Fprint(os.Stdout, strings.Join(present, ",")); err != nil {
+			os.Exit(92)
+		}
 	case "identity":
 		if _, err := fmt.Fprint(os.Stdout, helperIdentity()); err != nil {
 			os.Exit(92)
@@ -446,6 +456,42 @@ func TestDirectOffInheritsNormalEnvironment(t *testing.T) {
 	parts := strings.Split(string(output), "|")
 	if len(parts) != 3 || parts[0] != "host-temp" || parts[1] != "host-home" || parts[2] != "visible-off" {
 		t.Fatalf("environment=%q", output)
+	}
+}
+
+func TestDirectCommandDropsProxyEnvironment(t *testing.T) {
+	names := []string{
+		"HTTP_PROXY", "http_proxy", "Https_Proxy", "HTTPS_PROXY", "https_proxy",
+		"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "FTP_PROXY", "ftp_proxy",
+		"SOCKS_PROXY", "socks_proxy", "WS_PROXY", "wss_proxy", "RSYNC_PROXY",
+		"CUSTOM_PROXY", "PROXY", "proxy", "EMPTY_PROXY",
+	}
+	for _, name := range names {
+		t.Setenv(name, "test-proxy")
+	}
+	t.Setenv("EMPTY_PROXY", "")
+	const unrelated = "UNLISTED_SANDBOX_PROXY_TEST"
+	t.Setenv(unrelated, "keep-off")
+	names = append(names, unrelated)
+	for _, mode := range []sandbox.Mode{sandbox.Off, sandbox.Auto} {
+		t.Run(string(mode), func(t *testing.T) {
+			instance := prepareInstance(t, testBackend(t, mode))
+			command, err := instance.NewCommand("helper", launch("environment-names", strings.Join(names, ",")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := sandbox.Output(context.Background(), command, 512)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if mode == sandbox.Off {
+				want = unrelated
+			}
+			if string(output) != want {
+				t.Fatalf("child environment names = %q, want %q", output, want)
+			}
+		})
 	}
 }
 

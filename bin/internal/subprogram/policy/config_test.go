@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	sandbox "github.com/asciimoth/gobox"
@@ -166,6 +167,41 @@ func TestNormalizeRejectsPolicyAuthorityShifts(t *testing.T) {
 			mutate(&input)
 			if _, err := Normalize(input); err == nil {
 				t.Fatal("invalid policy accepted")
+			}
+		})
+	}
+}
+
+func TestNormalizeRejectsProxyEnvironment(t *testing.T) {
+	for _, mode := range []sandbox.Mode{sandbox.Off, sandbox.Auto, sandbox.Strict} {
+		t.Run(string(mode), func(t *testing.T) {
+			baseline := validConfig(t)
+			baseline.Mode = mode
+			value := baseline.Templates["test"]
+			value.Environment.Set = map[string]string{"SANDBOX_PROXY_TEST": "allowed"}
+			baseline.Templates["test"] = value
+			if _, err := Normalize(baseline); err != nil {
+				t.Fatalf("valid policy rejected: %v", err)
+			}
+			for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY", "SOCKS_PROXY", "WS_PROXY", "WSS_PROXY", "RSYNC_PROXY", "CUSTOM_PROXY", "PROXY"} {
+				for _, variant := range []string{name, strings.ToLower(name), strings.ToLower(name[:1]) + name[1:]} {
+					t.Run(variant, func(t *testing.T) {
+						for _, inherit := range []bool{false, true} {
+							input := validConfig(t)
+							input.Mode = mode
+							value := input.Templates["test"]
+							if inherit {
+								value.Environment.Inherit = []string{variant}
+							} else {
+								value.Environment.Set = map[string]string{variant: "test-proxy"}
+							}
+							input.Templates["test"] = value
+							if _, err := Normalize(input); err == nil {
+								t.Fatalf("proxy environment accepted: inherit=%t", inherit)
+							}
+						}
+					})
+				}
 			}
 		})
 	}
