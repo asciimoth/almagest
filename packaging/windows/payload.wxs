@@ -153,6 +153,14 @@
                Guid="4912FE45-6F12-5608-A577-197E337E7620" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_bd8da52cc97cac5618e8ce73" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\NetworkRouter.md" KeyPath="yes" />
     </Component>
+    <Component Id="Locales_44854eabcd74503b8896266f" Directory="LOCALESFOLDER"
+               Guid="79E64FEA-4E29-5AFA-B517-C7AAF7EC4D3E" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_44854eabcd74503b8896266f" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\Obfs4Client.md" KeyPath="yes" />
+    </Component>
+    <Component Id="Locales_42f0edf3829b2cf8a1468bb9" Directory="LOCALESFOLDER"
+               Guid="1326DE29-3045-5F4A-B237-DA430ED61979" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_42f0edf3829b2cf8a1468bb9" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\Obfs4Server.md" KeyPath="yes" />
+    </Component>
     <Component Id="Locales_e1944b8399d4c6603b14ad11" Directory="LOCALESFOLDER"
                Guid="FE272C0C-C5B8-5B0D-B152-1A46CF433D3C" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_e1944b8399d4c6603b14ad11" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\OutDns.md" KeyPath="yes" />
@@ -160,6 +168,10 @@
     <Component Id="Locales_aba575f9e6f86c4b6168c7d8" Directory="LOCALESFOLDER"
                Guid="E89C32B9-8248-5D29-8F2E-E10E2F1D64EE" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_aba575f9e6f86c4b6168c7d8" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\OutNetwork.md" KeyPath="yes" />
+    </Component>
+    <Component Id="Locales_0cf24a745ead76e5df9250f6" Directory="LOCALESFOLDER"
+               Guid="0748E53D-2080-5B2B-BA38-8F1BFE2FB47C" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_0cf24a745ead76e5df9250f6" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\PortMapping.md" KeyPath="yes" />
     </Component>
     <Component Id="Locales_2665192310e97378d0011783" Directory="LOCALESFOLDER"
                Guid="EC8099F8-40E3-5EFA-B06E-92A04E99CD01" Subdirectory="en\docs\pages\nodes\almagest">
@@ -869,6 +881,18 @@
                Guid="F30B83BB-67ED-5185-BF91-5957B636DD60" Subdirectory="045-shadowsocks-client-and-server">
       <File Id="File_6d83e3f56970366ca44e30ca" Source="$(var.SourceDir)\examples\045-shadowsocks-client-and-server\manifest.json" KeyPath="yes" />
     </Component>
+    <Component Id="Examples_a83f67f0b5fbbb3bc51351fb" Directory="EXAMPLESFOLDER"
+               Guid="7DFCF055-612E-5CB8-90DE-F0BEFF2A181A" Subdirectory="046-socks-over-obfs4">
+      <File Id="File_a83f67f0b5fbbb3bc51351fb" Source="$(var.SourceDir)\examples\046-socks-over-obfs4\config.hujson" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_708930ca0470dd30897b68fd" Directory="EXAMPLESFOLDER"
+               Guid="5F7D11FC-F1A4-5874-90AB-E5BD473C92A3" Subdirectory="046-socks-over-obfs4\files">
+      <File Id="File_708930ca0470dd30897b68fd" Source="$(var.SourceDir)\examples\046-socks-over-obfs4\files\kv.db" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_1f144b6ec9548d4170c7e419" Directory="EXAMPLESFOLDER"
+               Guid="F8FA9258-C6D2-5837-8825-016284BA8D64" Subdirectory="046-socks-over-obfs4">
+      <File Id="File_1f144b6ec9548d4170c7e419" Source="$(var.SourceDir)\examples\046-socks-over-obfs4\manifest.json" KeyPath="yes" />
+    </Component>
   </Fragment>
 
   <Fragment>
@@ -911,8 +935,11 @@
       <ComponentRef Id="Locales_d66ef03895fa758c90b253f7" />
       <ComponentRef Id="Locales_422118356d776f197f7eb1f9" />
       <ComponentRef Id="Locales_bd8da52cc97cac5618e8ce73" />
+      <ComponentRef Id="Locales_44854eabcd74503b8896266f" />
+      <ComponentRef Id="Locales_42f0edf3829b2cf8a1468bb9" />
       <ComponentRef Id="Locales_e1944b8399d4c6603b14ad11" />
       <ComponentRef Id="Locales_aba575f9e6f86c4b6168c7d8" />
+      <ComponentRef Id="Locales_0cf24a745ead76e5df9250f6" />
       <ComponentRef Id="Locales_2665192310e97378d0011783" />
       <ComponentRef Id="Locales_877e42baaa00e135f125beb0" />
       <ComponentRef Id="Locales_b175c894f74b2af00b59ec58" />
@@ -1095,6 +1122,9 @@
       <ComponentRef Id="Examples_ae94c2411739a5e73cedf871" />
       <ComponentRef Id="Examples_0d98d6cfaeaeb1163cdd4e0b" />
       <ComponentRef Id="Examples_6d83e3f56970366ca44e30ca" />
+      <ComponentRef Id="Examples_a83f67f0b5fbbb3bc51351fb" />
+      <ComponentRef Id="Examples_708930ca0470dd30897b68fd" />
+      <ComponentRef Id="Examples_1f144b6ec9548d4170c7e419" />
     </ComponentGroup>
   </Fragment>
 

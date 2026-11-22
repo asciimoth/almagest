@@ -20,7 +20,10 @@
     "almagest/NetCheck",
     "almagest/NetworkFirewall",
     "almagest/NetworkRouter",
+    "almagest/Obfs4Client",
+    "almagest/Obfs4Server",
     "almagest/OutNetwork",
+    "almagest/PortMapping",
     "almagest/Remapper",
     "almagest/ShadowsocksClient",
     "almagest/ShadowsocksServer",
@@ -648,6 +651,44 @@
         }
       ]
     },
+    "almagest/Obfs4Client": {
+      "primary_type": "almagest/network",
+      "initial_ports": [
+        {
+          "direction": "left",
+          "name": "Network",
+          "types": [
+            "almagest/network"
+          ]
+        },
+        {
+          "direction": "right",
+          "name": "out",
+          "types": [
+            "almagest/network"
+          ]
+        }
+      ]
+    },
+    "almagest/Obfs4Server": {
+      "primary_type": "almagest/network",
+      "initial_ports": [
+        {
+          "direction": "left",
+          "name": "Network",
+          "types": [
+            "almagest/network"
+          ]
+        },
+        {
+          "direction": "right",
+          "name": "out",
+          "types": [
+            "almagest/network"
+          ]
+        }
+      ]
+    },
     "almagest/OutDns": {
       "primary_type": "almagest/dns",
       "initial_ports": [
@@ -665,6 +706,18 @@
       "initial_ports": [
         {
           "direction": "left",
+          "name": "Network",
+          "types": [
+            "almagest/network"
+          ]
+        }
+      ]
+    },
+    "almagest/PortMapping": {
+      "primary_type": "almagest/network",
+      "initial_ports": [
+        {
+          "direction": "right",
           "name": "Network",
           "types": [
             "almagest/network"

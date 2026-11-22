@@ -22,6 +22,8 @@
   "almagest/NetworkFirewall": "Network firewall",
   "almagest/NetworkRouter": "Network router",
   "almagest/OutDns": "System outbound DNS",
+  "almagest/Obfs4Client": "obfs4 client",
+  "almagest/Obfs4Server": "obfs4 server",
   "almagest/OutNetwork": "System outbound network",
   "almagest/PortMapping": "Port mapping",
   "almagest/Remapper": "Network remapper",

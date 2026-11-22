@@ -1,0 +1,28 @@
+{
+  "Admin": {
+    "Web": 0,
+    "Unix": "%E2E_ADMIN_SOCK%"
+  },
+  "Secrets": {
+    "obfs4-lab-node-id": {
+      "Value": "1212121212121212121212121212121212121212",
+      "Nodes": [
+        "Reference client peer",
+        "Server transport"
+      ]
+    },
+    "obfs4-lab-private-key": {
+      "Value": "3434343434343434343434343434343434343434343434343434343434343434",
+      "Nodes": [
+        "Reference client peer",
+        "Server transport"
+      ]
+    },
+    "obfs4-lab-drbg-seed": {
+      "Value": "565656565656565656565656565656565656565656565656",
+      "Nodes": [
+        "Reference client peer"
+      ]
+    }
+  }
+}

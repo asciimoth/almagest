@@ -1,0 +1,68 @@
+// Send the HTTP request through the SOCKS proxy on the shared obfs4 mock network.
+// The bundled secret database grants the server access to a fixed lab identity.
+{
+  "nodes": {
+    "HTTP Client": {
+      "Class": "almagest/HttpClient",
+      "Pos": "{\"x\":0,\"y\":0}",
+      "Links": [
+        "Network -> [SOCKS Client] Network"
+      ],
+      "url": "http://127.0.0.1:8080/"
+    },
+    "SOCKS Client": {
+      "Class": "almagest/SocksClient",
+      "Pos": "{\"x\":250,\"y\":0}",
+      "Links": [
+        "out -> [Client transport] Network"
+      ],
+      "proxyURL": "socks5://127.0.0.1:1080"
+    },
+    "Client transport": {
+      "Class": "almagest/Obfs4Client",
+      "Pos": "{\"x\":500,\"y\":0}",
+      "Links": [
+        "out -> [Bridge network] Network"
+      ],
+      "cert": "EhISEhISEhISEhISEhISEhISEhL/yVGqby+gMJbR0bV5c1svb4QBn+L2F6pl/z1ocF8lJw"
+    },
+    "Bridge network": {
+      "Class": "almagest/MockNetwork",
+      "Pos": "{\"x\":750,\"y\":100}"
+    },
+    "Server transport": {
+      "Class": "almagest/Obfs4Server",
+      "Pos": "{\"x\":500,\"y\":200}",
+      "Links": [
+        "out -> [Bridge network] Network"
+      ],
+      "nodeIDSecret": "obfs4-lab-node-id",
+      "privateKeySecret": "obfs4-lab-private-key",
+      "drbgSeedSecret": "obfs4-lab-drbg-seed"
+    },
+    "SOCKS Server": {
+      "Class": "almagest/SocksServer",
+      "Pos": "{\"x\":250,\"y\":200}",
+      "Links": [
+        "listen -> [Server transport] Network",
+        "proxy -> [Service network] Network"
+      ],
+      "socksPort": 1080,
+      "wsPort": 0
+    },
+    "Service network": {
+      "Class": "almagest/MockNetwork",
+      "Pos": "{\"x\":500,\"y\":400}"
+    },
+    "HTTP Server": {
+      "Class": "almagest/HttpServer",
+      "Pos": "{\"x\":250,\"y\":400}",
+      "Links": [
+        "Network -> [Service network] Network"
+      ],
+      "response": "SOCKS over obfs4",
+      "host": "127.0.0.1",
+      "port": 8080
+    }
+  }
+}

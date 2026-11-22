@@ -1,0 +1,115 @@
+{
+  "Logs": {
+    "Cache": {
+      "Debug": 1024,
+      "Info": 256
+    }
+  },
+  "nodes": {
+    "SOCKS Client": {
+      "Class": "almagest/SocksClient",
+      "Pos": "{\"x\":250,\"y\":0}",
+      "Links": [
+        "out -> [Client transport] Network"
+      ],
+      "proxyURL": "socks5://127.0.0.1:1080"
+    },
+    "Client transport": {
+      "Class": "almagest/Obfs4Client",
+      "Pos": "{\"x\":500,\"y\":0}",
+      "Links": [
+        "out -> [Bridge network] Network"
+      ],
+      "cert": "EhISEhISEhISEhISEhISEhISEhL/yVGqby+gMJbR0bV5c1svb4QBn+L2F6pl/z1ocF8lJw"
+    },
+    "Bridge network": {
+      "Class": "almagest/MockNetwork",
+      "Pos": "{\"x\":750,\"y\":100}"
+    },
+    "Server transport": {
+      "Class": "almagest/Obfs4Server",
+      "Pos": "{\"x\":500,\"y\":200}",
+      "Links": [
+        "out -> [Bridge network] Network"
+      ],
+      "nodeIDSecret": "obfs4-lab-node-id",
+      "privateKeySecret": "obfs4-lab-private-key"
+    },
+    "SOCKS Server": {
+      "Class": "almagest/SocksServer",
+      "Pos": "{\"x\":250,\"y\":200}",
+      "Links": [
+        "listen -> [Server transport] Network",
+        "proxy -> [Service network] Network"
+      ],
+      "socksPort": 1080,
+      "wsPort": 0
+    },
+    "Service network": {
+      "Class": "almagest/MockNetwork",
+      "Pos": "{\"x\":500,\"y\":400}"
+    },
+    "HTTP Server": {
+      "Class": "almagest/HttpServer",
+      "Pos": "{\"x\":250,\"y\":400}",
+      "Links": [
+        "Network -> [Service network] Network"
+      ],
+      "response": "SOCKS over obfs4",
+      "host": "127.0.0.1",
+      "port": 8080
+    },
+    "Local proxy to mock service": {
+      "Class": "almagest/LocalProxy",
+      "Pos": "{\"x\":0,\"y\":0}",
+      "Links": [
+        "proxy -> [SOCKS Client] Network"
+      ],
+      "socksPort": 12081,
+      "wsPort": 0
+    },
+    "Host network": {
+      "Class": "almagest/OutNetwork",
+      "Pos": "{\"x\":750,\"y\":600}"
+    },
+    "Reference client peer": {
+      "Class": "almagest/Obfs4Server",
+      "Pos": "{\"x\":500,\"y\":600}",
+      "Links": [
+        "out -> [Host network] Network"
+      ],
+      "iatMode": 1,
+      "nodeIDSecret": "obfs4-lab-node-id",
+      "privateKeySecret": "obfs4-lab-private-key",
+      "drbgSeedSecret": "obfs4-lab-drbg-seed"
+    },
+    "HTTP for reference client": {
+      "Class": "almagest/HttpServer",
+      "Pos": "{\"x\":250,\"y\":600}",
+      "Links": [
+        "Network -> [Reference client peer] Network"
+      ],
+      "host": "127.0.0.1",
+      "port": 18094,
+      "response": "Reference client passed"
+    },
+    "Reference server peer": {
+      "Class": "almagest/Obfs4Client",
+      "Pos": "{\"x\":500,\"y\":800}",
+      "Links": [
+        "out -> [Host network] Network"
+      ],
+      "cert": "EhISEhISEhISEhISEhISEhISEhL/yVGqby+gMJbR0bV5c1svb4QBn+L2F6pl/z1ocF8lJw",
+      "iatMode": 1
+    },
+    "Local proxy to reference server": {
+      "Class": "almagest/LocalProxy",
+      "Pos": "{\"x\":250,\"y\":800}",
+      "Links": [
+        "proxy -> [Reference server peer] Network"
+      ],
+      "socksPort": 12082,
+      "wsPort": 0
+    }
+  }
+}

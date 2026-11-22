@@ -18,6 +18,7 @@ import (
 	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	httpnodes "github.com/asciimoth/almagest/lib/http"
 	networknodes "github.com/asciimoth/almagest/lib/network"
+	obfs4nodes "github.com/asciimoth/almagest/lib/obfs4"
 	socksnodes "github.com/asciimoth/almagest/lib/socks"
 	tailscalenodes "github.com/asciimoth/almagest/lib/tailscale"
 	tlsnodes "github.com/asciimoth/almagest/lib/tls"
@@ -40,6 +41,7 @@ func productionClasses() []pasta.NodeClass {
 	classes = append(classes, dnsnodes.Classes(nil)...)
 	classes = append(classes, httpnodes.Classes(nil)...)
 	classes = append(classes, networknodes.Classes(nil)...)
+	classes = append(classes, obfs4nodes.Classes(nil)...)
 	classes = append(classes, socksnodes.Classes(nil)...)
 	classes = append(classes, tailscalenodes.Classes(nil)...)
 	classes = append(classes, tlsnodes.Classes(nil)...)

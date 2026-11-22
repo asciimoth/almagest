@@ -1,0 +1,5 @@
+{
+  "format": 1,
+  "name": "SOCKS over obfs4",
+  "comment": "Connect a SOCKS client and server through obfs4 on a mock network."
+}

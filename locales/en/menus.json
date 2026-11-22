@@ -644,6 +644,50 @@
       }
     }
   },
+  "almagest/Obfs4Client": {
+    "blocks": {
+      "config": {
+        "items": {
+          "iatMode": {
+            "label": "IAT mode",
+            "help": "Inter-arrival timing for outgoing data. Use 0 to disable it, 1 for standard timing, or 2 for paranoid timing."
+          },
+          "cert": {
+            "label": "Server certificate",
+            "help": "Paste the cert value from the bridge line or the obfs4 server menu."
+          }
+        }
+      }
+    }
+  },
+  "almagest/Obfs4Server": {
+    "blocks": {
+      "config": {
+        "items": {
+          "iatMode": {
+            "label": "IAT mode",
+            "help": "Inter-arrival timing for outgoing data. Use 0 to disable it, 1 for standard timing, or 2 for paranoid timing."
+          },
+          "nodeIDSecret": {
+            "label": "Node ID secret",
+            "help": "Select a secret with the 40-character hexadecimal node ID. Leave it empty to generate one."
+          },
+          "privateKeySecret": {
+            "label": "Private key secret",
+            "help": "Select a secret with the 64-character hexadecimal private key. Leave it empty to generate one."
+          },
+          "drbgSeedSecret": {
+            "label": "DRBG seed secret",
+            "help": "Select a secret with the 48-character hexadecimal padding seed. Leave it empty to generate one."
+          },
+          "cert": {
+            "label": "Client certificate",
+            "help": "Copy this value to the obfs4 client."
+          }
+        }
+      }
+    }
+  },
   "almagest/ShadowsocksClient": {
     "blocks": {
       "config": {

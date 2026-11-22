@@ -10,6 +10,7 @@ import (
 	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	httpnodes "github.com/asciimoth/almagest/lib/http"
 	networknodes "github.com/asciimoth/almagest/lib/network"
+	obfs4nodes "github.com/asciimoth/almagest/lib/obfs4"
 	socksnodes "github.com/asciimoth/almagest/lib/socks"
 	tailscalenodes "github.com/asciimoth/almagest/lib/tailscale"
 	tlsnodes "github.com/asciimoth/almagest/lib/tls"
@@ -26,6 +27,7 @@ func packageNodeClasses(runtime *engine, isDebug bool) []pasta.NodeClass {
 	classes = append(classes, dnsnodes.Classes(runtime)...)
 	classes = append(classes, httpnodes.Classes(runtime)...)
 	classes = append(classes, networknodes.Classes(runtime)...)
+	classes = append(classes, obfs4nodes.Classes(runtime)...)
 	classes = append(classes, socksnodes.Classes(runtime)...)
 	classes = append(classes, tailscalenodes.Classes(runtime)...)
 	classes = append(classes, tlsnodes.Classes(runtime)...)
