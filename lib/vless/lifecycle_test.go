@@ -1,6 +1,10 @@
 package vless_test
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,11 +17,13 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/logging"
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/testkit"
 	"github.com/asciimoth/almagest/lib/testkit/e2etest"
 	"github.com/asciimoth/almagest/lib/testkit/networktest"
 	"github.com/asciimoth/almagest/lib/vless"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
+	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 	"github.com/gofrs/uuid/v5"
@@ -43,6 +49,50 @@ func applyConfig(e *e2etest.NodeE2E, node uint64, values map[string]any) {
 	}) {
 		e.T.Fatal("config form was not delivered")
 	}
+}
+
+func TestServerStartsWithRestoredProxyRouter(t *testing.T) {
+	nodes := map[string]any{
+		"Backend":   map[string]any{"Class": "almagest/MockNetwork"},
+		"Transport": map[string]any{"Class": "almagest/OutNetwork"},
+		"Router": map[string]any{"Class": "almagest/NetworkRouter",
+			"Links": []string{"slot 1 -> [Backend] Network", "slot 2 -> [Transport] Network"},
+			"rules": "DIAL\nADDR_S 127.0.0.1\nAND\nSLOT 2\n\nTRUE\nSLOT 1"},
+	}
+	secrets := e2etest.NewSecretsStorage()
+	addresses := make(map[string]string)
+	for i := range 3 {
+		name, addr := fmt.Sprintf("Server %d", i), fmt.Sprintf("127.0.0.1:%d", 18880+i)
+		addresses[name] = addr
+		secrets.SetSecret(name, storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, name)
+		nodes[name] = map[string]any{"Class": vless.NodeTypeVlessServer, "address": addr, "tlsEnabled": false,
+			"Links": []string{"listen -> [Transport] Network", "proxy -> [Router] Network"},
+			"users": []any{map[string]any{"id": "one", "uuidSecret": name}}}
+	}
+	e := e2etest.NewNodeE2EWithConfigAndSecrets(t, configer.NewMemory(map[string]any{"nodes": nodes}), secrets)
+	for name, addr := range addresses {
+		id := testkit.NodeIDByName(t, e.Engine, "main", name)
+		e.WaitNodeLabel(id, addr)
+		c, err := e.DebugSystem.OutNetwork.Dial(t.Context(), "tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+	}
+	// Force a router outage without removing the servers' proxy links.
+	router := testkit.NodeIDByName(t, e.Engine, "main", "Router")
+	for _, slot := range []string{"slot 1", "slot 2"} {
+		port, ok := e.Engine.PortSnapshot("main", e.NodePort(router, "right", slot))
+		if !ok || len(port.Links) != 1 {
+			t.Fatalf("missing router backend on %s", slot)
+		}
+		e.Engine.RemoveLink("main", port.Links[0])
+	}
+	server := testkit.NodeIDByName(t, e.Engine, "main", "Server 0")
+	e.WaitNodeLabel(server, "waiting for proxy")
+	backend := testkit.NodeIDByName(t, e.Engine, "main", "Backend")
+	e.MustAddTypedLinkByPortName(links.TypeNetwork, backend, "left", "Network", router, "right", "slot 1")
+	e.WaitNodeLabel(server, addresses["Server 0"])
 }
 
 func TestUserRevocationAndListenerLifecycle(t *testing.T) {
@@ -289,6 +339,15 @@ func (c receiverClass) NewNode(configer.Config, ...*pasta.NodeClassState) (pasta
 	return c.receiver, nil
 }
 
+type clientTLSStore struct{ *testkit.TLSConfigStorage }
+
+func (s clientTLSStore) GetClientConfig(name, node string) (tls.Config, error) {
+	if name == "legacy" {
+		return tls.Config{MaxVersion: tls.VersionTLS12}, nil
+	}
+	return s.TLSConfigStorage.GetClientConfig(name, node)
+}
+
 func TestClientWithdrawsLiveOutput(t *testing.T) {
 	secrets := e2etest.NewSecretsStorage()
 	id := uuid.Must(uuid.NewV4())
@@ -296,7 +355,8 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	sys := e2etest.NewDebugSystem()
 	logs := logging.NewDebugLogFactory(128)
 	rc := receiverClass{&receiver{Receiver: networktest.NewReceiver(32)}}
-	engine, err := almagest.BuildEngine(t.Context(), nil, logs, sys, nil, nil, secrets, nil, []pasta.NodeClass{rc}, nil, true)
+	policies := clientTLSStore{testkit.NewTLSConfigStorage(map[string]string{"default": "", "legacy": ""})}
+	engine, err := almagest.BuildEngine(t.Context(), nil, logs, sys, nil, nil, secrets, policies, []pasta.NodeClass{rc}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,8 +364,9 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	e := e2etest.NewNodeE2EFromEngine(t, engine, logs, sys, secrets)
 	source := e.AddNode("almagest/OutNetwork", "source")
 	client := e.AddNode(vless.NodeTypeVlessClient, "client")
+	e.SubscribeMenus(client)
 	receiver := e.AddNode(rc.ClassName(), "receiver")
-	e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", client, "right", "out")
+	outLink := e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", client, "right", "out")
 	link := e.MustAddTypedLinkByPortName(links.TypeNetwork, client, "left", "Network", receiver, "right", "Network")
 	listener, err := sys.OutNetwork.Listen(t.Context(), "tcp", "127.0.0.1:18081")
 	if err != nil {
@@ -315,8 +376,25 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	apply := func(v map[string]any) {
 		applyConfig(e, client, v)
 	}
+	// A provider can report a readiness change on the same Network instance.
+	upstream := gonnect.DetachNetwork(sys.OutNetwork, nil, nil)
+	emit := func() { rc.receiver.workspace.EmitEvent(source, outLink, links.NetworkPayload{Network: upstream}) }
+	emit()
 	apply(map[string]any{"uuidSecret": "credential", "address": listener.Addr().String(), "tlsEnabled": false})
 	output := networktest.ReceivePayload(t, rc.receiver.Events)
+	if err := upstream.Down(); err != nil {
+		t.Fatal(err)
+	}
+	emit()
+	e.WaitNodeLabel(client, "waiting for out")
+	if links.NetworkIsReady(output.Network) {
+		t.Fatal("client retained its output while the carrier was down")
+	}
+	if err := upstream.Up(); err != nil {
+		t.Fatal(err)
+	}
+	emit()
+	output = networktest.ReceivePayload(t, rc.receiver.Events)
 	// A routing node can request its next wrapper before it closes the last
 	// one. Delayed cleanup must leave the new route usable.
 	std.Request(rc.receiver.workspace, receiver, link)
@@ -367,6 +445,11 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	peer = dial(output, rotated)
 	apply(map[string]any{"tlsEnabled": false, "serverName": "inactive.test"})
 	apply(map[string]any{"tlsEnabled": false, "security": "reality"})
+	apply(map[string]any{"tlsEnabled": true, "flow": wire.FlowVision, "tlsConfig": "legacy"})
+	e2etest.Eventually(t, func() bool {
+		item, ok := e.MenuItem(client, "config", "configError")
+		return ok && strings.Contains(item.Text, "TLS 1.3")
+	}, "incompatible TLS policy reported before replacing the client")
 	if !links.NetworkIsReady(output.Network) {
 		t.Fatal("unchanged or invalid edit withdrew output")
 	}
@@ -406,5 +489,118 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	}
 	if links.NetworkIsReady(replacement.Network) {
 		t.Fatal("unusable client retained output")
+	}
+}
+
+func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
+	e := e2etest.NewNodeE2E(t)
+	network := e.DebugSystem.OutNetwork
+	target, err := network.Listen(t.Context(), "tcp", "127.0.0.1:18890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close() //nolint:errcheck
+	server := e.AddNode(vless.NodeTypeVlessServer, "server")
+	carrier := e.AddNode("almagest/OutNetwork", "network")
+	e.Secrets.SetSecret("one", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "server")
+	setKey := func() string {
+		k, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := base64.RawURLEncoding.EncodeToString(k.Bytes())
+		e.Secrets.SetSecret("relay-key", storage.Secret{Value: key}, "server")
+		return key
+	}
+	firstKey := setKey()
+	address := "127.0.0.1:18891"
+	applyConfig(e, server, map[string]any{
+		"address": address, "serverName": "relay.test", "security": "reality", "shortId": "aB",
+		"realityTarget": target.Addr().String(), "privateKeySecret": "relay-key",
+		"users": []formular.ArrayElementValue{{
+			ID: "one", Template: "user", Values: map[string]any{"uuidSecret": "one", "flow": "xtls-rprx-vision"},
+		}},
+	})
+	link := func(port string) uint64 {
+		return e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", server, "right", port)
+	}
+	link("listen")
+	proxy := link("proxy")
+	open := func() (net.Conn, net.Conn) {
+		t.Helper()
+		e.WaitNodeLabel(server, address)
+		raw, err := network.Dial(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		accepted := make(chan net.Conn, 1)
+		go func() { c, _ := target.Accept(); accepted <- c }()
+		select {
+		case backend := <-accepted:
+			if backend == nil {
+				t.Fatal("target listener closed")
+			}
+			t.Cleanup(func() { _ = backend.Close() })
+			return raw, backend
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing handshake target dial")
+			return nil, nil
+		}
+	}
+	notifyKeyChange := func() {
+		t.Helper()
+		change := storage.SecretValueChanged{SecretNamePrev: "relay-key", SecretNameNew: "relay-key"}
+		if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: change}}) {
+			t.Fatal("inbox closed")
+		}
+	}
+	raw, backend := open()
+	// Both spellings encode the same eight-byte, zero-padded short ID.
+	applyConfig(e, server, map[string]any{"shortId": "Ab0000"})
+	e.WaitNodeLabel(server, address)
+	_ = raw.SetWriteDeadline(time.Now().Add(time.Second))
+	if _, err := raw.Write([]byte{22}); err != nil {
+		t.Fatalf("equivalent short ID closed the carrier: %v", err)
+	}
+	_ = backend.SetReadDeadline(time.Now().Add(time.Second))
+	var first [1]byte
+	if _, err := io.ReadFull(backend, first[:]); err != nil || first[0] != 22 {
+		t.Fatalf("handshake stopped after equivalent short ID edit: %v", err)
+	}
+	applyConfig(e, server, map[string]any{"shortId": "ac"})
+	requireClosedConnection(t, raw)
+	requireClosedConnection(t, backend)
+	raw, backend = open()
+	secondKey := setKey()
+	notifyKeyChange()
+	requireClosedConnection(t, raw)
+	requireClosedConnection(t, backend)
+	raw, backend = open()
+	e.Engine.RemoveLink("main", proxy)
+	e.WaitNodeLabel(server, "waiting for proxy")
+	requireClosedConnection(t, raw)
+	requireClosedConnection(t, backend)
+	link("proxy")
+	raw, backend = open()
+	e.Secrets.SetSecret("relay-key", storage.Secret{Value: secondKey}, "other")
+	notifyKeyChange()
+	e.WaitNodeLabel(server, "REALITY private key unavailable")
+	requireClosedConnection(t, raw)
+	requireClosedConnection(t, backend)
+	if c, err := network.Dial(t.Context(), "tcp", address); err == nil {
+		_ = c.Close()
+		t.Fatal("listener accepted a connection after key access was revoked")
+	}
+	e.Secrets.SetSecret("relay-key", storage.Secret{Value: secondKey}, "server")
+	notifyKeyChange()
+	open()
+	saved := configer.NewMemory(nil)
+	if err := e.Engine.SaveConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := json.Marshal(saved.Snapshot())
+	if strings.Contains(string(snapshot), firstKey) || strings.Contains(string(snapshot), secondKey) || !strings.Contains(string(snapshot), "relay-key") {
+		t.Fatal("incorrect REALITY key persistence")
 	}
 }

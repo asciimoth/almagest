@@ -15,9 +15,10 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
-type user struct{ ID, Name, Secret string }
+type user struct{ ID, Name, Secret, Flow string }
 
 type config struct {
+	profile
 	server, udpEnabled                               bool
 	packetEncoding                                   string
 	address, uuidSecret, tlsConfig, serverName, alpn string
@@ -30,30 +31,51 @@ func (c config) sameRuntime(next config) bool {
 	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
 		return false
 	}
+	if c.flow != next.flow || c.security != next.security {
+		return false
+	}
+	if c.security == "reality" {
+		// Valid short IDs are zero-padded to eight bytes on the wire.
+		currentID, _ := decodeShortID(c.shortID)
+		nextID, _ := decodeShortID(next.shortID)
+		if currentID != nextID {
+			return false
+		}
+		if c.server {
+			if c.target != next.target || c.privateKeySecret != next.privateKeySecret {
+				return false
+			}
+		} else if c.publicKey != next.publicKey || c.fingerprint != next.fingerprint {
+			return false
+		}
+	}
 	if c.address != next.address || c.uuidSecret != next.uuidSecret || c.tlsEnabled != next.tlsEnabled {
 		return false
 	}
-	if c.tlsEnabled && (c.tlsConfig != next.tlsConfig || c.serverName != next.serverName || c.alpn != next.alpn) {
+	if c.tlsEnabled && c.serverName != next.serverName {
+		return false
+	}
+	if c.tlsEnabled && c.security != "reality" && (c.tlsConfig != next.tlsConfig || c.alpn != next.alpn) {
 		return false
 	}
 	if len(c.users) != len(next.users) {
 		return false
 	}
-	selectors := make(map[string]int, len(c.users))
+	selectors := make(map[[2]string]int, len(c.users))
 	for _, u := range c.users {
-		selectors[u.Secret]++
+		selectors[[2]string{u.Secret, u.Flow}]++
 	}
 	for _, u := range next.users {
-		if selectors[u.Secret] == 0 {
+		if selectors[[2]string{u.Secret, u.Flow}] == 0 {
 			return false
 		}
-		selectors[u.Secret]--
+		selectors[[2]string{u.Secret, u.Flow}]--
 	}
 	return true
 }
 
 func defaults(server bool) config {
-	c := config{server: server, address: "127.0.0.1:8443", tlsEnabled: true, packetEncoding: "native"}
+	c := config{profile: profile{fingerprint: "chrome120"}, server: server, address: "127.0.0.1:8443", tlsEnabled: true, packetEncoding: "native"}
 	if server {
 		c.serverName = "127.0.0.1"
 	}
@@ -75,6 +97,10 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		ptr *string
 	}{
 		{"address", &c.address},
+		{"flow", &c.flow}, {"security", &c.security},
+		{"publicKey", &c.publicKey}, {"shortId", &c.shortID},
+		{"privateKeySecret", &c.privateKeySecret}, {"realityTarget", &c.target},
+		{"fingerprint", &c.fingerprint},
 		{"uuidSecret", &c.uuidSecret},
 		{"tlsConfig", &c.tlsConfig},
 		{"serverName", &c.serverName},
@@ -114,7 +140,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.packetEncoding = v
 	}
-	if err := validateProfile(values, c.tlsEnabled); err != nil {
+	if err := validateExtensions(values); err != nil {
 		return c, err
 	}
 	if raw, ok := values["users"]; ok && c.server {
@@ -124,13 +150,16 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.users = users
 	}
-	return c, nil
+	if (c.security == "tls" && c.tlsEnabled) || (c.security == "none" && !c.tlsEnabled) {
+		c.security = ""
+	}
+	return c, c.validateProfile()
 }
 
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
-func validateProfile(values map[string]any, builtin bool) error {
-	for _, key := range []string{"network", "encryption", "decryption", "flow", "security", "reality", "realitySettings"} {
+func validateExtensions(values map[string]any) error {
+	for _, key := range []string{"network", "encryption", "decryption", "reality", "realitySettings", "privateKey"} {
 		raw, exists := values[key]
 		if !exists {
 			continue
@@ -144,14 +173,6 @@ func validateProfile(values map[string]any, builtin bool) error {
 				}
 			case "encryption", "decryption":
 				if value == "none" {
-					continue
-				}
-			case "flow":
-				if value == "" {
-					continue
-				}
-			case "security":
-				if (builtin && value == "tls") || (!builtin && value == "none") {
 					continue
 				}
 			}
@@ -210,26 +231,34 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 			return nil, errors.New("user rows require unique IDs")
 		}
 		ids[row.ID] = true
-		if flow, exists := row.Values["flow"]; exists && flow != "" {
+		flow, ok := row.Values["flow"].(string)
+		if _, exists := row.Values["flow"]; exists && !ok {
 			return nil, errors.New("unsupported VLESS user flow")
 		}
 		name, _ := formular.StringValue(row.Values["name"])
 		secret, _ := formular.StringValue(row.Values["uuidSecret"])
-		users = append(users, user{row.ID, strings.TrimSpace(name), strings.TrimSpace(secret)})
+		users = append(users, user{row.ID, strings.TrimSpace(name), strings.TrimSpace(secret), flow})
 	}
 	return users, nil
 }
 
 func (c config) values() map[string]any {
 	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "packetEncoding": c.packetEncoding, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
+	v["security"] = c.security
+	v["shortId"] = c.shortID
 	if !c.server {
+		v["flow"] = c.flow
+		v["publicKey"] = c.publicKey
+		v["fingerprint"] = c.fingerprint
 		v["tlsConfig"] = c.tlsConfig
 		v["uuidSecret"] = c.uuidSecret
 		return v
 	}
+	v["privateKeySecret"] = c.privateKeySecret
+	v["realityTarget"] = c.target
 	rows := make([]any, 0, len(c.users))
 	for _, u := range c.users {
-		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret})
+		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow})
 	}
 	v["users"] = rows
 	return v
@@ -248,7 +277,7 @@ func (c config) validate() error {
 	if err := validateAddress(c.address, c.server); err != nil {
 		return err
 	}
-	if c.tlsEnabled {
+	if c.tlsEnabled && c.security != "reality" {
 		if c.server && c.serverName == "" {
 			return errors.New("enter a fallback certificate name")
 		}
@@ -263,21 +292,26 @@ func (c config) validate() error {
 	return nil
 }
 
-func resolveUUID(base *nodekit.Base, selector string) (uuid.UUID, error) {
+func nodeSecret(base *nodekit.Base, selector string) (string, bool) {
 	store := base.SecretsStorage()
 	if selector == "" || store == nil || base.W == nil {
-		return uuid.Nil, errors.New("UUID secret unavailable")
+		return "", false
 	}
-	snapshot, ok := base.W.NodeSnapshotLocked(base.ID)
+	owner, ok := base.W.NodeSnapshotLocked(base.ID)
+	if !ok {
+		return "", false
+	}
+	secret, err := store.GetSecret(selector, owner.Name)
+	return secret.Value, err == nil
+}
+
+func resolveUUID(base *nodekit.Base, selector string) (uuid.UUID, error) {
+	value, ok := nodeSecret(base, selector)
 	if !ok {
 		return uuid.Nil, errors.New("UUID secret unavailable")
 	}
-	secret, err := store.GetSecret(selector, snapshot.Name)
-	if err != nil {
-		return uuid.Nil, errors.New("UUID secret unavailable")
-	}
-	id, err := uuid.FromString(secret.Value)
-	if err != nil || !strings.EqualFold(secret.Value, id.String()) {
+	id, err := uuid.FromString(value)
+	if err != nil || !strings.EqualFold(value, id.String()) {
 		return uuid.Nil, errors.New("secret must contain a canonical UUID")
 	}
 	return id, nil
@@ -285,8 +319,8 @@ func resolveUUID(base *nodekit.Base, selector string) (uuid.UUID, error) {
 
 // Each worker owns an immutable table. If two rows resolve to the same UUID,
 // disable both until the operator resolves the conflict.
-func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]bool, map[string]string) {
-	ids := map[uuid.UUID]bool{}
+func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]string, map[string]string) {
+	ids := map[uuid.UUID]string{}
 	issues := map[string]string{}
 	owner := map[uuid.UUID]string{}
 	for _, u := range c.users {
@@ -302,13 +336,13 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]bool, map[string]
 			continue
 		}
 		owner[id] = u.ID
-		ids[id] = true
+		ids[id] = u.Flow
 	}
 	return ids, issues
 }
 
 func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
-	if !c.tlsEnabled {
+	if !c.tlsEnabled || c.security == "reality" {
 		return nil, "", nil
 	}
 	protocols := nodekit.SplitListText(c.alpn)
@@ -329,6 +363,12 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 		return nil, result.EffectiveName, err
 	}
 	cfg := result.Config
+	if c.flow == visionFlow {
+		if cfg.MinVersion > tls.VersionTLS13 || (cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS13) {
+			return nil, result.EffectiveName, errors.New("the TLS policy must permit TLS 1.3 for Vision")
+		}
+		cfg.MinVersion, cfg.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
+	}
 	if c.serverName != "" {
 		cfg.ServerName = c.serverName
 	} else if cfg.ServerName == "" {

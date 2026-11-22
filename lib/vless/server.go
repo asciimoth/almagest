@@ -1,6 +1,7 @@
 package vless
 
 import (
+	"bytes"
 	"context"
 	"maps"
 	"net"
@@ -24,7 +25,8 @@ type serverNode struct {
 	listenMetadata                       links.NetworkMetadata
 	listenHost                           string
 	worker                               *nodekit.RestartableWorker
-	activeUsers                          map[uuid.UUID]bool
+	activeReality                        *realityProfile
+	activeUsers                          map[uuid.UUID]string
 	stopping                             *nodekit.RestartableWorker
 	generation                           uint64
 	boundLabel                           string
@@ -75,6 +77,7 @@ func (n *serverNode) OnStop() {
 		n.worker.Stop()
 		n.worker = nil
 		n.activeUsers = nil
+		n.activeReality = nil
 	}
 	_ = links.CloseNetwork(n.listenNetwork)
 	_ = links.CloseNetwork(n.proxyNetwork)
@@ -140,16 +143,14 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 			return nil
 		}
 		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, links.NetworkPayload{Network: n.listenNetwork, Metadata: n.listenMetadata})
-		if change == links.NetworkUnchanged {
-			return nil
-		}
 		n.listenNetwork, n.listenMetadata = next.Network, next.Metadata
 		previous := ""
 		if n.ready {
 			previous = n.listenHost
 		}
-		if change == links.NetworkReplaced || n.selectListenHost(previous) != n.listenHost {
+		if change == links.NetworkReplaced || (change == links.NetworkUpdated && n.selectListenHost(previous) != n.listenHost) {
 			n.restart()
+			return nil
 		}
 	case n.proxy:
 		if event.Link != n.proxyLink {
@@ -159,7 +160,17 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 		if changed {
 			n.proxyNetwork = next
 			n.restart()
+			return nil
 		}
+	default:
+		return nil
+	}
+	// A router can go down and back up while keeping the same wrapper.
+	// Reconcile its readiness even when the payload identity did not change.
+	if n.worker == nil {
+		n.start()
+	} else {
+		n.updateLabel()
 	}
 	return nil
 }
@@ -193,7 +204,7 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		}
 		if _, ok := msg.(storage.SecretValueChanged); ok && n.worker != nil {
 			users, issues := n.config.credentials(&n.Base)
-			if maps.Equal(users, n.activeUsers) {
+			if maps.Equal(users, n.activeUsers) && n.sameRealityKey() {
 				n.issues = issues
 				n.sendConfig()
 				return nil
@@ -202,6 +213,14 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		n.restart()
 	}
 	return nil
+}
+
+func (n *serverNode) sameRealityKey() bool {
+	if n.activeReality == nil {
+		return true
+	}
+	next, err := n.config.realitySettings(&n.Base)
+	return err == nil && next != nil && bytes.Equal(next.privateKey, n.activeReality.privateKey)
 }
 
 func (n *serverNode) OnFormularMsg(m any) error { return n.form(m, n.restart) }
@@ -219,6 +238,7 @@ func (n *serverNode) restart() {
 	if old := n.worker; old != nil {
 		n.worker = nil
 		n.activeUsers = nil
+		n.activeReality = nil
 		n.stopping = old
 		old.Stop()
 		go func() {
@@ -246,6 +266,11 @@ func (n *serverNode) start() {
 		n.runtimeError = "no usable UUID secrets"
 		return
 	}
+	reality, err := n.config.realitySettings(&n.Base)
+	if err != nil {
+		n.runtimeError = err.Error()
+		return
+	}
 	cfg, _, err := n.config.tlsSettings(&n.Base)
 	if err != nil {
 		n.runtimeError = err.Error()
@@ -258,7 +283,7 @@ func (n *serverNode) start() {
 	_, port, _ := net.SplitHostPort(n.config.address)
 	address := net.JoinHostPort(n.listenHost, port)
 	generation, listen, ctx := n.generation, n.listenNetwork, n.Context()
-	service := inbound{tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	service := inbound{reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -291,6 +316,7 @@ func (n *serverNode) start() {
 	}
 	n.worker = worker
 	n.activeUsers = users
+	n.activeReality = reality
 }
 
 func (n *serverNode) updateLabel() {

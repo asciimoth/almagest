@@ -1,5 +1,7 @@
 """Create one isolated graph and independent Xray configurations for each role."""
 import json
+import os
+import subprocess
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,7 +24,33 @@ node("HTTP target", "HttpServer", ["Network -> [Backend] Network"],
      host="127.0.0.1", port=18090, response="Almagest target")
 
 
+def keypair():
+    lines = subprocess.check_output(["xray", "x25519"], text=True).splitlines()
+    private, public = (line.split(": ", 1)[1] for line in lines)
+    return private, public
+
+
+graph_private, graph_public = keypair()
+peer_private, peer_public = keypair()
+short_id = "9a1104"
+Path("tls-target").mkdir(exist_ok=True)
+Path("tls-target/large.bin").write_bytes(os.urandom(512 * 1024))
+node("Graph TLS", "TlsWrapper", ["Network -> [Backend] Network"], serverName="vless.test")
+node("Graph TLS target", "HttpServer", ["Network -> [Graph TLS] Network"],
+     host="127.0.0.1", port=18094, response="handshake target")
+node("Profile egress", "NetworkRouter", ["slot 1 -> [Backend] Network", "slot 2 -> [Transport] Network"],
+     rules="DIAL\nADDR_S 127.0.0.1\nAND\nSLOT 2\n\nTRUE\nSLOT 1")
+
+
 def stream(server, mode, wrong_ca=False):
+    if mode.startswith("reality"):
+        if server:
+            settings = {"dest": "127.0.0.1:18094", "serverNames": ["vless.test"],
+                        "privateKey": peer_private, "shortIds": [short_id]}
+        else:
+            settings = {"serverName": "vless.test", "publicKey": graph_public,
+                        "fingerprint": "chrome", "shortId": short_id}
+        return {"network": "tcp", "security": "reality", "realitySettings": settings}
     if mode == "bare":
         return {"network": "tcp", "security": "none"}
     if server:
@@ -35,8 +63,14 @@ def stream(server, mode, wrong_ca=False):
     return {"network": "tcp", "security": "tls", "tlsSettings": tls}
 
 
-for index, mode in enumerate(("builtin", "external", "bare")):
-    base = 12000 + 10 * index
+for index, mode in enumerate(("builtin", "external", "bare", "vision", "reality", "reality-vision")):
+    base = 12000 + 10 * index + (10 if index >= 3 else 0)
+    flow = "xtls-rprx-vision" if "vision" in mode else ""
+    builtin = mode not in ("external", "bare")
+    reality = {"security": "reality", "shortId": short_id} if mode.startswith("reality") else {}
+    client_security = dict(reality, publicKey=peer_public, fingerprint="firefox120" if flow else "chrome120") if reality else {}
+    server_security = dict(reality, privateKeySecret="reality-key",
+                           realityTarget="handshake.graph.test:18094", serverName="vless.test") if reality else {}
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
     for role, name in (("Client", client), ("Server", server)):
@@ -46,26 +80,50 @@ for index, mode in enumerate(("builtin", "external", "bare")):
             node(network, "TlsWrapper", ["Network -> [Transport] Network"], clientServerName="vless.test")
         if role == "Client":
             node(name, "VlessClient", [f"out -> [{network}] Network"], address=f"127.0.0.1:{base+1}",
-                 tlsEnabled=mode == "builtin", serverName="vless.test", uuidSecret="peer")
+                 tlsEnabled=builtin, serverName="vless.test", uuidSecret="peer", flow=flow, **client_security)
         else:
-            node(name, "VlessServer", [f"listen -> [{network}] Network", "proxy -> [Backend] Network"],
-                 address=f"127.0.0.1:{base}", tlsEnabled=mode == "builtin",
-                 users=[{"id": "test", "name": "Peer", "uuidSecret": "peer"}])
+            egress = "Profile egress" if flow or reality else "Backend"
+            node(name, "VlessServer", [f"listen -> [{network}] Network", f"proxy -> [{egress}] Network"],
+                 address=f"127.0.0.1:{base}", tlsEnabled=builtin, **server_security,
+                 users=[{"id": "test", "name": "Peer", "uuidSecret": "peer", "flow": flow}])
     node("SOCKS " + mode, "LocalProxy", [f"proxy -> [{client}] Network"],
          socksHost="127.0.0.1", socksPort=base+2, wsHost="", wsPort=0)
     inbounds.append({"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
-                     "settings": {"decryption": "none", "clients": [{"id": identity}]},
+                     "settings": {"decryption": "none", "clients": [{"id": identity, "flow": flow}]},
                      "streamSettings": stream(True, mode)})
     for wrong in ([False, True] if mode == "builtin" else [False]):
         tag = "wrong-ca" if wrong else client
         inbounds.append({"tag": tag, "listen": "127.0.0.1", "port": base+(4 if wrong else 3),
                          "protocol": "socks", "settings": {"auth": "noauth"}})
         outbounds.append({"tag": tag, "protocol": "vless", "settings": {"vnext": [{
-            "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none"}]}]},
+            "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none", "flow": flow}]}]},
                           "streamSettings": stream(False, mode, wrong)})
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
-# A fourth Xray client uses a TLS endpoint outside the Almagest graph.
+# Both servers also receive clients with a single incorrect profile field.
+for index, fault in enumerate(("flow", "publicKey", "shortId")):
+    name = "Invalid " + fault
+    allowed.append(name)
+    base = 12200 + 2 * index
+    client = {"security": "reality", "serverName": "vless.test", "shortId": short_id,
+              "publicKey": peer_public, "flow": "xtls-rprx-vision"}
+    client[fault] = {"flow": "", "publicKey": graph_public, "shortId": "ff"}[fault]
+    node(name, "VlessClient", ["out -> [Transport] Network"], address="127.0.0.1:12061",
+         uuidSecret="peer", **client)
+    node("SOCKS " + name, "LocalProxy", [f"proxy -> [{name}] Network"], socksHost="127.0.0.1",
+         socksPort=base, wsHost="", wsPort=0)
+    settings = stream(False, "reality")
+    user = {"id": identity, "encryption": "none", "flow": "xtls-rprx-vision"}
+    if fault == "flow":
+        user["flow"] = ""
+    else:
+        settings["realitySettings"][fault] = peer_public if fault == "publicKey" else "ff"
+    inbounds.append({"tag": name, "listen": "127.0.0.1", "port": base+1, "protocol": "socks"})
+    outbounds.append({"tag": name, "protocol": "vless", "streamSettings": settings,
+                      "settings": {"vnext": [{"address": "127.0.0.1", "port": 12060, "users": [user]}]}})
+    rules.append({"type": "field", "inboundTag": [name], "outboundTag": name})
+
+# A separate Xray client uses a TLS endpoint outside the Almagest graph.
 inbounds.append({"tag": "frontend", "listen": "127.0.0.1", "port": 12033,
                  "protocol": "socks", "settings": {"auth": "noauth"}})
 outbounds.append({"tag": "frontend", "protocol": "vless", "settings": {"vnext": [{
@@ -120,6 +178,7 @@ for index, encoding in enumerate(("native", "xudp")):
 
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
+config["Secrets"]["reality-key"] = {"Value": graph_private, "Nodes": ["Server reality", "Server reality-vision"]}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
 protected.write_text(json.dumps(config))
@@ -127,5 +186,5 @@ Path("alm.hujson").write_text(json.dumps({"nodes": nodes}))
 Path("xray.json").write_text(json.dumps({
     "log": {"loglevel": "info"},
     "inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": rules},
-    "dns": {"hosts": {"target.xray.test": "127.0.0.1"}, "servers": ["localhost"]},
+    "dns": {"hosts": {"target.xray.test": "127.0.0.1", "vless.test": "127.0.0.1"}, "servers": ["localhost"]},
 }))

@@ -23,6 +23,8 @@ type clientNetwork struct {
 	gonnect.RejectNetwork
 	upstream       gonnect.Network
 	address        string
+	flow           string
+	reality        *realityProfile
 	tls            *tls.Config
 	credential     uuid.UUID
 	client         *wire.Client
@@ -43,6 +45,17 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 		return nil, err
 	}
 	return n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
+		if n.flow == visionFlow {
+			protocol := wire.NewConn(response, n.credential, vmess.CommandTCP, dst, visionFlow)
+			v, err := newVisionStream(protocol, stream, n.credential)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = protocol.Write(nil); err != nil {
+				return nil, err
+			}
+			return &tcpStream{Conn: v.clientConn(), transport: v}, nil
+		}
 		conn, err := n.client.DialConn(response, dst)
 		if err != nil {
 			return nil, err
@@ -61,7 +74,13 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
 	stream := raw
-	if n.tls != nil {
+	if n.reality != nil {
+		stream, err = n.reality.client(ctx, raw)
+		if err != nil {
+			_ = raw.Close()
+			return nil, err
+		}
+	} else if n.tls != nil {
 		conn := tls.Client(raw, n.tls)
 		if err = conn.HandshakeContext(ctx); err != nil {
 			_ = raw.Close()
@@ -137,6 +156,9 @@ func (c *tcpStream) Read(p []byte) (int, error) {
 	if c.readClosed.Load() {
 		return 0, net.ErrClosed
 	}
+	if len(p) == 0 {
+		return 0, nil
+	}
 	return c.Conn.Read(p)
 }
 
@@ -180,8 +202,9 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
+	reality        *realityProfile
 	tls            *tls.Config
-	users          map[uuid.UUID]bool
+	users          map[uuid.UUID]string
 	proxy          gonnect.Network
 	udpEnabled     bool
 	packetEncoding string
@@ -196,7 +219,13 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	expire := context.AfterFunc(handshake, func() { _ = raw.Close() })
 	defer expire()
 	conn := raw
-	if s.tls != nil {
+	if s.reality != nil {
+		var err error
+		conn, err = s.reality.server(handshake, raw, s.proxy)
+		if err != nil {
+			return
+		}
+	} else if s.tls != nil {
 		secure := tls.Server(raw, s.tls)
 		if secure.HandshakeContext(handshake) != nil {
 			return
@@ -206,7 +235,11 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux
 	// internally before our handler could enforce the allowed command.
 	req, err := wire.ReadRequest(conn)
-	if err != nil || req.Flow != "" || !s.users[req.UUID] {
+	if err != nil {
+		return
+	}
+	flow, ok := s.users[req.UUID]
+	if !ok || flow != req.Flow {
 		return
 	}
 	if handshake.Err() != nil {
@@ -218,11 +251,17 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 		req.Destination = req.Destination.Unwrap()
 	}
+	payload := conn
 	switch req.Command {
 	case vmess.CommandTCP:
-		// Continue with a stream dial.
+		if flow == visionFlow {
+			payload, err = newVisionStream(conn, conn, req.UUID)
+			if err != nil {
+				return
+			}
+		}
 	case vmess.CommandUDP, vmess.CommandMux:
-		if !s.udpEnabled {
+		if flow != "" || !s.udpEnabled {
 			return
 		}
 		if req.Command == vmess.CommandUDP && s.packetEncoding != "native" {
@@ -251,11 +290,11 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		copyStream(target, conn)
+		copyStream(target, payload)
 	}()
 	if _, err = conn.Write([]byte{wire.Version, 0}); err == nil && expire() && handshake.Err() == nil {
 		cancel()
-		copyStream(conn, target)
+		copyStream(payload, target)
 	} else {
 		_ = raw.Close()
 		_ = target.Close()

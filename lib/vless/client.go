@@ -101,7 +101,7 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 	}
 	if event.ReceiverPort == n.out && event.Link == n.upstreamLink && direction == "right" {
 		next, changed := links.AcceptNetworkPayload(n.W, n.ID, event, n.upstream)
-		if changed {
+		if changed || links.NetworkIsReady(next) != (n.network != nil) {
 			n.upstream = next
 			n.rebuild()
 			n.sendConfig()
@@ -143,6 +143,12 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("UUID secret unavailable")
 		return
 	}
+	reality, err := n.config.realitySettings(&n.Base)
+	if err != nil {
+		n.runtimeError = err.Error()
+		_ = n.SetLabel("invalid REALITY config")
+		return
+	}
 	cfg, effective, err := n.config.tlsSettings(&n.Base)
 	n.effectiveTLS = effective
 	if err != nil {
@@ -160,7 +166,7 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("invalid VLESS config")
 		return
 	}
-	n.network = &clientNetwork{upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	n.network = &clientNetwork{reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	_ = n.SetLabel(n.config.address)
 	n.sendAll()
 }

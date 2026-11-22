@@ -39,7 +39,7 @@ func packetFixture(t *testing.T, encoding string) (*clientNetwork, *gonnect.Loop
 	client, _ := wire.NewClient(id.String(), "", nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	server := inbound{proxy: packetProxy{proxy}, users: map[uuid.UUID]bool{id: true}, udpEnabled: true, packetEncoding: encoding}
+	server := inbound{proxy: packetProxy{proxy}, users: map[uuid.UUID]string{id: ""}, udpEnabled: true, packetEncoding: encoding}
 	upstream := &dialNetwork{dial: func(_ context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" || address != "carrier.test:443" {
 			return nil, gonnect.ErrUnsupported
@@ -314,7 +314,7 @@ func TestServerRejectsPacketCommand(t *testing.T) {
 			a, b := net.Pipe()
 			defer a.Close() //nolint:errcheck
 			// No proxy is present. Any attempt at UDP egress fails the test.
-			server := inbound{users: map[uuid.UUID]bool{id: true}, udpEnabled: tt.udpEnabled, packetEncoding: tt.serverEncoding}
+			server := inbound{users: map[uuid.UUID]string{id: ""}, udpEnabled: tt.udpEnabled, packetEncoding: tt.serverEncoding}
 			done := make(chan struct{})
 			go func() { server.serve(t.Context(), b, time.Second); close(done) }()
 			n := clientNetwork{client: client, credential: id, udpEnabled: true, packetEncoding: tt.clientEncoding, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }}}
@@ -362,7 +362,7 @@ func TestServerExpiresIdlePacketRelay(t *testing.T) {
 			id := uuid.Must(uuid.NewV4())
 			a, b := net.Pipe()
 			defer a.Close() //nolint:errcheck
-			s := inbound{proxy: network, users: map[uuid.UUID]bool{id: true}, udpEnabled: true, packetEncoding: encoding}
+			s := inbound{proxy: network, users: map[uuid.UUID]string{id: ""}, udpEnabled: true, packetEncoding: encoding}
 			done := make(chan struct{})
 			go func() { s.serve(t.Context(), b, handshakeTimeout); close(done) }()
 			dst := M.ParseSocksaddr(target.LocalAddr().String())
@@ -394,7 +394,7 @@ func TestXUDPAssociationLimit(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close() //nolint:errcheck
 	_ = a.SetDeadline(time.Now().Add(time.Second))
-	server := inbound{udpEnabled: true, packetEncoding: "xudp", users: map[uuid.UUID]bool{id: true}}
+	server := inbound{udpEnabled: true, packetEncoding: "xudp", users: map[uuid.UUID]string{id: ""}}
 	go server.serve(t.Context(), b, handshakeTimeout)
 	if err := wire.WriteRequest(a, wire.Request{UUID: id, Command: vmess.CommandMux}, nil); err != nil {
 		t.Fatal(err)
@@ -476,7 +476,7 @@ func TestXUDPLatePacketKeepsOtherAssociation(t *testing.T) {
 		target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
 		_ = target.SetDeadline(time.Time{})
 		id := uuid.Must(uuid.NewV4())
-		server := inbound{proxy: proxy, users: map[uuid.UUID]bool{id: true}, udpEnabled: true, packetEncoding: "xudp"}
+		server := inbound{proxy: proxy, users: map[uuid.UUID]string{id: ""}, udpEnabled: true, packetEncoding: "xudp"}
 		peer, raw := net.Pipe()
 		defer peer.Close() //nolint:errcheck
 		go server.serve(t.Context(), raw, handshakeTimeout)

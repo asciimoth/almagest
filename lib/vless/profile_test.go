@@ -1,0 +1,406 @@
+package vless
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/configer/configer"
+	"github.com/gofrs/uuid/v5"
+	utls "github.com/metacubex/utls"
+	wire "github.com/sagernet/sing-vmess/vless"
+)
+
+func TestSecureProfileEditsAndRestore(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, server := range []bool{false, true} {
+		for _, security := range []string{"", "reality"} {
+			fields := map[string]any{"security": security, "serverName": "relay.test", "shortId": "af"}
+			if server {
+				fields["users"] = []any{map[string]any{"id": "device", "uuidSecret": "user", "flow": visionFlow}}
+				fields["privateKeySecret"] = "server-key"
+				fields["realityTarget"] = "handshake.test:443"
+			} else {
+				fields["flow"] = visionFlow
+				fields["publicKey"] = base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+			}
+			cfg, err := readConfig(configer.NewMemory(fields), server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := configer.NewMemory(nil)
+			node := settings{config: cfg}
+			if err := node.OnSave(saved); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := readConfig(saved, server)
+			if err != nil || !cfg.sameRuntime(restored) {
+				t.Fatal("profile did not survive restore", err)
+			}
+			if !server && security == "" {
+				policy, _, err := restored.tlsSettings(&nodekit.Base{})
+				if err != nil || policy.MinVersion != tls.VersionTLS13 || policy.MaxVersion != tls.VersionTLS13 {
+					t.Fatal("Vision client must negotiate TLS 1.3", err)
+				}
+			}
+			if _, err = cfg.withValues(map[string]any{"tlsEnabled": false}, false); err == nil {
+				t.Fatal("disabled TLS on active profile")
+			}
+			ext := defaults(server)
+			ext.tlsEnabled = false
+			if _, err = ext.withValues(fields, true); err == nil {
+				t.Fatal("enabled profile on external TLS")
+			}
+			invalid := maps.Clone(fields)
+			invalid["tlsEnabled"] = false
+			if _, err = readConfig(configer.NewMemory(invalid), server); err == nil {
+				t.Fatal("loaded external TLS profile")
+			}
+			if _, err = cfg.withValues(map[string]any{"udpEnabled": true}, false); err == nil {
+				t.Fatal("enabled untested packet profile")
+			}
+		}
+	}
+}
+
+func TestVisionRejectsHiddenTLS(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close() //nolint:errcheck
+	defer b.Close() //nolint:errcheck
+	if _, err := newVisionStream(a, struct{ net.Conn }{tls.Client(a, &tls.Config{})}, uuid.Nil); err == nil {
+		t.Fatal("accepted hidden TLS connection")
+	}
+}
+
+func TestRealityServerName(t *testing.T) {
+	cfg := defaults(true)
+	cfg.security, cfg.target, cfg.privateKeySecret = "reality", "backend.test:443", "server-key"
+	for _, name := range []string{"Relay.Example", "xn--bcher-kva.example"} {
+		cfg.serverName = name
+		if err := cfg.validateProfile(); err != nil {
+			t.Errorf("valid SNI %q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", "127.0.0.1", "relay.test.", "relay..test", strings.Repeat("a", 64) + ".test", strings.Repeat("abc.", 63) + "test"} {
+		cfg.serverName = name
+		if err := cfg.validateProfile(); err == nil {
+			t.Errorf("accepted invalid SNI %q", name)
+		}
+	}
+}
+
+// Return a dialed client and its TLS peer after the VLESS request header.
+func visionClientPeer(t *testing.T) (net.Conn, *tls.Conn, uuid.UUID) {
+	t.Helper()
+	site := httptest.NewTLSServer(nil)
+	t.Cleanup(site.Close)
+	raw, peer := net.Pipe()
+	t.Cleanup(func() { _ = raw.Close(); _ = peer.Close() })
+	id := uuid.Must(uuid.NewV4())
+	client := clientNetwork{
+		flow: visionFlow, credential: id,
+		tls:      site.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),
+		upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil }},
+	}
+	client.tls.ServerName = "example.com"
+	secure := tls.Server(peer, site.TLS)
+	header := make(chan error, 1)
+	go func() {
+		_, err := wire.ReadRequest(secure)
+		header <- err
+	}()
+	conn, err := client.Dial(t.Context(), "tcp", "echo.test:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := <-header; err != nil {
+		t.Fatal(err)
+	}
+	return conn, secure, id
+}
+
+func readFirstVisionFrame(t *testing.T, peer net.Conn, id uuid.UUID) (content, padding []byte) {
+	t.Helper()
+	if err := peer.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var header [21]byte
+	if _, err := io.ReadFull(peer, header[:]); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(header[:16], id[:]) {
+		t.Fatal("wrong user in initial Vision frame")
+	}
+	size := int(binary.BigEndian.Uint16(header[17:19]))
+	body := make([]byte, size+int(binary.BigEndian.Uint16(header[19:])))
+	if _, err := io.ReadFull(peer, body); err != nil {
+		t.Fatal(err)
+	}
+	return body[:size], body[size:]
+}
+
+func TestVisionClearsFramePadding(t *testing.T) {
+	conn, peer, id := visionClientPeer(t)
+	// The first six bytes of an inner ClientHello select nonempty TLS padding.
+	prefix := []byte{22, 3, 1, 0, 100, 1}
+	done := make(chan error, 1)
+	go func() { _, err := conn.Write(prefix); done <- err }()
+	payload, padding := readFirstVisionFrame(t, peer, id)
+	if err := <-done; err != nil || !bytes.Equal(payload, prefix) {
+		t.Fatal("incomplete ClientHello prefix", err)
+	}
+	if len(padding) == 0 || !bytes.Equal(padding, make([]byte, len(padding))) {
+		t.Fatal("expected cleared frame padding")
+	}
+}
+
+func TestVisionRejectsWrongPeerWithoutReportingUUID(t *testing.T) {
+	conn, peer, id := visionClientPeer(t)
+	wrong := id
+	wrong[15] ^= 1
+	go func() {
+		_, _ = peer.Write(append([]byte{wire.Version, 0}, wrong[:8]...))
+		_, _ = peer.Write(append(wrong[8:], 1, 0, 1, 0, 0, 'x'))
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	n, err := conn.Read(b[:])
+	if n != 0 || err == nil || err.Error() != "incorrect Vision user" {
+		t.Fatal("expected a credential-free error for the incorrect peer UUID")
+	}
+	if n, next := conn.Read(b[:]); n != 0 || next != err {
+		t.Fatal("decoder could resume after a wrong UUID")
+	}
+}
+
+func TestVisionReaderSkipsPaddingOnlyContinueFrames(t *testing.T) {
+	raw, peer := net.Pipe()
+	defer raw.Close()  //nolint:errcheck
+	defer peer.Close() //nolint:errcheck
+	_ = raw.SetReadDeadline(time.Now().Add(time.Second))
+	id := uuid.Must(uuid.NewV4())
+	reader := &visionPeerConn{Conn: raw, prefix: id[:]}
+	// The empty End frame still switches the decoder to unframed data.
+	end := []byte{1, 0, 0, 0, 1, 0, 'z'}
+	dataFrame := []byte{0, 0, 1, 0, 1, 'x', 0}
+	first := []byte{0, 0, 0, 0, 0}
+	go func() {
+		_, _ = peer.Write(id[:])
+		for _, frame := range [][]byte{first, {0, 0, 0, 0, 2, 0, 0}, first, dataFrame, end} {
+			_, _ = peer.Write(frame[:2])
+			_, _ = peer.Write(frame[2:])
+		}
+		_ = peer.Close()
+	}()
+	// Read one byte at a time to exercise partial headers and frame bodies.
+	got, err := io.ReadAll(iotest.OneByteReader(reader))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Join([][]byte{id[:], first, dataFrame, end}, nil)
+	if !bytes.Equal(got, want) {
+		t.Fatal("padding filter changed the user, payload, or end of the stream")
+	}
+}
+
+func TestVisionInterruptedWriteCountsCompleteFrames(t *testing.T) {
+	conn, peer, id := visionClientPeer(t)
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	data := bytes.Repeat([]byte("upload"), 32*1024)
+	done := make(chan result, 1)
+	go func() {
+		n, err := conn.Write(data)
+		done <- result{n, err}
+	}()
+	body, _ := readFirstVisionFrame(t, peer, id)
+	size := len(body)
+	if size == 0 || size >= len(data) || !bytes.Equal(body, data[:size]) {
+		t.Fatal("expected the first part of the upload")
+	}
+	if err := peer.NetConn().Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err == nil || got.n != size {
+		t.Fatalf("interrupted write = %d, %v; peer received %d payload bytes", got.n, got.err, size)
+	}
+}
+
+func TestVisionResumesPartialHeaderAfterDeadline(t *testing.T) {
+	conn, peer, id := visionClientPeer(t)
+	first := make(chan error, 1)
+	go func() {
+		// Split the first Vision header after its UUID.
+		_, err := peer.Write(append([]byte{wire.Version, 0}, id[:]...))
+		first <- err
+	}()
+	var b [1]byte
+	read := make(chan error, 1)
+	go func() { _, err := conn.Read(b[:]); read <- err }()
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client did not read the first TLS record")
+	}
+	if err := conn.SetDeadline(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-read:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("partial header read = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("deadline did not interrupt the read")
+	}
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = peer.Write([]byte{1, 0, 1, 0, 0, 'x'}) }()
+	if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] != 'x' {
+		t.Fatalf("read after deadline reset = %q, %v", b, err)
+	}
+}
+
+// A normal TLS service can receive the fallback ClientHello. It must never
+// receive a UUID or an application byte when the REALITY proof is incorrect.
+func TestRealityAuthentication(t *testing.T) {
+	site := httptest.NewTLSServer(nil)
+	defer site.Close()
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := realityProfile{privateKey: key.Bytes(), shortID: [8]byte{1}, serverName: "relay.test", target: "target.private:443"}
+	for _, tc := range []struct {
+		name  string
+		id    byte
+		key   *ecdh.PublicKey
+		valid bool
+	}{
+		{"match", 1, key.PublicKey(), true}, {"wrong-key", 1, other.PublicKey(), false}, {"wrong-id", 2, key.PublicKey(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			proxy := dialNetwork{dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				if address != server.target || network != "tcp" {
+					return nil, errors.New("unexpected graph dial")
+				}
+				return (&net.Dialer{}).DialContext(ctx, "tcp", site.Listener.Addr().String())
+			}}
+			a, b := net.Pipe()
+			defer a.Close() //nolint:errcheck
+			done := make(chan error, 1)
+			go func() {
+				defer b.Close() //nolint:errcheck
+				c, err := server.server(ctx, b, &proxy)
+				if err == nil {
+					var first [1]byte
+					_, err = io.ReadFull(c, first[:])
+					if err == nil && first[0] != 42 {
+						err = errors.New("wrong first byte")
+					}
+				}
+				done <- err
+			}()
+			client := realityProfile{serverName: server.serverName, shortID: [8]byte{tc.id}, publicKey: tc.key, fingerprint: utls.HelloChrome_120}
+			c, err := client.client(ctx, a)
+			if (err == nil) != tc.valid {
+				t.Errorf("handshake = %v, want success %v", err, tc.valid)
+			}
+			if err == nil {
+				_ = c.SetDeadline(time.Now().Add(time.Second))
+				_, err = c.Write([]byte{42})
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			_ = a.Close()
+			select {
+			case err = <-done:
+				if (err == nil) != tc.valid {
+					t.Errorf("server result %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("server retained a failed session")
+			}
+		})
+	}
+}
+
+func TestVisionFullDuplex(t *testing.T) {
+	site := httptest.NewTLSServer(nil)
+	defer site.Close()
+	id := uuid.Must(uuid.NewV4())
+	server := inbound{tls: site.TLS, users: map[uuid.UUID]string{id: visionFlow}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close() //nolint:errcheck
+			_, _ = io.Copy(b, b)
+		}()
+		return a, nil
+	}}}
+	done := make(chan struct{})
+	client := clientNetwork{flow: visionFlow, credential: id, tls: site.Client().Transport.(*http.Transport).TLSClientConfig.Clone(), upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() { defer close(done); server.serve(t.Context(), b, time.Second) }()
+		return a, nil
+	}}}
+	client.tls.ServerName = "example.com"
+	conn, err := client.Dial(t.Context(), "tcp", "echo.test:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close() //nolint:errcheck
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	data := bytes.Repeat([]byte("duplex"), 1<<15)
+	sent := make(chan error, 1)
+	go func() { _, err := conn.Write(data); sent <- err }()
+	received := make([]byte, len(data))
+	if _, err = io.ReadFull(conn, received); err != nil || !bytes.Equal(data, received) {
+		t.Fatal("incomplete echo", err)
+	}
+	if err = <-sent; err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("server retained closed connection")
+	}
+}

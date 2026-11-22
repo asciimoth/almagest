@@ -97,17 +97,25 @@ func TestClientResumesResponseAfterReadDeadline(t *testing.T) {
 	defer peer.Close() //nolint:errcheck
 	client, _ := wire.NewClient(uuid.Must(uuid.NewV4()).String(), "", nil)
 	n := clientNetwork{client: client, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil }}}
-	first := make(chan struct{})
 	go func() {
 		_, _ = wire.ReadRequest(peer)
-		_, _ = peer.Write([]byte{wire.Version, 2, 'a'})
-		close(first)
 	}()
 	c, err := n.Dial(t.Context(), "tcp", "example.test:80")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close() //nolint:errcheck
+	// The peer has accepted the request but has no response yet.
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := c.Read(nil); n != 0 || err != nil {
+		t.Fatalf("empty read waited for the response header: %d, %v", n, err)
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	first := make(chan struct{})
+	go func() {
+		_, _ = peer.Write([]byte{wire.Version, 2, 'a'})
+		close(first)
+	}()
 	var b [1]byte
 	result := make(chan error, 1)
 	go func() {
@@ -156,7 +164,7 @@ func TestServerChecksBeforeDial(t *testing.T) {
 		{UUID: id, Command: vmess.CommandUDP, Destination: dst}, {UUID: id, Command: vmess.CommandMux},
 	} {
 		a, b := net.Pipe()
-		s := inbound{users: map[uuid.UUID]bool{id: true}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		s := inbound{users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 			t.Error("rejected request dialed proxy")
 			return nil, errors.New("unexpected dial")
 		}}}
@@ -232,7 +240,7 @@ func TestHandshakeDeadlineIncludesResponse(t *testing.T) {
 		target, peer := net.Pipe()
 		defer peer.Close() //nolint:errcheck
 		dialed := make(chan struct{})
-		service := inbound{users: map[uuid.UUID]bool{id: true}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		service := inbound{users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 			close(dialed)
 			return target, nil
 		}}}
@@ -269,7 +277,7 @@ func TestServerAcceptsPayloadBeforeClientReadsResponse(t *testing.T) {
 	defer client.Close() //nolint:errcheck
 	target, peer := net.Pipe()
 	defer peer.Close() //nolint:errcheck
-	service := inbound{users: map[uuid.UUID]bool{id: true}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+	service := inbound{users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 		return target, nil
 	}}}
 	go service.serve(t.Context(), server, handshakeTimeout)
@@ -372,7 +380,7 @@ func TestTCPHalfClose(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	client, _ := wire.NewClient(id.String(), "", nil)
 	direct := &dialNetwork{dial: (&net.Dialer{}).DialContext}
-	s := inbound{proxy: direct, users: map[uuid.UUID]bool{id: true}}
+	s := inbound{proxy: direct, users: map[uuid.UUID]string{id: ""}}
 	go func() {
 		c, err := proxy.Accept()
 		if err == nil {
@@ -426,7 +434,7 @@ func TestOnlyOrdinaryTLSProfiles(t *testing.T) {
 }
 
 func TestUnsupportedUserFlow(t *testing.T) {
-	row := map[string]any{"id": "phone", "uuidSecret": "phone-key", "flow": wire.FlowVision}
+	row := map[string]any{"id": "phone", "uuidSecret": "phone-key", "flow": "unknown"}
 	for _, builtin := range []bool{false, true} {
 		values := map[string]any{"tlsEnabled": builtin, "users": []any{row}}
 		if _, err := readConfig(configer.NewMemory(values), true); err == nil {

@@ -108,6 +108,12 @@ func (n *settings) form(msg any, rebuild func()) error {
 		case "uuidSecret":
 			selector, _ := formular.StringValue(m.Value)
 			err = n.validateSelector(m.Field, selector)
+		case "privateKeySecret":
+			if n.config.security == "reality" {
+				candidate := n.config
+				candidate.privateKeySecret, _ = formular.StringValue(m.Value)
+				_, err = candidate.realitySettings(&n.Base)
+			}
 		case "address":
 			addr, _ := formular.StringValue(m.Value)
 			err = validateAddress(addr, n.config.server)
@@ -155,6 +161,9 @@ func (n *settings) validateEdit(next config) error {
 	} else if _, err := resolveUUID(&n.Base, next.uuidSecret); err != nil {
 		return err
 	}
+	if _, err := next.realitySettings(&n.Base); err != nil {
+		return err
+	}
 	_, _, err := next.tlsSettings(&n.Base)
 	return err
 }
@@ -174,6 +183,9 @@ func (n *settings) changed(msg any) bool {
 			}
 		}
 		change(&n.config.uuidSecret)
+		if n.config.server {
+			change(&n.config.privateKeySecret)
+		}
 		for i := range n.config.users {
 			change(&n.config.users[i].Secret)
 		}
@@ -190,14 +202,14 @@ func (n *settings) changed(msg any) bool {
 			n.config.tlsConfig = next
 			n.NotifyConfigChanged()
 		}
-		if relevant && n.config.tlsEnabled {
+		if relevant && n.config.security != "reality" && n.config.tlsEnabled {
 			return true
 		}
 		// Policy list changes also update the selector on clients that use
 		// another policy or have built-in TLS disabled.
 		n.sendConfig()
 	case storage.TlsLocalCAChanged:
-		return n.config.server && n.config.tlsEnabled
+		return n.config.server && n.config.security != "reality" && n.config.tlsEnabled
 	}
 	return false
 }
@@ -219,10 +231,10 @@ func (n *settings) block() formular.Block {
 		items = append(items, formular.PlainLabel("configError", msg))
 	}
 	if c.server {
-		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{formular.TextField("name", "Display name", ""), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, "")}}
+		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{formular.TextField("name", "Display name", ""), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, ""), flowField("")}}
 		f := &formular.Field{Kind: formular.FieldArray, Templates: []formular.ArrayTemplate{t}}
 		for _, u := range c.users {
-			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret})
+			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow})
 			if reason := n.issues[u.ID]; reason != "" {
 				row.Items[1].Status = formular.StatusError
 				row.Items[1].StatusText = reason
@@ -231,18 +243,28 @@ func (n *settings) block() formular.Block {
 		}
 		items = append(items, formular.Item{Type: formular.ItemField, ID: "users", Label: "Users", Field: f})
 	} else {
-		items = append(items, nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]))
+		items = append(items, flowField(c.flow), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]))
 	}
 	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp"))
 	formular.ReadonlyWhen(formular.FieldEquals("udpEnabled", false))(&encoding)
 	items = append(items, formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled), encoding)
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
 	toggle.Help = "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need the TLS connection require built-in TLS."
-	items = append(items, toggle)
+	items = append(items, toggle, formular.TextField("security", "Built-in security", c.security, formular.AllowedValues("", "reality")))
+	realityStart := len(items)
+	items = append(items, formular.TextField("shortId", "REALITY short ID", c.shortID))
+	if c.server {
+		items = append(items, formular.TextField("realityTarget", "REALITY handshake target (proxy Network)", c.target), nodekit.ConfigSecretNameField("privateKeySecret", "REALITY private key secret", c.privateKeySecret, false, ""))
+	} else {
+		items = append(items, formular.TextField("publicKey", "REALITY public key", c.publicKey), formular.TextField("fingerprint", "REALITY client fingerprint", c.fingerprint, formular.AllowedValues("chrome120", "firefox120")))
+	}
+	for i := realityStart; i < len(items); i++ {
+		formular.ReadonlyWhen(formular.FieldNotEquals("security", "reality"))(&items[i])
+	}
 	start := len(items)
 	name := "Server name (SNI)"
 	if c.server {
-		name = "Fallback certificate name"
+		name = "Certificate name or REALITY server name"
 	} else {
 		policy := nodekit.TLSConfigSelectorItem(&n.Base, c.tlsConfig, "")
 		// Apply submits every field. Keep the selected name in the form
@@ -255,7 +277,15 @@ func (n *settings) block() formular.Block {
 	}
 	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
 	for i := start; i < len(items); i++ {
-		formular.ReadonlyWhen(formular.FieldEquals("tlsEnabled", false))(&items[i])
+		condition := formular.FieldEquals("tlsEnabled", false)
+		if items[i].ID != "serverName" {
+			condition = formular.AnyStateConditions(condition, formular.FieldEquals("security", "reality"))
+		}
+		formular.ReadonlyWhen(condition)(&items[i])
 	}
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: items}
+}
+
+func flowField(value string) formular.Item {
+	return formular.TextField("flow", "VLESS flow", value, formular.AllowedValues("", visionFlow))
 }

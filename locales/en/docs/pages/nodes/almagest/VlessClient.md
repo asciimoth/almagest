@@ -3,7 +3,7 @@
 Connect applications to [Network](@port/left/Network). Connect
 [out](@port/right/out) to a Network that can dial the server address. The client
 sends the requested destination hostname to the server for resolution. It
-supports VLESS version 0 over raw TCP with an empty flow and encryption `none`.
+supports VLESS version 0 over raw TCP with encryption `none`.
 
 To send datagrams, select **Enable UDP** and match **Packet encoding** to the
 server. The default encoding, `native`, sends packets to one destination per TCP
@@ -17,6 +17,17 @@ this node access in Secrets. Revoking the secret closes its connections.
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
 Set **ALPN** if the peer requires a specific application protocol.
+
+For Vision, set **VLESS flow** to `xtls-rprx-vision` and select the same flow on
+the server user. Vision requires TLS 1.3.
+
+For REALITY, select `reality` in **Built-in security**. Enter the server's DNS
+name, X25519 public key (unpadded base64url), and short ID. Select the
+`chrome120` or `firefox120` fingerprint. The public key verifies the server. The
+UUID secret authenticates the VLESS user.
+
+Keep **Built-in TLS** enabled and **Enable UDP** disabled for these profiles.
+The short ID accepts zero to eight bytes in hexadecimal.
 
 To use external TLS, disable **Built-in TLS** and connect **out** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. The VLESS

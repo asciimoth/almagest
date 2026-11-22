@@ -7,7 +7,15 @@ test container. Only the target network can resolve each destination. An
 external TLS endpoint also forwards a connection over a private backend link. An
 additional Xray client must reject the server when it lacks the test CA.
 
-Setup generates a UUID, CA, and server certificate for each run.
+The `vision`, `reality`, and `reality-vision` fixtures run Xray 25.3.6 in both
+roles over raw TCP. Each checks the first HTTP response and a 512 KiB file
+through an inner TLS connection. The REALITY server's handshake target is on the
+graph's MockNetwork. The Almagest REALITY client uses `chrome120` for empty flow
+and `firefox120` for Vision. Both endpoints reject incorrect public keys, short
+IDs, and flows.
+
+Setup generates a UUID, two X25519 key pairs, a CA, and a server certificate for
+each run.
 
 The packet fixtures use separate bare TCP listeners inside the test container.
 Each row runs in both directions. A peer client sends two datagrams to a UDP

@@ -6,7 +6,9 @@ target_pid=''
 xray_pid=''
 frontend_pid=''
 sing_pid=''
+tls_target_pid=''
 cleanup() {
+ if [[ -n "$tls_target_pid" ]]; then kill "$tls_target_pid" 2>/dev/null || true; wait "$tls_target_pid" 2>/dev/null || true; fi
  if [[ -n "$sing_pid" ]]; then kill "$sing_pid" 2>/dev/null || true; wait "$sing_pid" 2>/dev/null || true; fi
  if [[ -n "$xray_pid" ]]; then kill "$xray_pid" 2>/dev/null || true; wait "$xray_pid" 2>/dev/null || true; fi
  if [[ -n "$frontend_pid" ]]; then kill "$frontend_pid" 2>/dev/null || true; wait "$frontend_pid" 2>/dev/null || true; fi
@@ -17,6 +19,11 @@ trap cleanup EXIT
 target_pid="$(start_static_http_target 127.0.0.1 18091 'Xray target' "$E2E_RUNTIME/target.log")"
 socat OPENSSL-LISTEN:12030,bind=127.0.0.1,reuseaddr,fork,cert=server.pem,key=server.key,verify=0 TCP:127.0.0.1:12020 >"$E2E_RUNTIME/frontend.log" 2>&1 &
 frontend_pid=$!
+(
+ cd tls-target
+ exec openssl s_server -accept 127.0.0.1:18094 -cert ../server.pem -key ../server.key -WWW -quiet
+) >"$E2E_RUNTIME/tls-target.log" 2>&1 &
+tls_target_pid=$!
 xray run -config xray.json >"$E2E_RUNTIME/xray.log" 2>&1 &
 xray_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
@@ -25,13 +32,37 @@ start_daemon
 get_target() {
  curl --fail --silent --show-error --max-time 4 --noproxy '' --socks5-hostname "127.0.0.1:$1" "$2"
 }
-for mode in builtin external bare; do
- case "$mode" in builtin) base=12000;; external) base=12010;; bare) base=12020;; esac
+expect_rejection() {
+ local status
+ if get_target "$1" "$2"; then fail "incorrect profile accepted on $1"; else status=$?; fi
+ # A peer can close the stream or reject the SOCKS request. A missing
+ # listener or an HTTP error from a reachable target is a fixture failure.
+ case "$status" in
+   52|55|56|97) ;;
+   *) fail "unexpected curl status $status on rejection fixture $1" ;;
+ esac
+}
+for mode in builtin external bare vision reality reality-vision; do
+ case "$mode" in builtin) base=12000;; external) base=12010;; bare) base=12020;; vision) base=12040;; reality) base=12050;; reality-vision) base=12060;; esac
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_log_contains almagest/LocalProxy "socks listening on 127.0.0.1:$((base+2))" || fail "SOCKS $mode did not bind"
  [[ "$(get_target "$((base+3))" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
  [[ "$(get_target "$((base+2))" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
+ if [[ $mode == vision || $mode == reality* ]]; then
+   for socks in "$((base+2))" "$((base+3))"; do
+     curl --fail --silent --show-error --max-time 15 --noproxy '' --socks5-hostname "127.0.0.1:$socks" \
+       --connect-to vless.test:18094:127.0.0.1:18094 --cacert ca.pem https://vless.test:18094/large.bin -o "$E2E_RUNTIME/received"
+     cmp tls-target/large.bin "$E2E_RUNTIME/received" || fail "long TLS transfer on $socks"
+   done
+ fi
+done
+for fault in flow publicKey shortId; do
+ case "$fault" in flow) port=12200;; publicKey) port=12202;; shortId) port=12204;; esac
+ wait_node_label "$(node_id_by_name "Invalid $fault")" "127.0.0.1:12061" || fail "invalid $fault client unavailable"
+ wait_log_contains almagest/LocalProxy "socks listening on 127.0.0.1:$port" || fail "missing rejection fixture on $port"
+ expect_rejection "$port" http://target.xray.test:18091/
+ expect_rejection "$((port+1))" http://target.almagest.test:18090/
 done
 [[ "$(get_target 12033 http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail 'external TLS endpoint'
 if get_target 12004 http://target.almagest.test:18090/; then fail 'untrusted server certificate accepted'; fi

@@ -1,0 +1,231 @@
+package vless
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/gonnect"
+	utls "github.com/metacubex/utls"
+	wire "github.com/sagernet/sing-vmess/vless"
+	"golang.org/x/net/idna"
+)
+
+const visionFlow = wire.FlowVision
+
+var realityServerName = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.VerifyDNSLength(true))
+
+type profile struct {
+	flow, security, shortID, target, privateKeySecret, publicKey, fingerprint string
+}
+
+func (c config) validateProfile() error {
+	if c.security != "" && (c.security != "reality" || !c.tlsEnabled) {
+		return errors.New("unsupported VLESS security for the selected TLS mode")
+	}
+	if c.server && c.flow != "" {
+		return errors.New("unsupported VLESS flow: select flow on each server user")
+	}
+	checkFlow := func(flow string) error {
+		if flow != "" && (flow != visionFlow || !c.tlsEnabled || c.udpEnabled) {
+			return errors.New("unsupported VLESS flow: Vision requires built-in TLS and TCP only")
+		}
+		return nil
+	}
+	if err := checkFlow(c.flow); err != nil {
+		return err
+	}
+	for _, u := range c.users {
+		if err := checkFlow(u.Flow); err != nil {
+			return err
+		}
+	}
+	if c.security == "reality" {
+		if c.udpEnabled {
+			return errors.New("REALITY requires TCP only")
+		}
+		ascii, err := realityServerName.ToASCII(c.serverName)
+		if err != nil || len(ascii) != len(c.serverName) || !strings.EqualFold(ascii, c.serverName) || strings.HasSuffix(ascii, ".") || net.ParseIP(ascii) != nil {
+			return errors.New("enter a REALITY DNS server name")
+		}
+		if _, err := decodeShortID(c.shortID); err != nil {
+			return err
+		}
+		if c.server {
+			if err := validateAddress(c.target, false); err != nil {
+				return errors.New("enter a REALITY handshake target with a port")
+			}
+			if c.privateKeySecret == "" {
+				return errors.New("select a REALITY private key secret")
+			}
+		} else {
+			if _, err := decodeKey(c.publicKey); err != nil {
+				return errors.New("invalid REALITY public key")
+			}
+			if _, ok := realityFingerprints[c.fingerprint]; !ok {
+				return errors.New("unsupported REALITY client fingerprint")
+			}
+		}
+	}
+	return nil
+}
+
+func decodeKey(s string) ([]byte, error) {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	if err != nil || len(b) != 32 {
+		return nil, errors.New("invalid REALITY key")
+	}
+	return b, nil
+}
+
+func decodeShortID(s string) (id [8]byte, err error) {
+	if len(s) > 16 {
+		return id, errors.New("invalid REALITY short ID")
+	}
+	if _, err = hex.Decode(id[:], []byte(s)); err != nil {
+		return id, errors.New("invalid REALITY short ID")
+	}
+	return id, nil
+}
+
+var realityFingerprints = map[string]utls.ClientHelloID{"chrome120": utls.HelloChrome_120, "firefox120": utls.HelloFirefox_120}
+
+type realityProfile struct {
+	serverName, target string
+	shortID            [8]byte
+	privateKey         []byte
+	publicKey          *ecdh.PublicKey
+	fingerprint        utls.ClientHelloID
+}
+
+func (c config) realitySettings(base *nodekit.Base) (*realityProfile, error) {
+	if c.security != "reality" {
+		return nil, nil
+	}
+	if err := c.validateProfile(); err != nil {
+		return nil, err
+	}
+	id, err := decodeShortID(c.shortID)
+	if err != nil {
+		return nil, err
+	}
+	p := &realityProfile{serverName: c.serverName, target: c.target, shortID: id, fingerprint: realityFingerprints[c.fingerprint]}
+	if c.server {
+		value, ok := nodeSecret(base, c.privateKeySecret)
+		if !ok {
+			return nil, errors.New("REALITY private key unavailable")
+		}
+		p.privateKey, err = decodeKey(value)
+		if err != nil {
+			return nil, errors.New("invalid REALITY private key secret")
+		}
+	} else {
+		key, err := decodeKey(c.publicKey)
+		if err != nil {
+			return nil, err
+		}
+		p.publicKey, err = ecdh.X25519().NewPublicKey(key)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// Authenticate the REALITY certificate with the key derived from the actual
+// ClientHello key share. An ordinary certificate cannot authorize a UUID write.
+func (p *realityProfile) client(ctx context.Context, raw net.Conn) (net.Conn, error) {
+	var authKey []byte
+	cfg := &utls.Config{
+		ServerName:             p.serverName,
+		SessionTicketsDisabled: true,
+		InsecureSkipVerify:     true, // REALITY verifies the server with the X25519 key.
+		VerifyConnection: func(state utls.ConnectionState) error {
+			if len(state.PeerCertificates) > 0 {
+				cert := state.PeerCertificates[0]
+				if pub, ok := cert.PublicKey.(ed25519.PublicKey); ok {
+					mac := hmac.New(sha512.New, authKey)
+					mac.Write(pub)
+					if hmac.Equal(mac.Sum(nil), cert.Signature) {
+						return nil
+					}
+				}
+			}
+			return errors.New("REALITY peer verification failed")
+		},
+	}
+	conn := utls.UClient(raw, cfg, p.fingerprint)
+	if err := conn.BuildHandshakeState(); err != nil {
+		return nil, err
+	}
+	hello := conn.HandshakeState.Hello
+	keys := conn.HandshakeState.State13.KeyShareKeys
+	if keys == nil || keys.Ecdhe == nil || len(hello.Random) != 32 || len(hello.Raw) < 71 || len(hello.SessionId) != 32 {
+		return nil, errors.New("unsupported REALITY ClientHello")
+	}
+	shared, err := keys.Ecdhe.ECDH(p.publicKey)
+	if err != nil {
+		return nil, errors.New("invalid REALITY public key")
+	}
+	authKey, err = hkdf.Key(sha256.New, shared, hello.Random[:20], "REALITY", 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(authKey)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	// The AEAD associated data is the ClientHello with its session ID zeroed.
+	clear(hello.Raw[39:71])
+	var plaintext [16]byte
+	copy(plaintext[:], []byte{1, 8, 2})
+	binary.BigEndian.PutUint32(plaintext[4:], uint32(time.Now().Unix()))
+	copy(plaintext[8:], p.shortID[:])
+	copy(hello.SessionId, aead.Seal(nil, hello.Random[20:], plaintext[:], hello.Raw))
+	copy(hello.Raw[39:71], hello.SessionId)
+	if err = conn.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (p *realityProfile) server(ctx context.Context, raw net.Conn, proxy gonnect.Network) (net.Conn, error) {
+	var stop func() bool
+	cfg := &utls.RealityConfig{
+		Type: "tcp", Dest: p.target,
+		ServerNames: map[string]bool{p.serverName: true},
+		PrivateKey:  p.privateKey,
+		ShortIds:    map[[8]byte]bool{p.shortID: true},
+		Config:      utls.Config{SessionTicketsDisabled: true},
+	}
+	cfg.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := proxy.Dial(ctx, network, address)
+		if err == nil {
+			stop = context.AfterFunc(ctx, func() { _ = c.Close() })
+		}
+		return c, err
+	}
+	conn, err := utls.RealityServer(ctx, raw, cfg)
+	if stop != nil {
+		stop()
+	}
+	return conn, err
+}

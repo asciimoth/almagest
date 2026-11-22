@@ -1822,6 +1822,24 @@
           },
           "tlsConfig": {
             "label": "TLS config"
+          },
+          "security": {
+            "label": "Built-in security",
+            "help": "Leave empty for ordinary TLS or select reality."
+          },
+          "shortId": {
+            "label": "REALITY short ID",
+            "help": "Enter zero to eight bytes in hexadecimal."
+          },
+          "publicKey": {
+            "label": "REALITY public key"
+          },
+          "fingerprint": {
+            "label": "REALITY client fingerprint"
+          },
+          "flow": {
+            "label": "VLESS flow",
+            "help": "Leave empty for standard VLESS or select the flow from the server user row."
           }
         }
       }
@@ -1849,11 +1867,25 @@
             "help": "Enter one application protocol per line."
           },
           "serverName": {
-            "label": "Fallback certificate name"
+            "label": "Certificate name or REALITY server name"
           },
           "users": {
             "label": "Users",
             "help": "Select one UUID secret per user."
+          },
+          "security": {
+            "label": "Built-in security",
+            "help": "Leave empty for ordinary TLS or select reality."
+          },
+          "shortId": {
+            "label": "REALITY short ID",
+            "help": "Enter zero to eight bytes in hexadecimal."
+          },
+          "privateKeySecret": {
+            "label": "REALITY private key secret"
+          },
+          "realityTarget": {
+            "label": "REALITY handshake target (proxy Network)"
           }
         }
       }
