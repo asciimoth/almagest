@@ -98,5 +98,7 @@
   "pasta/Sum": "Sum values",
   "pasta/Trigger": "Emit trigger events",
   "pasta/TrueConstant": "True constant",
-  "pasta/WhileLoop": "Run loop until break"
+  "pasta/WhileLoop": "Run loop until break",
+  "almagest/VlessClient": "VLESS client",
+  "almagest/VlessServer": "VLESS server"
 }

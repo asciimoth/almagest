@@ -54,6 +54,12 @@ func NormalizeTLSConfigName(value string) string {
 
 // ResolveTLSClientConfig resolves a selected client config from node storage.
 func ResolveTLSClientConfig(base NodeContext, selectedName string) (TLSConfigResult, error) {
+	return ResolveTLSClientConfigForServer(base, selectedName, "")
+}
+
+// ResolveTLSClientConfigForServer uses the same selection and fallback rules
+// for a transport that knows the peer identity before it opens the connection.
+func ResolveTLSClientConfigForServer(base NodeContext, selectedName, serverName string) (TLSConfigResult, error) {
 	selectedName = NormalizeTLSConfigName(selectedName)
 	name := selectedName
 	if name == "" {
@@ -69,7 +75,14 @@ func ResolveTLSClientConfig(base NodeContext, selectedName string) (TLSConfigRes
 		}, nil
 	}
 
-	cfg, err := store.GetClientConfig(name, currentNodeName(base))
+	get := store.GetClientConfig
+	if fixed, ok := store.(storage.TLSClientConfigForServerStorage); ok && serverName != "" {
+		get = func(name, node string) (tls.Config, error) {
+			return fixed.GetClientConfigForServer(name, node, serverName)
+		}
+	}
+	node := currentNodeName(base)
+	cfg, err := get(name, node)
 	if err == nil {
 		return TLSConfigResult{Config: (&cfg).Clone(), EffectiveName: name}, nil
 	}
@@ -77,7 +90,7 @@ func ResolveTLSClientConfig(base NodeContext, selectedName string) (TLSConfigRes
 		return TLSConfigResult{EffectiveName: name}, err
 	}
 
-	cfg, fallbackErr := store.GetClientConfig(DefaultTLSConfigName, currentNodeName(base))
+	cfg, fallbackErr := get(DefaultTLSConfigName, node)
 	if fallbackErr != nil {
 		return TLSConfigResult{EffectiveName: DefaultTLSConfigName}, fmt.Errorf(
 			"TLS config %q is not available and default TLS config failed: %w",

@@ -1,0 +1,258 @@
+package vless
+
+import (
+	"errors"
+	"reflect"
+
+	"github.com/asciimoth/almagest/lib/links"
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/configer/configer"
+	"github.com/asciimoth/formular"
+	"github.com/asciimoth/pasta/pasta"
+)
+
+const (
+	NodeTypeVlessClient = "almagest/VlessClient"
+	NodeTypeVlessServer = "almagest/VlessServer"
+)
+
+type VlessClientClass struct{ Runtime nodekit.Runtime }
+
+type VlessServerClass struct{ Runtime nodekit.Runtime }
+
+// Classes returns the native VLESS client and server classes.
+func Classes(r nodekit.Runtime) []pasta.NodeClass {
+	return []pasta.NodeClass{VlessClientClass{r}, VlessServerClass{r}}
+}
+
+func (VlessClientClass) ClassName() string { return NodeTypeVlessClient }
+
+func (VlessServerClass) ClassName() string { return NodeTypeVlessServer }
+
+func (VlessClientClass) ShortDescription() string { return "VLESS client" }
+
+func (VlessServerClass) ShortDescription() string { return "VLESS server" }
+
+func (VlessClientClass) LongDescription() string {
+	return "Routes TCP connections through a VLESS server."
+}
+
+func (VlessServerClass) LongDescription() string {
+	return "Accepts authenticated VLESS TCP requests and routes them through the proxy Network."
+}
+
+func (VlessClientClass) DefaultNodeParams() pasta.NodeClassParams {
+	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("left", "Network"), links.NetworkPort("right", "out")}}
+}
+
+func (VlessServerClass) DefaultNodeParams() pasta.NodeClassParams {
+	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("right", "listen"), links.NetworkPort("right", "proxy")}}
+}
+
+func (c VlessClientClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
+	conf, err := readConfig(cfg, false)
+	if err != nil {
+		return nil, err
+	}
+	return &clientNode{settings: settings{Base: nodekit.Base{Runtime: c.Runtime}, config: conf}}, nil
+}
+
+func (c VlessServerClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
+	conf, err := readConfig(cfg, true)
+	if err != nil {
+		return nil, err
+	}
+	return &serverNode{settings: settings{Base: nodekit.Base{Runtime: c.Runtime}, config: conf}}, nil
+}
+
+type settings struct {
+	nodekit.Base
+	config                                config
+	effectiveTLS, formError, runtimeError string
+	issues                                map[string]string
+}
+
+func (n *settings) OnSave(cfg configer.Config) error {
+	return nodekit.SaveConfigMap(cfg, n.config.values(), defaults(n.config.server).values())
+}
+
+func (n *settings) form(msg any, rebuild func()) error {
+	switch m := msg.(type) {
+	case formular.FormApplyMessage:
+		if m.MenuID != pasta.NodeMenuID(n.ID) || m.BlockID != "config" {
+			return nil
+		}
+		next, err := n.config.withValues(m.Values, false)
+		if err == nil && !reflect.DeepEqual(next, n.config) {
+			err = n.validateEdit(next)
+			if err == nil {
+				restart := !n.config.sameRuntime(next) || n.runtimeError != "" || len(n.issues) != 0
+				n.config = next
+				if restart {
+					rebuild()
+				}
+			}
+		}
+		n.formError = ""
+		if err != nil {
+			n.formError = err.Error()
+		}
+		n.sendConfig()
+	case formular.FieldValidateMessage:
+		if m.MenuID != pasta.NodeMenuID(n.ID) || m.Field.BlockID != "config" {
+			return nil
+		}
+		var err error
+		switch m.Field.FieldID {
+		case "uuidSecret":
+			selector, _ := formular.StringValue(m.Value)
+			err = n.validateSelector(m.Field, selector)
+		case "address":
+			addr, _ := formular.StringValue(m.Value)
+			err = validateAddress(addr, n.config.server)
+		default:
+			return nil
+		}
+		nodekit.SendNodeFieldStatus(n.W, n.ID, m.Field, err)
+	}
+	return nil
+}
+
+func (n *settings) validateSelector(field formular.FieldRef, selector string) error {
+	// The panel validates each field after a snapshot. Preserve errors that
+	// depend on the whole user table when it validates an unchanged selector.
+	if len(field.ElementPath) == 1 {
+		id := field.ElementPath[0].ElementID
+		if reason := n.issues[id]; reason != "" {
+			for _, u := range n.config.users {
+				if u.ID == id && u.Secret == selector {
+					return errors.New(reason)
+				}
+			}
+		}
+	}
+	_, err := resolveUUID(&n.Base, selector)
+	return err
+}
+
+func (n *settings) validateEdit(next config) error {
+	if err := next.validate(); err != nil {
+		return err
+	}
+	if next.server {
+		_, issues := next.credentials(&n.Base)
+		for _, u := range next.users {
+			if reason, invalid := issues[u.ID]; invalid {
+				ref := formular.FieldRef{BlockID: "config", FieldID: "uuidSecret",
+					ElementPath: []formular.ElementPathSegment{{ArrayFieldID: "users", ElementID: u.ID}}}
+				nodekit.SendNodeFieldStatus(n.W, n.ID, ref, errors.New(reason))
+			}
+		}
+		if len(issues) > 0 {
+			return errors.New("check the UUID secret on each user row")
+		}
+	} else if _, err := resolveUUID(&n.Base, next.uuidSecret); err != nil {
+		return err
+	}
+	_, _, err := next.tlsSettings(&n.Base)
+	return err
+}
+
+func (n *settings) changed(msg any) bool {
+	switch m := msg.(type) {
+	case storage.SecretValueChanged:
+		relevant, renamed := false, false
+		change := func(sel *string) {
+			if *sel == "" || (*sel != m.SecretNamePrev && *sel != m.SecretNameNew) {
+				return
+			}
+			relevant = true
+			if *sel == m.SecretNamePrev && m.SecretNameNew != "" && *sel != m.SecretNameNew {
+				*sel = m.SecretNameNew
+				renamed = true
+			}
+		}
+		change(&n.config.uuidSecret)
+		for i := range n.config.users {
+			change(&n.config.users[i].Secret)
+		}
+		if renamed {
+			n.NotifyConfigChanged()
+		}
+		return relevant
+	case storage.TlsConfigChanged:
+		if n.config.server {
+			return false
+		}
+		next, relevant := nodekit.HandleTLSConfigChanged(n.config.tlsConfig, n.effectiveTLS, m)
+		if next != n.config.tlsConfig {
+			n.config.tlsConfig = next
+			n.NotifyConfigChanged()
+		}
+		if relevant && n.config.tlsEnabled {
+			return true
+		}
+		// Policy list changes also update the selector on clients that use
+		// another policy or have built-in TLS disabled.
+		n.sendConfig()
+	case storage.TlsLocalCAChanged:
+		return n.config.server && n.config.tlsEnabled
+	}
+	return false
+}
+
+func (n *settings) sendConfig() { nodekit.SendNodeBlockSnapshot(n.W, n.ID, n.block()) }
+
+func (n *settings) block() formular.Block {
+	c := n.config
+	label := "Server address"
+	if c.server {
+		label = "Listen address"
+	}
+	msg := n.formError
+	if msg == "" {
+		msg = n.runtimeError
+	}
+	items := []formular.Item{nodekit.ConfigTextField("address", label, c.address, false, "", false)}
+	if msg != "" {
+		items = append(items, formular.PlainLabel("configError", msg))
+	}
+	if c.server {
+		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{formular.TextField("name", "Display name", ""), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, "")}}
+		f := &formular.Field{Kind: formular.FieldArray, Templates: []formular.ArrayTemplate{t}}
+		for _, u := range c.users {
+			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret})
+			if reason := n.issues[u.ID]; reason != "" {
+				row.Items[1].Status = formular.StatusError
+				row.Items[1].StatusText = reason
+			}
+			f.Elements = append(f.Elements, row)
+		}
+		items = append(items, formular.Item{Type: formular.ItemField, ID: "users", Label: "Users", Field: f})
+	} else {
+		items = append(items, nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]))
+	}
+	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
+	toggle.Help = "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need the TLS connection require built-in TLS."
+	items = append(items, toggle)
+	start := len(items)
+	name := "Server name (SNI)"
+	if c.server {
+		name = "Fallback certificate name"
+	} else {
+		policy := nodekit.TLSConfigSelectorItem(&n.Base, c.tlsConfig, "")
+		// Apply submits every field. Keep the selected name in the form
+		// while the runtime temporarily uses the default policy.
+		if policy.Status == formular.StatusWarn {
+			policy.Value = c.tlsConfig
+			policy.AllowedValues = append(policy.AllowedValues, c.tlsConfig)
+		}
+		items = append(items, policy)
+	}
+	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
+	for i := start; i < len(items); i++ {
+		formular.ReadonlyWhen(formular.FieldEquals("tlsEnabled", false))(&items[i])
+	}
+	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: items}
+}

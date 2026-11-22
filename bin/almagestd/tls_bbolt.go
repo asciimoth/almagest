@@ -128,6 +128,12 @@ func (m *bboltKVManager) ListConfigs() []string {
 }
 
 func (m *bboltKVManager) GetClientConfig(name string, node string) (tls.Config, error) {
+	return m.GetClientConfigForServer(name, node, "")
+}
+
+// GetClientConfigForServer compiles a named policy for a fixed DNS name or IP.
+// An empty identity selects the dynamic policy used by HTTP transports.
+func (m *bboltKVManager) GetClientConfigForServer(name, node, serverName string) (tls.Config, error) {
 	if m == nil || m.db == nil {
 		return tls.Config{}, storage.ErrTlsConfigNotFound
 	}
@@ -158,7 +164,12 @@ func (m *bboltKVManager) GetClientConfig(name string, node string) (tls.Config, 
 	if revocations.Enabled || platformRevocation != nil {
 		options.Verifiers = []tlspolicy.ServerConnectionVerifier{tlsRevocationVerifier{revocations: revocations, platform: platformRevocation}}
 	}
-	cfg, err := compiled.TLSClientConfig(options)
+	var cfg *tls.Config
+	if serverName == "" {
+		cfg, err = compiled.TLSClientConfig(options)
+	} else {
+		cfg, err = compiled.TLSClientConfigForServer(serverName, options)
+	}
 	if err != nil {
 		return tls.Config{}, err
 	}

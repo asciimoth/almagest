@@ -1,0 +1,5 @@
+{
+  "format": 1,
+  "name": "VLESS with external TLS",
+  "comment": "Send an HTTP request through a VLESS client and server using separate TLS wrappers on a mock network."
+}

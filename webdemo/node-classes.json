@@ -34,6 +34,8 @@
     "almagest/TlsTerminator",
     "almagest/TlsWrapper",
     "almagest/TorDriver",
+    "almagest/VlessClient",
+    "almagest/VlessServer",
     "almagest/AutoTunSplitter",
     "almagest/DefaultTun",
     "almagest/Spoofer",
@@ -1160,6 +1162,44 @@
           "name": "Tun",
           "types": [
             "almagest/tun"
+          ]
+        }
+      ]
+    },
+    "almagest/VlessClient": {
+      "primary_type": "almagest/network",
+      "initial_ports": [
+        {
+          "direction": "left",
+          "name": "Network",
+          "types": [
+            "almagest/network"
+          ]
+        },
+        {
+          "direction": "right",
+          "name": "out",
+          "types": [
+            "almagest/network"
+          ]
+        }
+      ]
+    },
+    "almagest/VlessServer": {
+      "primary_type": "almagest/network",
+      "initial_ports": [
+        {
+          "direction": "right",
+          "name": "listen",
+          "types": [
+            "almagest/network"
+          ]
+        },
+        {
+          "direction": "right",
+          "name": "proxy",
+          "types": [
+            "almagest/network"
           ]
         }
       ]

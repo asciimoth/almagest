@@ -1,0 +1,54 @@
+{
+  "nodes": {
+    "HTTP Client": {
+      "Class": "almagest/HttpClient",
+      "Pos": "{\"x\":0,\"y\":0}",
+      "Links": [
+        "Network -> [VLESS Client] Network"
+      ],
+      "url": "http://service.vless.test:8080/"
+    },
+    "VLESS Client": {
+      "Class": "almagest/VlessClient",
+      "Pos": "{\"x\":250,\"y\":0}",
+      "Links": [
+        "out -> [Transport] Network"
+      ],
+      "address": "127.0.0.1:8443",
+      "uuidSecret": "vless-example",
+      "serverName": "vless.example"
+    },
+    "VLESS Server": {
+      "Class": "almagest/VlessServer",
+      "Pos": "{\"x\":250,\"y\":200}",
+      "Links": [
+        "listen -> [Transport] Network",
+        "proxy -> [Target] Network"
+      ],
+      "address": "127.0.0.1:8443",
+      "users": [
+        {
+          "id": "example",
+          "name": "Example user",
+          "uuidSecret": "vless-example"
+        }
+      ]
+    },
+    "Transport": {
+      "Class": "almagest/MockNetwork",
+      "Pos": "{\"x\":850,\"y\":100}"
+    },
+    "Target": {
+      "Class": "almagest/MockNetwork",
+      "Pos": "{\"x\":650,\"y\":450}"
+    },
+    "HTTP Server": {
+      "Class": "almagest/HttpServer",
+      "Pos": "{\"x\":250,\"y\":450}",
+      "Links": [
+        "Network -> [Target] Network"
+      ],
+      "response": "VLESS example response"
+    }
+  }
+}

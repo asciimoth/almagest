@@ -16,6 +16,7 @@ import (
 	tlsnodes "github.com/asciimoth/almagest/lib/tls"
 	triggernodes "github.com/asciimoth/almagest/lib/trigger"
 	tunnodes "github.com/asciimoth/almagest/lib/tun"
+	vlessnodes "github.com/asciimoth/almagest/lib/vless"
 	wireguardnodes "github.com/asciimoth/almagest/lib/wireguard"
 	yggdrasilnodes "github.com/asciimoth/almagest/lib/yggdrasil"
 )
@@ -33,6 +34,7 @@ func packageNodeClasses(runtime *engine, isDebug bool) []pasta.NodeClass {
 	classes = append(classes, tlsnodes.Classes(runtime)...)
 	classes = append(classes, tunnodes.Classes(runtime)...)
 	classes = append(classes, triggernodes.TimeTriggerClass{Runtime: runtime})
+	classes = append(classes, vlessnodes.Classes(runtime)...)
 	classes = append(classes, wireguardnodes.Classes(runtime)...)
 	classes = append(classes, yggdrasilnodes.Classes(runtime)...)
 	if isDebug {

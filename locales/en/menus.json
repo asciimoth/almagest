@@ -1792,5 +1792,59 @@
         }
       }
     }
+  },
+  "almagest/VlessClient": {
+    "blocks": {
+      "config": {
+        "items": {
+          "address": {
+            "label": "Server address"
+          },
+          "tlsEnabled": {
+            "label": "Built-in TLS",
+            "help": "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need direct TLS access require built-in TLS."
+          },
+          "alpn": {
+            "label": "ALPN",
+            "help": "Enter one application protocol per line."
+          },
+          "serverName": {
+            "label": "Server name (SNI)"
+          },
+          "uuidSecret": {
+            "label": "UUID secret"
+          },
+          "tlsConfig": {
+            "label": "TLS config"
+          }
+        }
+      }
+    }
+  },
+  "almagest/VlessServer": {
+    "blocks": {
+      "config": {
+        "items": {
+          "address": {
+            "label": "Listen address"
+          },
+          "tlsEnabled": {
+            "label": "Built-in TLS",
+            "help": "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need direct TLS access require built-in TLS."
+          },
+          "alpn": {
+            "label": "ALPN",
+            "help": "Enter one application protocol per line."
+          },
+          "serverName": {
+            "label": "Fallback certificate name"
+          },
+          "users": {
+            "label": "Users",
+            "help": "Select one UUID secret per user."
+          }
+        }
+      }
+    }
   }
 }

@@ -1,4 +1,4 @@
-package tlsnodes
+package nodekit
 
 import (
 	"crypto"
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,8 +19,6 @@ import (
 const defaultLeafTTL = 24 * time.Hour
 
 // localLeafSigner creates server leaf certificates from the engine-local CA.
-// It is used only for the TlsWrapper listener side; the MITM and terminator
-// nodes delegate leaf generation to gonnect/tls.
 type localLeafSigner struct {
 	ca      tls.Certificate
 	caCert  *x509.Certificate
@@ -104,7 +103,8 @@ func parseLocalCA(ca tls.Certificate) (tls.Certificate, *x509.Certificate, error
 	if _, ok := ca.PrivateKey.(crypto.Signer); !ok {
 		return tls.Certificate{}, nil, errors.New("local CA private key cannot sign certificates")
 	}
-	cert, err := x509.ParseCertificate(ca.Certificate[0])
+	owned := CloneTLSCertificate(ca)
+	cert, err := x509.ParseCertificate(owned.Certificate[0])
 	if err != nil {
 		return tls.Certificate{}, nil, fmt.Errorf("parse local CA certificate: %w", err)
 	}
@@ -114,7 +114,35 @@ func parseLocalCA(ca tls.Certificate) (tls.Certificate, *x509.Certificate, error
 	if cert.KeyUsage != 0 && cert.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return tls.Certificate{}, nil, errors.New("local CA certificate cannot sign certificates")
 	}
-	owned := cloneTLSCertificate(ca)
 	owned.Leaf = cert
 	return owned, cert, nil
+}
+
+// LocalTLSServerConfig issues certificates for SNI, or fallback when SNI is absent.
+func LocalTLSServerConfig(ca tls.Certificate, ttl time.Duration, fallback string, protocols []string) (*tls.Config, error) {
+	signer, err := newLocalLeafSigner(ca, ttl)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{ // #nosec G402 -- Go defaults are used; certificates are generated per SNI.
+		MinVersion: tls.VersionTLS12,
+		NextProtos: slices.Clone(protocols),
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			host := strings.TrimSpace(hello.ServerName)
+			if host == "" {
+				host = fallback
+			}
+			cert, err := signer.certificate(host)
+			if err != nil {
+				return nil, err
+			}
+			return &cert, nil
+		},
+	}, nil
+}
+
+// ValidateLocalCA checks the signing certificate and private key.
+func ValidateLocalCA(ca tls.Certificate) error {
+	_, _, err := parseLocalCA(ca)
+	return err
 }

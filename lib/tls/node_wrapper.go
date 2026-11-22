@@ -228,7 +228,7 @@ func (n *tlsWrapperNode) applyConfigForm(values map[string]any) error {
 }
 
 func (n *tlsWrapperNode) refreshTLSConfig() {
-	result, err := resolveTLSClientConfig(&n.NodeBase, n.config.tlsConfigName)
+	result, err := nodekit.ResolveTLSClientConfigForServer(&n.NodeBase, n.config.tlsConfigName, n.config.clientServerName)
 	n.tlsConfig = result.Config
 	n.tlsConfigEffective = result.EffectiveName
 	n.tlsConfigErr = ""
@@ -258,7 +258,7 @@ func (n *tlsWrapperNode) validateConfig() {
 		n.formErr = "server name is empty"
 		return
 	}
-	if _, _, err := parseLocalCA(n.localCA); err != nil && n.localCAErr == "" {
+	if err := nodekit.ValidateLocalCA(n.localCA); err != nil && n.localCAErr == "" {
 		n.formErr = err.Error()
 	}
 }
@@ -308,11 +308,6 @@ func (n *tlsWrapperNode) wrapNetwork(input NetworkCloser) (NetworkCloser, error)
 	if err != nil {
 		return nil, err
 	}
-	signer, err := newLocalLeafSigner(n.localCA, leafTTL)
-	if err != nil {
-		return nil, err
-	}
-
 	clientConfig := cloneTLSClientConfig(n.tlsConfig)
 	if clientConfig == nil {
 		clientConfig = &tls.Config{}
@@ -324,20 +319,9 @@ func (n *tlsWrapperNode) wrapNetwork(input NetworkCloser) (NetworkCloser, error)
 		clientConfig.NextProtos = values
 	}
 
-	serverConfig := &tls.Config{ // #nosec G402 -- Go defaults are used; certificates are generated per SNI.
-		MinVersion: tls.VersionTLS12,
-		NextProtos: splitListText(n.config.serverALPN),
-		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			host := strings.TrimSpace(hello.ServerName)
-			if host == "" {
-				host = n.config.serverName
-			}
-			cert, err := signer.certificate(host)
-			if err != nil {
-				return nil, err
-			}
-			return &cert, nil
-		},
+	serverConfig, err := nodekit.LocalTLSServerConfig(n.localCA, leafTTL, n.config.serverName, splitListText(n.config.serverALPN))
+	if err != nil {
+		return nil, err
 	}
 	return gonnecttls.NewClientServerNetwork(input, clientConfig, serverConfig)
 }

@@ -31,6 +31,12 @@ type TlsConfigStorage interface {
 	GetLocalCA(node string) (tls.Certificate, error)
 }
 
+// TLSClientConfigForServerStorage supplies policies bound to a known peer.
+// A policy can then verify an IP SAN even though TLS omits IP literals from SNI.
+type TLSClientConfigForServerStorage interface {
+	GetClientConfigForServer(name, node, serverName string) (tls.Config, error)
+}
+
 // TlsConfigChanged is a pasta.InboxMessage payload sent to a node when a TLS
 // config it previously fetched changes, is deleted, or is renamed.
 //

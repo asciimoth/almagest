@@ -1,0 +1,350 @@
+package vless
+
+import (
+	"context"
+	"maps"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/asciimoth/almagest/lib/links"
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/gonnect"
+	"github.com/asciimoth/pasta/pasta"
+	"github.com/asciimoth/pasta/pasta/std"
+	"github.com/gofrs/uuid/v5"
+)
+
+type serverNode struct {
+	settings
+	listen, proxy, listenLink, proxyLink uint64
+	stopped                              bool
+	listenNetwork, proxyNetwork          links.NetworkCloser
+	listenMetadata                       links.NetworkMetadata
+	listenHost                           string
+	worker                               *nodekit.RestartableWorker
+	activeUsers                          map[uuid.UUID]bool
+	stopping                             *nodekit.RestartableWorker
+	generation                           uint64
+	boundLabel                           string
+	ready                                bool
+}
+
+type serverStopped struct{ worker *nodekit.RestartableWorker }
+
+type serverStatus struct {
+	generation uint64
+	err        error
+	label      string
+	ready      bool
+}
+
+func (n *serverNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
+	n.InitBaseNode(w, logger, id)
+	n.listen = nodekit.RestoredRight(restored, 0)
+	n.proxy = nodekit.RestoredRight(restored, 1)
+	if err := n.config.validate(); err != nil {
+		n.runtimeError = err.Error()
+	}
+	if err := n.SetPrimary(links.TypeNetwork); err != nil {
+		return err
+	}
+	n.updateLabel()
+	nodekit.SendNodeMenuSnapshot(n.W, n.ID, false, n.block())
+	return nil
+}
+
+func (n *serverNode) OnReady() error {
+	if !links.NetworkIsReady(n.listenNetwork) {
+		n.RequestPort(n.listen)
+	}
+	if !links.NetworkIsReady(n.proxyNetwork) {
+		n.RequestPort(n.proxy)
+	}
+	if n.worker == nil && n.stopping == nil {
+		n.restart()
+	}
+	return nil
+}
+
+func (n *serverNode) OnStop() {
+	n.stopped = true
+	n.generation++
+	if n.worker != nil {
+		n.worker.Stop()
+		n.worker = nil
+		n.activeUsers = nil
+	}
+	_ = links.CloseNetwork(n.listenNetwork)
+	_ = links.CloseNetwork(n.proxyNetwork)
+	n.listenNetwork = nil
+	n.proxyNetwork = nil
+}
+
+func (n *serverNode) PreLinkAdd(port uint64, linkType, direction string) error {
+	if (port != n.listen && port != n.proxy) || linkType != links.TypeNetwork || direction != "right" {
+		return pasta.LinkTypeErr(linkType)
+	}
+	if n.PortHasLinks(port) {
+		return pasta.ErrLinkDup
+	}
+	return nil
+}
+
+func (n *serverNode) OnLinkAdd(link, port uint64, _, _ string) error {
+	if port == n.listen {
+		n.listenLink = link
+	}
+	if port == n.proxy {
+		n.proxyLink = link
+	}
+	if port == n.listen || port == n.proxy {
+		std.RequestLocked(n.W, n.ID, link)
+	}
+	return nil
+}
+
+func (n *serverNode) OnLinkRemoved(link uint64, port uint64, _, _ string) error {
+	switch port {
+	case n.listen:
+		if link != n.listenLink {
+			return nil
+		}
+		n.listenLink = 0
+		_ = links.CloseNetwork(n.listenNetwork)
+		n.listenNetwork = nil
+		n.listenMetadata = links.NetworkMetadata{}
+		n.listenHost = ""
+	case n.proxy:
+		if link != n.proxyLink {
+			return nil
+		}
+		n.proxyLink = 0
+		_ = links.CloseNetwork(n.proxyNetwork)
+		n.proxyNetwork = nil
+	default:
+		return nil
+	}
+	n.restart()
+	return nil
+}
+
+func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, direction string) error {
+	if linkType != links.TypeNetwork || direction != "right" {
+		return nil
+	}
+	switch event.ReceiverPort {
+	case n.listen:
+		if event.Link != n.listenLink {
+			return nil
+		}
+		next, change := links.AcceptNetworkUpdate(n.W, n.ID, event, links.NetworkPayload{Network: n.listenNetwork, Metadata: n.listenMetadata})
+		if change == links.NetworkUnchanged {
+			return nil
+		}
+		n.listenNetwork, n.listenMetadata = next.Network, next.Metadata
+		previous := ""
+		if n.ready {
+			previous = n.listenHost
+		}
+		if change == links.NetworkReplaced || n.selectListenHost(previous) != n.listenHost {
+			n.restart()
+		}
+	case n.proxy:
+		if event.Link != n.proxyLink {
+			return nil
+		}
+		next, changed := links.AcceptNetworkPayload(n.W, n.ID, event, n.proxyNetwork)
+		if changed {
+			n.proxyNetwork = next
+			n.restart()
+		}
+	}
+	return nil
+}
+
+func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
+	switch msg := m.Payload.(type) {
+	case serverStopped:
+		if msg.worker == n.stopping {
+			n.stopping = nil
+			n.start()
+		}
+	case serverStatus:
+		if msg.generation != n.generation {
+			return nil
+		}
+		n.runtimeError = ""
+		if msg.err != nil {
+			n.runtimeError = msg.err.Error()
+		}
+		n.boundLabel = msg.label
+		n.ready = msg.ready
+		if msg.err != nil && n.selectListenHost("") != n.listenHost {
+			n.restart()
+			return nil
+		}
+		n.updateLabel()
+		n.sendConfig()
+	default:
+		if !n.changed(msg) {
+			return nil
+		}
+		if _, ok := msg.(storage.SecretValueChanged); ok && n.worker != nil {
+			users, issues := n.config.credentials(&n.Base)
+			if maps.Equal(users, n.activeUsers) {
+				n.issues = issues
+				n.sendConfig()
+				return nil
+			}
+		}
+		n.restart()
+	}
+	return nil
+}
+
+func (n *serverNode) OnFormularMsg(m any) error { return n.form(m, n.restart) }
+
+func (n *serverNode) selectListenHost(previous string) string {
+	host, _, _ := net.SplitHostPort(n.config.address)
+	return n.listenMetadata.ListenHost(host, previous)
+}
+
+func (n *serverNode) restart() {
+	n.generation++
+	n.ready = false
+	n.boundLabel = ""
+	n.runtimeError = ""
+	if old := n.worker; old != nil {
+		n.worker = nil
+		n.activeUsers = nil
+		n.stopping = old
+		old.Stop()
+		go func() {
+			<-old.Done()
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: serverStopped{old}})
+		}()
+	}
+	n.updateLabel()
+	n.start()
+}
+
+func (n *serverNode) start() {
+	if n.stopped || n.worker != nil || n.stopping != nil {
+		return
+	}
+	defer n.sendConfig()
+	defer n.updateLabel()
+	if err := n.config.validate(); err != nil {
+		n.runtimeError = err.Error()
+		return
+	}
+	users, issues := n.config.credentials(&n.Base)
+	n.issues = issues
+	if len(users) == 0 {
+		n.runtimeError = "no usable UUID secrets"
+		return
+	}
+	cfg, _, err := n.config.tlsSettings(&n.Base)
+	if err != nil {
+		n.runtimeError = err.Error()
+		return
+	}
+	if !links.NetworkIsReady(n.listenNetwork) || !links.NetworkIsReady(n.proxyNetwork) {
+		return
+	}
+	n.listenHost = n.selectListenHost("")
+	_, port, _ := net.SplitHostPort(n.config.address)
+	address := net.JoinHostPort(n.listenHost, port)
+	generation, listen, ctx := n.generation, n.listenNetwork, n.Context()
+	service := inbound{cfg, users, n.proxyNetwork}
+	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		status := func(label string, err error) {
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: serverStatus{generation: generation, label: label, err: err, ready: err == nil}})
+		}
+		for ctx.Err() == nil {
+			err := service.listen(ctx, listen, address, func(label string) { status(label, nil) })
+			if ctx.Err() != nil {
+				return
+			}
+			status("", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	})
+	if err != nil {
+		n.runtimeError = err.Error()
+		return
+	}
+	n.worker = worker
+	n.activeUsers = users
+}
+
+func (n *serverNode) updateLabel() {
+	label := "starting"
+	switch {
+	case n.runtimeError != "":
+		label = n.runtimeError
+	case !links.NetworkIsReady(n.listenNetwork):
+		label = "waiting for listen"
+	case !links.NetworkIsReady(n.proxyNetwork):
+		label = "waiting for proxy"
+	case n.ready:
+		label = n.boundLabel
+	}
+	_ = n.SetLabel(label)
+}
+
+const maxSessions = 256
+
+func (s inbound) listen(ctx context.Context, network gonnect.Network, address string, ready func(string)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	listener, err := network.Listen(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	defer listener.Close() //nolint:errcheck
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
+	bound := listener.Addr()
+	label := links.ListenerAddress(address, bound)
+	// The Network also selects the endpoint for an omitted host or port zero.
+	if host, port, _ := net.SplitHostPort(address); (host == "" || port == "0") && bound != nil {
+		label = bound.String()
+	}
+	ready(label)
+	slots := make(chan struct{}, maxSessions)
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		select {
+		case slots <- struct{}{}:
+			workers.Go(func() {
+				defer func() { <-slots }()
+				s.serve(ctx, conn, handshakeTimeout)
+			})
+		default:
+			_ = conn.Close()
+		}
+	}
+}

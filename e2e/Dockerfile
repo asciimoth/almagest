@@ -216,6 +216,20 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	esac \
 	&& chmod 0755 /
 
+# Install the pinned Xray peer only in the VLESS compatibility image.
+ARG E2E_VLESS_COMPAT=0
+RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
+        case "$(dpkg --print-architecture)" in \
+            amd64) asset=64; sha=82d4be3a5ed8bd2621df9c9913c3a2761b86a42ae8485da836f7447ff2ec3d4d ;; \
+            arm64) asset=arm64-v8a; sha=1595f446b3d3a2bfe4a737e3cdb4c189c8c4e271322a7a2a0f5ea735b9511e80 ;; \
+            *) exit 1 ;; \
+        esac \
+        && curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v25.3.6/Xray-linux-$asset.zip" -o /tmp/xray.zip \
+        && echo "$sha  /tmp/xray.zip" | sha256sum -c - \
+        && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/usr/local/bin")' \
+        && chmod 0755 /usr/local/bin/xray && rm /tmp/xray.zip; \
+    fi
+
 ARG CHUTNEY_COMMIT=6cc158868d722e652975cb4efd5b278d95ff2fbb
 RUN if [ "$E2E_TOR_PRIVATE" = "1" ]; then \
 		git init /opt/chutney \

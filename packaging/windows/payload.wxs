@@ -261,6 +261,14 @@
                Guid="A58FCF19-270D-5147-A844-34AD035BCDDB" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_ceaebed088f9943b6e4ae67a" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\VTun.md" KeyPath="yes" />
     </Component>
+    <Component Id="Locales_d9b0ae6ec4aa951037557432" Directory="LOCALESFOLDER"
+               Guid="FFCF8AED-4186-5319-BBAD-C052A534F5D8" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_d9b0ae6ec4aa951037557432" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\VlessClient.md" KeyPath="yes" />
+    </Component>
+    <Component Id="Locales_8bf3e7be4ab3a30fb12e483e" Directory="LOCALESFOLDER"
+               Guid="FC9B3932-C82C-5B22-A4B9-89B07C43299B" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_8bf3e7be4ab3a30fb12e483e" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\VlessServer.md" KeyPath="yes" />
+    </Component>
     <Component Id="Locales_e27ab15e823d89da0b07d847" Directory="LOCALESFOLDER"
                Guid="1EB36743-E540-5AF0-A8E6-8346B461B936" Subdirectory="en\docs\pages\nodes\almagest">
       <File Id="File_e27ab15e823d89da0b07d847" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\WGConfig.md" KeyPath="yes" />
@@ -893,6 +901,30 @@
                Guid="F8FA9258-C6D2-5837-8825-016284BA8D64" Subdirectory="046-socks-over-obfs4">
       <File Id="File_1f144b6ec9548d4170c7e419" Source="$(var.SourceDir)\examples\046-socks-over-obfs4\manifest.json" KeyPath="yes" />
     </Component>
+    <Component Id="Examples_62c83d9393566d268fcc884e" Directory="EXAMPLESFOLDER"
+               Guid="6F0A8A4A-529C-52DD-AF8C-0C03E2AE02F7" Subdirectory="047-vless-client-and-server">
+      <File Id="File_62c83d9393566d268fcc884e" Source="$(var.SourceDir)\examples\047-vless-client-and-server\config.hujson" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_1af981894859980b396bb383" Directory="EXAMPLESFOLDER"
+               Guid="73989AF1-222E-5044-A2FA-5F76CABC1737" Subdirectory="047-vless-client-and-server\files">
+      <File Id="File_1af981894859980b396bb383" Source="$(var.SourceDir)\examples\047-vless-client-and-server\files\kv.db" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_7d4da3bceb7e48e3dda4fbe7" Directory="EXAMPLESFOLDER"
+               Guid="E8ADA4E0-798E-58A8-BA6B-81C56D2A8FCB" Subdirectory="047-vless-client-and-server">
+      <File Id="File_7d4da3bceb7e48e3dda4fbe7" Source="$(var.SourceDir)\examples\047-vless-client-and-server\manifest.json" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_53b217ff58215338a65ad520" Directory="EXAMPLESFOLDER"
+               Guid="EB34BE1D-8583-5A26-B549-B912D273BDAF" Subdirectory="048-vless-external-tls">
+      <File Id="File_53b217ff58215338a65ad520" Source="$(var.SourceDir)\examples\048-vless-external-tls\config.hujson" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_97baf77c67aadf0300832b61" Directory="EXAMPLESFOLDER"
+               Guid="0EC77A23-2894-5F04-80A7-E9AE37899545" Subdirectory="048-vless-external-tls\files">
+      <File Id="File_97baf77c67aadf0300832b61" Source="$(var.SourceDir)\examples\048-vless-external-tls\files\kv.db" KeyPath="yes" />
+    </Component>
+    <Component Id="Examples_e559ed11e09bbfd868f16ac0" Directory="EXAMPLESFOLDER"
+               Guid="7E3AAE87-6C66-5B7A-ACFB-DA8C56EE27F9" Subdirectory="048-vless-external-tls">
+      <File Id="File_e559ed11e09bbfd868f16ac0" Source="$(var.SourceDir)\examples\048-vless-external-tls\manifest.json" KeyPath="yes" />
+    </Component>
   </Fragment>
 
   <Fragment>
@@ -962,6 +994,8 @@
       <ComponentRef Id="Locales_fe7cb96bec9c6c1c6efb7146" />
       <ComponentRef Id="Locales_a9992967b0095b666e26359b" />
       <ComponentRef Id="Locales_ceaebed088f9943b6e4ae67a" />
+      <ComponentRef Id="Locales_d9b0ae6ec4aa951037557432" />
+      <ComponentRef Id="Locales_8bf3e7be4ab3a30fb12e483e" />
       <ComponentRef Id="Locales_e27ab15e823d89da0b07d847" />
       <ComponentRef Id="Locales_75e6ce1ee9431e3c98c45412" />
       <ComponentRef Id="Locales_69ebd4fec8fe34b428af6a0b" />
@@ -1125,6 +1159,12 @@
       <ComponentRef Id="Examples_a83f67f0b5fbbb3bc51351fb" />
       <ComponentRef Id="Examples_708930ca0470dd30897b68fd" />
       <ComponentRef Id="Examples_1f144b6ec9548d4170c7e419" />
+      <ComponentRef Id="Examples_62c83d9393566d268fcc884e" />
+      <ComponentRef Id="Examples_1af981894859980b396bb383" />
+      <ComponentRef Id="Examples_7d4da3bceb7e48e3dda4fbe7" />
+      <ComponentRef Id="Examples_53b217ff58215338a65ad520" />
+      <ComponentRef Id="Examples_97baf77c67aadf0300832b61" />
+      <ComponentRef Id="Examples_e559ed11e09bbfd868f16ac0" />
     </ComponentGroup>
   </Fragment>
 

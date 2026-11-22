@@ -229,7 +229,7 @@ func (n *tlsTerminatorNode) validateConfig() {
 		n.formErr = "destination remaps: " + err.Error()
 		return
 	}
-	if _, _, err := parseLocalCA(n.localCA); err != nil && n.localCAErr == "" {
+	if err := nodekit.ValidateLocalCA(n.localCA); err != nil && n.localCAErr == "" {
 		n.formErr = err.Error()
 	}
 }

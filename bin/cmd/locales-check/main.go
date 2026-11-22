@@ -25,6 +25,7 @@ import (
 	tornodes "github.com/asciimoth/almagest/lib/tor"
 	triggernodes "github.com/asciimoth/almagest/lib/trigger"
 	tunnodes "github.com/asciimoth/almagest/lib/tun"
+	vlessnodes "github.com/asciimoth/almagest/lib/vless"
 	wireguardnodes "github.com/asciimoth/almagest/lib/wireguard"
 	yggdrasilnodes "github.com/asciimoth/almagest/lib/yggdrasil"
 )
@@ -46,6 +47,7 @@ func productionClasses() []pasta.NodeClass {
 	classes = append(classes, tailscalenodes.Classes(nil)...)
 	classes = append(classes, tlsnodes.Classes(nil)...)
 	classes = append(classes, tunnodes.Classes(nil)...)
+	classes = append(classes, vlessnodes.Classes(nil)...)
 	classes = append(classes, triggernodes.TimeTriggerClass{}, wireguardnodes.WireGuardClass{}, wireguardnodes.WGConfigClass{}, tornodes.TorDriverClass{})
 	classes = append(classes, yggdrasilnodes.YggdrasilClass{})
 	classes = append(classes, std.StdClasses()...)
