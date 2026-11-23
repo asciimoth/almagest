@@ -3,6 +3,7 @@ package streamtransport
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +19,10 @@ import (
 // Serve accepts carriers only from listener. Limit physical connections and
 // HTTP requests independently because an HTTP/2 client can multiplex requests.
 func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Config, limit int, timeout time.Duration, handle func(context.Context, net.Conn)) error {
+	if p.UsesHTTP3() {
+		_ = listener.Close()
+		return errors.New("HTTP/3 requires a packet listener")
+	}
 	if err := p.Validate(); err != nil {
 		_ = listener.Close()
 		return err
@@ -90,7 +95,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			}
 			return
 		}
-		if r.Method != http.MethodPost || r.ProtoMajor != 2 || (p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
+		if r.Method != http.MethodPost || r.ProtoMajor != p.httpMajor() || (p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
 			http.NotFound(w, r)
 			return
 		}

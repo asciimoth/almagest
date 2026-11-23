@@ -209,6 +209,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		if c.downloadAddress != "" && c.downloadAddress != c.address {
 			return c, "", errors.New("localEndpoint: separate download address requires its own TLS forwarder")
 		}
+		if c.runtimeStream().UsesHTTP3() {
+			return c, "", errors.New("HTTP/3 requires built-in TLS")
+		}
 		if !c.tlsEnabled || c.security == "reality" || c.flow != "" {
 			return c, "", errors.New("localEndpoint: external TLS requires ordinary TLS and empty flow")
 		}

@@ -1825,6 +1825,10 @@
           "xhttpMode": {
             "label": "XHTTP mode"
           },
+          "downloadALPN": {
+            "label": "Download ALPN (h2 or h3)",
+            "help": "Enter h2 or h3 for GET requests. With inherited security, an empty value uses the upload protocol. Independent download security defaults to h2."
+          },
           "downloadHost": {
             "label": "Download HTTP host",
             "help": "Leave empty to use the upload host."
@@ -1890,7 +1894,7 @@
             "label": "Connection reuse lifetime (seconds)"
           },
           "hKeepAlivePeriod": {
-            "label": "HTTP/2 keepalive period (seconds)",
+            "label": "XHTTP keepalive period (seconds)",
             "help": "Zero uses 45 seconds. A negative value disables pings."
           },
           "encryption": {
@@ -1971,6 +1975,10 @@
           },
           "xhttpMode": {
             "label": "XHTTP mode"
+          },
+          "downloadALPN": {
+            "label": "Download ALPN (h2 or h3)",
+            "help": "Leave empty to use the upload protocol. HTTP/3 requires built-in TLS and a UDP listener."
           },
           "downloadHost": {
             "label": "Download HTTP host",

@@ -353,7 +353,7 @@ func (n *serverNode) start() {
 		n.runtimeError = err.Error()
 		return
 	}
-	service := inbound{portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	service := inbound{portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.runtimeStream(), decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		if dec != nil {
 			defer dec.Close() //nolint:errcheck
@@ -426,6 +426,19 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		cancel()
 		workers.Wait()
 	}()
+	publish := func(bound net.Addr) {
+		label := links.ListenerAddress(address, bound)
+		// The Network also selects the endpoint for an omitted host or port zero.
+		if host, port, _ := net.SplitHostPort(address); (host == "" || port == "0") && bound != nil {
+			label = bound.String()
+		}
+		ready(label)
+	}
+	if s.stream.UsesHTTP3() {
+		cfg := s.tls
+		s.tls = nil
+		return s.stream.ServeHTTP3(ctx, network, address, cfg, maxSessions, handshakeTimeout, publish, func(ctx context.Context, c net.Conn) { s.serve(ctx, c, handshakeTimeout) })
+	}
 	listener, err := network.Listen(ctx, "tcp", address)
 	if err != nil {
 		return err
@@ -433,13 +446,7 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 	defer listener.Close() //nolint:errcheck
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
-	bound := listener.Addr()
-	label := links.ListenerAddress(address, bound)
-	// The Network also selects the endpoint for an omitted host or port zero.
-	if host, port, _ := net.SplitHostPort(address); (host == "" || port == "0") && bound != nil {
-		label = bound.String()
-	}
-	ready(label)
+	publish(listener.Addr())
 	if s.stream.HTTP() {
 		httpListener := listener
 		if s.reality != nil {

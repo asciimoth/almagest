@@ -393,7 +393,10 @@ func (n *settings) streamFields() []formular.Item {
 	splitInactive := formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one"))
 	splitOnly := formular.ReadonlyWhen(splitInactive)
 	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.AllStateConditions(formular.FieldNotEquals("xhttpMode", "auto"), formular.FieldNotEquals("xhttpMode", "packet-up"))))
-	items = append(items, formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly), formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),
+	items = append(items,
+		formular.TextField("downloadALPN", "Download ALPN (h2 or h3)", c.stream.DownloadALPN, splitOnly, formular.AllowedValues("", "h2", "h3")),
+		formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly),
+		formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),
 		formular.IntField("scMaxEachPostBytes", "Maximum bytes per POST", c.stream.MaxPostBytes, packetOnly))
 	if !c.server {
 		xhttpOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))
@@ -419,7 +422,7 @@ func (n *settings) streamFields() []formular.Item {
 			formular.TextField("cMaxReuseTimes", "Total sessions per connection", c.stream.Xmux.Reuse.String(), xhttpOnly),
 			formular.TextField("hMaxRequestTimes", "HTTP requests per connection", c.stream.Xmux.Requests.String(), xhttpOnly),
 			formular.TextField("hMaxReusableSecs", "Connection reuse lifetime (seconds)", c.stream.Xmux.Lifetime.String(), xhttpOnly),
-			formular.IntField("hKeepAlivePeriod", "HTTP/2 keepalive period (seconds)", c.stream.Xmux.KeepAlive, xhttpOnly),
+			formular.IntField("hKeepAlivePeriod", "XHTTP keepalive period (seconds)", c.stream.Xmux.KeepAlive, xhttpOnly),
 		)
 		return append(items, formular.TextField("encryption", "VLESS encryption", c.encryption))
 	}

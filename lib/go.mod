@@ -25,6 +25,7 @@ require (
 	github.com/metacubex/mihomo v1.19.34
 	github.com/metacubex/utls v1.9.0-alpha.1
 	github.com/miekg/dns v1.1.72
+	github.com/quic-go/quic-go v0.60.0
 	github.com/sagernet/sing v0.7.8-0.20250909124511-ab3827767cea
 	github.com/sagernet/sing-vmess v0.2.9-0.20260929152519-9b95ab8c9478
 	github.com/shadowsocks/go-shadowsocks2 v0.1.5
@@ -63,6 +64,7 @@ require (
 	github.com/metacubex/sing v0.5.9 // indirect
 	github.com/metacubex/tls v0.1.9 // indirect
 	github.com/mroth/weightedrand/v2 v2.1.0 // indirect
+	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
 	github.com/tailscale/hujson v0.0.0-20260302212456-ecc657c15afd // indirect

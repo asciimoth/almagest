@@ -156,15 +156,21 @@ func (n *clientNetwork) initHTTPPools(downloadTLS *tls.Config, downloadReality *
 		return nil
 	}
 	var err error
-	n.httpPool, err = streamtransport.NewPool(n.stream, false, func(ctx context.Context) (net.Conn, error) {
-		return n.dialHTTP(ctx, n.address, n.tls, n.reality)
-	})
+	makePool := func(down bool, address string, cfg *tls.Config, r *realityProfile) (*streamtransport.Pool, error) {
+		h3 := n.stream.HTTP3
+		if down && n.stream.DownloadALPN != "" {
+			h3 = n.stream.DownloadALPN == "h3"
+		}
+		if h3 {
+			return streamtransport.NewHTTP3Pool(n.stream, down, n.upstream, address, cfg)
+		}
+		return streamtransport.NewPool(n.stream, down, func(ctx context.Context) (net.Conn, error) { return n.dialHTTP(ctx, address, cfg, r) })
+	}
+	n.httpPool, err = makePool(false, n.address, n.tls, n.reality)
 	if err != nil || n.downloadAddress == "" {
 		return err
 	}
-	n.downloadPool, err = streamtransport.NewPool(n.stream, true, func(ctx context.Context) (net.Conn, error) {
-		return n.dialHTTP(ctx, n.downloadAddress, downloadTLS, downloadReality)
-	})
+	n.downloadPool, err = makePool(true, n.downloadAddress, downloadTLS, downloadReality)
 	return err
 }
 
@@ -205,7 +211,7 @@ func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tl
 			return nil, nil, err
 		}
 		stream = conn
-		if alpn := n.stream.ALPN(); alpn == "h2" && conn.ConnectionState().NegotiatedProtocol != alpn {
+		if n.stream.HTTP() && len(cfg.NextProtos) == 1 && cfg.NextProtos[0] == "h2" && conn.ConnectionState().NegotiatedProtocol != "h2" {
 			_ = raw.Close()
 			return nil, nil, errors.New("peer did not negotiate HTTP/2")
 		}

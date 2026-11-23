@@ -333,3 +333,25 @@ func TestShareDownloadTLSPolicy(t *testing.T) {
 		t.Fatalf("inherited security exported pins %q: %v", next.downloadCertPins, err)
 	}
 }
+
+func TestShareSplitHTTPVersions(t *testing.T) {
+	for _, pair := range [][2]string{{"h3", "h2"}, {"h2", "h3"}, {"h3", "h3"}} {
+		t.Run(pair[0]+"-"+pair[1], func(t *testing.T) {
+			extra := url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":443,"security":"tls","tlsSettings":{"alpn":["` + pair[1] + `"]}}}`)
+			uri := shareBase + "type=xhttp&mode=stream-up&security=tls&alpn=" + pair[0] + "&extra=" + extra
+			for range 2 {
+				p, err := parseShare(uri)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.effectiveALPN() != pair[0] || p.stream.DownloadALPN != pair[1] || p.downloadProfile().effectiveALPN() != pair[1] {
+					t.Fatal("changed split HTTP versions")
+				}
+				uri, err = p.export(ShareOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

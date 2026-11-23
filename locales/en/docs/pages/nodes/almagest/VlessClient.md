@@ -20,8 +20,9 @@ VLESS stream. Select `xudp` for a packet socket that can send to several
 destinations and report the source of each reply. Select `packetaddr` for
 sing-box peers that use addressed packets with IPv4 or IPv6 destinations. Supply
 an IP address without a zone for each destination. A `packetaddr` frame can
-carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The client uses
-TCP on **out** for all three encodings.
+carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The transport
+selects the connection to the server. HTTP/3 uses UDP on **out**. Other
+transports use TCP.
 
 Select a secret that contains a UUID in the standard 36-character form or a
 custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with
@@ -85,7 +86,13 @@ request. The HTTP host can differ from the dial address and certificate name.
 | --------- | ------------------------------------------------------------------------------------ |
 | `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.                |
 | `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and the single-hunk `Tun` RPC. |
-| `xhttp`   | Match the host, path, and mode. Use HTTP/2.                                          |
+| `xhttp`   | Match the host, path, mode, and HTTP version.                                        |
+
+XHTTP uses HTTP/2 by default. For HTTP/3, set **ALPN** to `h3` and use built-in
+TLS. The **out** network must support UDP to the peer. For a split profile, set
+**Download ALPN** to `h2` or `h3` to select the version for GET requests. Leave
+it empty to use the upload version with inherited security, or HTTP/2 with
+independent download security.
 
 For XHTTP, `stream-one` uses one POST for both directions. In `stream-up`, one
 POST carries the upload and a GET carries the download. In `packet-up`, numbered
@@ -101,7 +108,7 @@ selects `auto`.
 
 Set **Download address** to route GET requests through a separate graph
 connection. **Download HTTP host** and **Download HTTP path** override its HTTP
-route. Setting a download host, path, or security mode without a download
+route. Setting a download host, path, ALPN, or security mode without a download
 address opens a separate connection to the upload address. Send both routes to
 the same XHTTP session handler. Saved split profiles inherit the upload
 security. To select independent settings, set **Download security** to `tls`,
@@ -123,8 +130,8 @@ value disables pings. With all settings at zero the pool allows one session per
 carrier and selects limits of 600–900 requests and 1800–3000 seconds. These
 controls apply to the upload connection and any GET that shares it. A separate
 download route uses its own pool with the default limits. When GET and POST
-share a connection, allow two concurrent HTTP/2 requests per active session
-within the peer's stream limit.
+share a connection, allow two concurrent HTTP requests per active session within
+the peer's stream limit.
 
 With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or `h2` for HTTP/2.

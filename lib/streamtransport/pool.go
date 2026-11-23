@@ -67,7 +67,7 @@ func (r *LimitRange) UnmarshalJSON(b []byte) error {
 
 func (r LimitRange) pick() int { return r.Min + int(rand.Int64N(int64(r.Max)-int64(r.Min)+1)) }
 
-// Xmux controls reuse of authenticated HTTP/2 carriers on one graph route.
+// Xmux controls reuse of XHTTP carriers on one graph route.
 type Xmux struct {
 	Concurrency LimitRange `json:"maxConcurrency,omitzero"`
 	Connections LimitRange `json:"maxConnections,omitzero"`
@@ -89,8 +89,14 @@ func (x Xmux) Validate() error {
 	return nil
 }
 
+type carrierClient interface {
+	requestConn
+	Available() int
+	Err() error
+}
+
 type pooledConn struct {
-	cc                                *http.ClientConn
+	cc                                carrierClient
 	carrier                           net.Conn
 	uses, sessions, requests, pending int
 	maxUses, maxRequests              int
@@ -114,20 +120,45 @@ type Pool struct {
 	entries                  map[*pooledConn]bool
 	profile                  Profile
 	endpoint                 *url.URL
-	dial                     func(context.Context) (net.Conn, error)
+	dial                     func(context.Context) (carrierClient, net.Conn, error)
 }
 
 // NewPool creates a pool for one leg of an XHTTP client.
 func NewPool(p Profile, download bool, dial func(context.Context) (net.Conn, error)) (*Pool, error) {
+	if dial == nil {
+		return nil, errors.New("XHTTP pool requires a graph dialer")
+	}
+	pool, err := newPool(p, download)
+	if err != nil {
+		return nil, err
+	}
+	if pool.profile.HTTP3 {
+		pool.Close()
+		return nil, errors.New("HTTP/3 requires a packet dialer")
+	}
+	pool.dial = func(ctx context.Context) (carrierClient, net.Conn, error) {
+		carrier, err := dial(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		cc, err := pool.profile.clientConn(ctx, pool.endpoint, carrier)
+		if err != nil {
+			_ = carrier.Close()
+			return nil, nil, err
+		}
+		return cc, carrier, nil
+	}
+	return pool, nil
+}
+
+func newPool(p Profile, download bool) (*Pool, error) {
 	if p.Network != "xhttp" || (download && !p.Split()) {
 		return nil, errors.New("select an XHTTP profile for this pool")
 	}
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	if dial == nil {
-		return nil, errors.New("XHTTP pool requires a graph dialer")
-	}
+
 	if download {
 		p = p.downloadProfile()
 	}
@@ -140,7 +171,7 @@ func NewPool(p Profile, download bool, dial func(context.Context) (net.Conn, err
 	return &Pool{
 		concurrency: concurrency, connections: p.Xmux.Connections.pick(),
 		ctx: ctx, cancel: cancel, entries: make(map[*pooledConn]bool),
-		profile: p, endpoint: endpoint, dial: dial,
+		profile: p, endpoint: endpoint,
 	}, nil
 }
 
@@ -262,13 +293,8 @@ func (p *Pool) newConn(ctx context.Context) (*pooledConn, error) {
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
 	defer cancel()
-	carrier, err := p.dial(dialCtx)
+	cc, carrier, err := p.dial(dialCtx)
 	if err != nil {
-		return nil, err
-	}
-	cc, err := p.profile.clientConn(dialCtx, p.endpoint, carrier)
-	if err != nil {
-		_ = carrier.Close()
 		return nil, err
 	}
 	entry := &pooledConn{cc: cc, carrier: carrier, maxUses: x.Reuse.pick(), maxRequests: x.Requests.pick()}
@@ -376,6 +402,15 @@ func (l *lease) RoundTrip(r *http.Request) (*http.Response, error) {
 func (p *Pool) Open(ctx context.Context, download *Pool) (net.Conn, error) {
 	if download != nil && !p.profile.Split() {
 		return nil, errors.New("a separate download pool requires a split XHTTP mode")
+	}
+	if p.profile.Split() {
+		downH3 := p.profile.HTTP3
+		if download != nil {
+			downH3 = download.profile.HTTP3
+		}
+		if downH3 != p.profile.downloadProfile().HTTP3 {
+			return nil, errors.New("download pool does not match the XHTTP download protocol")
+		}
 	}
 	up, err := p.lease(ctx)
 	if err != nil {

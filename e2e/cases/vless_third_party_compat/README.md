@@ -126,6 +126,13 @@ The HTTP authority is `vless.test`. All use empty flow and TCP destinations.
 | `grpc`  | `network: grpc`, serviceName `GraphTunnel`, authority `vless.test`, multiMode false    | `h2`       |
 | `xhttp` | `network: xhttp`, mode `stream-one`, host `vless.test`, path `/graph`, default padding | `h2`       |
 
+The `h3-*` fixtures use Xray 25.3.6 in both roles. They test XHTTP `stream-one`,
+`stream-up`, `packet-up`, and `auto` with built-in TLS and ALPN `h3`. Each sends
+a request larger than one QUIC packet. The packet-up request also exceeds its
+16,384-byte POST limit. A separate fixture sends POSTs over HTTP/2 and the GET
+over HTTP/3 to the same Almagest server port. It checks both Xray and Almagest
+clients.
+
 The `stream-up`, `stream-up-external`, `packet-up`, and `packet-up-external`
 fixtures use Xray 26.3.27 in both roles. Each runs concurrent TCP requests with
 empty flow over HTTP/2. Both clients use a separate TCP forwarding port for the

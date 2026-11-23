@@ -48,6 +48,14 @@ func TestXmuxRejectsInvalidProfile(t *testing.T) {
 	if _, err := up.Open(t.Context(), down); err == nil {
 		t.Fatal("stream-one accepted a separate download pool")
 	}
+	p.DownloadALPN = "h3"
+	mixed := newTestPool(t, p, false, dial)
+	defer mixed.Close()
+	for _, wrong := range []*Pool{nil, down} {
+		if _, err := mixed.Open(t.Context(), wrong); err == nil {
+			t.Fatal("mixed profile accepted an HTTP/2 download carrier")
+		}
+	}
 }
 
 func TestXmuxRequestAndSessionLimits(t *testing.T) {

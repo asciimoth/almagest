@@ -22,10 +22,11 @@ datagrams. Select `packetaddr` for sing-box clients that send an IPv4 or IPv6
 address with each datagram. If the graph cannot send a datagram to one
 destination, the association can still serve other destinations. Each reply
 carries the source address and port. The server drops replies that need an IPv6
-zone or exceed the frame size. **listen** accepts TCP for all three encodings.
-All UDP sockets and destination lookups use **proxy**. The server closes idle
-packet associations after one minute. It accepts up to 256 carrier connections,
-with up to 16 XUDP associations per carrier.
+zone or exceed the frame size. HTTP/3 uses UDP on **listen**. Other transports
+use TCP. The server uses **proxy** for UDP traffic to destinations and for
+destination lookups. The server closes idle packet associations after one
+minute. It accepts up to 256 carrier connections, with up to 16 XUDP
+associations per carrier.
 
 Add one row per user. Enter a display name and select a secret containing a
 canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's
@@ -99,6 +100,12 @@ Set **Maximum pending POSTs per session** to bound the queue for out-of-order
 requests (default 30). The listener accepts up to 256 carriers and 256 active
 HTTP requests. With external TLS, set the wrapper's server ALPN to `http/1.1`
 for WebSocket or `h2` for gRPC and XHTTP.
+
+For XHTTP over HTTP/3, use built-in TLS and set **ALPN** to `h3`. The **listen**
+network must support UDP. To use different HTTP versions in a split profile, set
+**Download ALPN** to the version for GET requests (`h2` or `h3`). The server
+listens on the same port over TCP and UDP and shares the limits across both
+listeners.
 
 For VLESS Encryption, select `raw`, use TCP destinations, and leave each user's
 flow empty. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both

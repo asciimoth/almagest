@@ -10,6 +10,8 @@ import (
 )
 
 type Profile struct {
+	HTTP3                                             bool
+	DownloadALPN                                      string
 	Xmux                                              Xmux
 	Network, Host, Path, ServiceName, Mode            string
 	DownloadHost, DownloadPath                        string
@@ -18,9 +20,23 @@ type Profile struct {
 
 func (p Profile) HTTP() bool { return p.Network == "ws" || p.Network == "grpc" || p.Network == "xhttp" }
 
+// UsesHTTP3 reports whether either active XHTTP leg requires a packet route.
+func (p Profile) UsesHTTP3() bool {
+	return p.Network == "xhttp" && (p.HTTP3 || p.Split() && p.DownloadALPN == "h3")
+}
+
+func (p Profile) httpMajor() int {
+	if p.HTTP3 {
+		return 3
+	}
+	return 2
+}
 func (p Profile) ALPN() string {
 	if p.Network == "ws" {
 		return "http/1.1"
+	}
+	if p.Network == "xhttp" && p.HTTP3 {
+		return "h3"
 	}
 	if p.HTTP() {
 		return "h2"
@@ -29,6 +45,9 @@ func (p Profile) ALPN() string {
 }
 
 func (p Profile) Validate() error {
+	if p.HTTP3 && p.Network != "xhttp" {
+		return errors.New("HTTP/3 requires XHTTP")
+	}
 	switch p.Network {
 	case "raw", "tcp":
 		return nil
@@ -49,6 +68,9 @@ func (p Profile) Validate() error {
 		return errors.New("enter an absolute HTTP path without a query or fragment")
 	}
 	if p.Network == "xhttp" {
+		if p.DownloadALPN != "" && p.DownloadALPN != "h2" && p.DownloadALPN != "h3" {
+			return errors.New("select h2 or h3 for the download ALPN")
+		}
 		if err := p.Xmux.Validate(); err != nil {
 			return err
 		}
@@ -91,6 +113,9 @@ func (p Profile) endpoint() (*url.URL, error) {
 	}
 	// net/http removes an empty port when it creates the client request.
 	u.Host = strings.TrimSuffix(host, ":")
+	if p.HTTP3 {
+		u.Scheme = "https"
+	}
 	u.Path = p.path()
 	return u, nil
 }
@@ -118,9 +143,10 @@ func (p Profile) Active() Profile {
 		p.Xmux = Xmux{}
 	}
 	if !p.Split() {
-		p.DownloadHost, p.DownloadPath = "", ""
+		p.DownloadHost, p.DownloadPath, p.DownloadALPN = "", "", ""
 	} else {
 		down := p.downloadProfile()
+		p.DownloadALPN = down.ALPN()
 		if u, err := down.endpoint(); err == nil {
 			p.DownloadHost, p.DownloadPath = strings.ToLower(u.Host), u.Path
 		}
@@ -153,6 +179,9 @@ func (p Profile) downloadProfile() Profile {
 	// A separate Xray route reads xmux from its own xhttpSettings. A
 	// download route without nested xmux settings uses the defaults.
 	p.Xmux = Xmux{}
+	if p.DownloadALPN != "" {
+		p.HTTP3 = p.DownloadALPN == "h3"
+	}
 	if p.DownloadHost != "" {
 		p.Host = p.DownloadHost
 	}

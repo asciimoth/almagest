@@ -23,6 +23,10 @@ type requestConn interface {
 // Client takes ownership of one connection after the outer TLS handshake.
 // A ClientConn restricts HTTP to this carrier, including on peer errors.
 func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error) {
+	if p.UsesHTTP3() {
+		_ = carrier.Close()
+		return nil, errors.New("HTTP/3 requires a packet connection")
+	}
 	if err := p.Validate(); err != nil {
 		_ = carrier.Close()
 		return nil, err
@@ -173,6 +177,9 @@ func (c *clientStream) Close() error {
 }
 
 func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.Conn) (*http.ClientConn, error) {
+	if p.HTTP3 {
+		return nil, errors.New("HTTP/3 requires a packet connection")
+	}
 	// The HTTP/2 preface is a write on an already-open graph connection.
 	// A canceled dial must also interrupt that write on an unbuffered carrier.
 	stop := context.AfterFunc(ctx, func() { _ = carrier.Close() })

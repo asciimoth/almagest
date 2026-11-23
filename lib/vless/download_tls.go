@@ -30,7 +30,7 @@ func (c config) downloadPins() (map[[sha256.Size]byte]bool, error) {
 func (c config) downloadTLSSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	leg := c.downloadProfile()
 	cfg, effective, err := leg.tlsSettings(base)
-	if err != nil || cfg == nil || c.downloadCertPins == "" && c.downloadVerifyNames == "" {
+	if err != nil || cfg == nil || c.downloadSecurity != "tls" || c.downloadCertPins == "" && c.downloadVerifyNames == "" {
 		return cfg, effective, err
 	}
 	pins, err := c.downloadPins()

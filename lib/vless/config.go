@@ -124,10 +124,13 @@ func (c config) sameDownloadSecurity(next config) bool {
 
 func (c config) downloadProfile() config {
 	if c.downloadSecurity == "" {
+		if c.stream.DownloadALPN != "" {
+			c.alpn = c.stream.DownloadALPN
+		}
 		return c
 	}
 	c.address = c.effectiveDownloadAddress()
-	c.alpn = "" // The independent XHTTP leg selects h2.
+	c.alpn = c.stream.DownloadALPN
 	c.security = ""
 	c.tlsEnabled = c.downloadSecurity != "none"
 	if c.downloadSecurity == "reality" {
@@ -145,7 +148,7 @@ func (c config) effectiveDownloadAddress() string {
 	if c.server || !c.stream.Split() {
 		return ""
 	}
-	if c.downloadAddress == "" && (c.downloadSecurity != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
+	if c.downloadAddress == "" && (c.stream.DownloadALPN != "" || c.downloadSecurity != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
 		return c.address
 	}
 	return c.downloadAddress
@@ -155,6 +158,10 @@ func (c config) effectiveDownloadAddress() string {
 // A server in auto mode accepts all three request patterns.
 func (c config) runtimeStream() streamtransport.Profile {
 	stream := c.stream
+	stream.HTTP3 = stream.Network == "xhttp" && c.alpn == "h3"
+	if stream.HTTP3 && c.downloadSecurity != "" && stream.DownloadALPN == "" {
+		stream.DownloadALPN = "h2"
+	}
 	if !c.server && stream.Network == "xhttp" && stream.Mode == "auto" {
 		switch {
 		case c.security != "reality":
@@ -223,7 +230,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"downloadPublicKey", &c.downloadPublicKey},
 		{"downloadShortID", &c.downloadShortID},
 		{"downloadFingerprint", &c.downloadFingerprint},
-		{"downloadAddress", &c.downloadAddress}, {"downloadHost", &c.stream.DownloadHost}, {"downloadPath", &c.stream.DownloadPath},
+		{"downloadALPN", &c.stream.DownloadALPN}, {"downloadAddress", &c.downloadAddress}, {"downloadHost", &c.stream.DownloadHost}, {"downloadPath", &c.stream.DownloadPath},
 		{"encryption", &c.encryption}, {"decryption", &c.decryption}, {"decryptionSecret", &c.decryptionSecret},
 		{"flow", &c.flow}, {"security", &c.security},
 		{"publicKey", &c.publicKey}, {"shortId", &c.shortID},
@@ -430,6 +437,7 @@ func (c config) values() map[string]any {
 	v["host"] = c.stream.Host
 	v["path"] = c.stream.Path
 	v["serviceName"] = c.stream.ServiceName
+	v["downloadALPN"] = c.stream.DownloadALPN
 	v["xhttpMode"] = c.stream.Mode
 	v["downloadHost"], v["downloadPath"] = c.stream.DownloadHost, c.stream.DownloadPath
 	v["scMaxEachPostBytes"] = c.stream.MaxPostBytes
@@ -579,7 +587,7 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[stri
 }
 
 func (c config) effectiveALPN() string {
-	if alpn := c.stream.ALPN(); alpn != "" {
+	if alpn := c.runtimeStream().ALPN(); alpn != "" {
 		return alpn
 	}
 	return c.alpn

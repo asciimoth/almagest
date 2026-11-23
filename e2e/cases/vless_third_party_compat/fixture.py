@@ -104,10 +104,24 @@ node("Profile egress", "NetworkRouter", ["slot 1 -> [Backend] Network", "slot 2 
 
 
 split_modes = ["stream-up", "stream-up-external", "packet-up", "packet-up-external", "auto"]
+h3_modes = ["h3-" + mode for mode in ("stream-one", "stream-up", "packet-up", "auto")]
 
 
 def transport_profile(mode):
-    return "xhttp" if mode in split_modes or mode == "reality-auto" else mode.removesuffix("-external")
+    return "xhttp" if mode in split_modes + h3_modes or mode == "reality-auto" else mode.removesuffix("-external")
+
+
+def xhttp_mode(mode):
+    if mode in h3_modes:
+        return mode.removeprefix("h3-")
+    if mode in split_modes:
+        return mode.removesuffix("-external")
+    return "stream-one"
+
+
+def post_limit(mode):
+    # Xray 25.3.6 requires a limit greater than its 8192-byte buffer.
+    return 16384 if mode in h3_modes else 8192
 
 
 def stream(server, mode, wrong_ca=False, download_port=None):
@@ -137,17 +151,19 @@ def stream(server, mode, wrong_ca=False, download_port=None):
     transport = {}
     if profile in ("ws", "grpc", "xhttp"):
         tls["alpn"] = ["http/1.1" if profile == "ws" else "h2"]
+        if mode in h3_modes:
+            tls["alpn"] = ["h3"]
         transport = {"network": profile}
         if profile == "grpc":
             transport["grpcSettings"] = {"serviceName": "GraphTunnel", "authority": "vless.test"}
         else:
             transport[profile + "Settings"] = {"host": "vless.test", "path": "/graph"}
             if profile == "xhttp":
-                transport["xhttpSettings"]["mode"] = mode.removesuffix("-external") if mode in split_modes else "stream-one"
+                transport["xhttpSettings"]["mode"] = xhttp_mode(mode)
                 if mode == "auto" and server:
                     transport["xhttpSettings"]["mode"] = "packet-up"
-                if mode.startswith("packet-up"):
-                    transport["xhttpSettings"]["scMaxEachPostBytes"] = 8192
+                if xhttp_mode(mode) == "packet-up":
+                    transport["xhttpSettings"]["scMaxEachPostBytes"] = post_limit(mode)
                 if mode in split_modes and not server and download_port is not None:
                     transport["xhttpSettings"]["downloadSettings"] = {
                         "address": "127.0.0.1", "port": download_port, "network": "xhttp",
@@ -177,6 +193,7 @@ groups = [
     (12550, ["reality-auto"]),
     (12600, tls_modes(name for name in encryption_profiles if name != "encrypted")),
     (14300, list(custom_profiles)),
+    (14700, h3_modes),
 ]
 mode_ports = {mode: start + 10 * i for start, modes in groups for i, mode in enumerate(modes)}
 Path("stream-cases").write_text("".join(
@@ -200,9 +217,11 @@ for mode, base in mode_ports.items():
         else:
             fields["path"] = "/graph"
         if profile == "xhttp":
-            fields["xhttpMode"] = mode.removesuffix("-external") if mode in split_modes else "stream-one"
-            if mode.startswith("packet-up"):
-                fields["scMaxEachPostBytes"] = 8192
+            fields["xhttpMode"] = xhttp_mode(mode)
+            if mode in h3_modes:
+                fields["alpn"] = "h3"
+            if xhttp_mode(mode) == "packet-up":
+                fields["scMaxEachPostBytes"] = post_limit(mode)
             if mode in split_modes:
                 server_security.update(downloadHost="download.test", downloadPath="/receive")
                 client_security["downloadAddress"] = f"127.0.0.1:{base+6}"
@@ -265,6 +284,34 @@ for mode, base in mode_ports.items():
         if profile in encryption_profiles:
             outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = enc + (graph_kem if kem else graph_encryption)
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
+
+# Xray sends the POSTs over HTTP/2 and the GET over HTTP/3 on the same port.
+mixed_name = "Mixed HTTP versions"
+allowed.append(mixed_name)
+node(mixed_name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+     address="127.0.0.1:14740", tlsEnabled=True, network="xhttp", xhttpMode="stream-up",
+     host="vless.test", path="/graph", alpn="h2", downloadALPN="h3", downloadHost="download.test",
+     downloadPath="/receive", users=[{"id": "test", "name": "Peer", "uuidSecret": "peer"}])
+mixed_stream = stream(False, "stream-up", download_port=14740)
+download = mixed_stream["xhttpSettings"]["downloadSettings"]
+download["tlsSettings"] = dict(download["tlsSettings"], alpn=["h3"])
+inbounds.append({"tag": mixed_name, "listen": "127.0.0.1", "port": 14743, "protocol": "socks",
+                 "settings": {"auth": "noauth"}})
+outbounds.append({"tag": mixed_name, "protocol": "vless", "settings": {"vnext": [{
+    "address": "127.0.0.1", "port": 14740, "users": [{"id": identity, "encryption": "none"}]}]},
+    "streamSettings": mixed_stream})
+rules.append({"type": "field", "inboundTag": [mixed_name], "outboundTag": mixed_name})
+
+# The native client inherits upload TLS and opens a separate QUIC download
+# connection to the same address when only the download route changes.
+mixed_client = "Mixed HTTP client"
+allowed.append(mixed_client)
+node(mixed_client, "VlessClient", ["out -> [Transport] Network"], address="127.0.0.1:14740",
+     network="xhttp", xhttpMode="stream-up", host="vless.test", path="/graph", alpn="h2",
+     downloadALPN="h3", downloadHost="download.test", downloadPath="/receive",
+     serverName="vless.test", uuidSecret="peer")
+node("SOCKS " + mixed_client, "LocalProxy", [f"proxy -> [{mixed_client}] Network"],
+     socksHost="127.0.0.1", socksPort=14742, wsHost="", wsPort=0)
 
 # Terminate each security layer on a separate Xray TCP frontend. Both
 # frontends relay the authenticated HTTP/2 carrier to one XHTTP session table.

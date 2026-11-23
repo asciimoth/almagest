@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,6 +90,22 @@ func TestDownloadTLSVerification(t *testing.T) {
 				t.Fatalf("handshake error %v, policy checked %t, SNI %q", err, checked, conn.ConnectionState().ServerName)
 			}
 		})
+	}
+}
+
+func TestInheritedDownloadTLSWithSeparateALPN(t *testing.T) {
+	c := defaults(false)
+	c.stream.Network, c.stream.Mode = "xhttp", "stream-up"
+	c.alpn, c.stream.DownloadALPN = "h3", "h2"
+	c.serverName = "relay.test"
+	c.downloadVerifyNames, c.downloadCertPins = "old.test", "inactive pin"
+	store := downloadTestPolicy{configFor: func(string) tls.Config { return tls.Config{} }}
+	cfg, _, err := c.downloadTLSSettings(&nodekit.Base{Runtime: downloadTLSRuntime{store: store}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.InsecureSkipVerify || cfg.ServerName != c.serverName || !slices.Equal(cfg.NextProtos, []string{"h2"}) {
+		t.Fatal("download did not inherit the upload TLS policy with its own ALPN")
 	}
 }
 

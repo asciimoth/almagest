@@ -105,8 +105,10 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 	down, _ := p.downloadProfile().endpoint()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		download := r.Method == http.MethodGet
+		major := p.httpMajor()
 		endpoint := up
 		if download {
+			major = p.downloadProfile().httpMajor()
 			endpoint = down
 		}
 		suffix, ok := strings.CutPrefix(r.URL.EscapedPath(), endpoint.EscapedPath())
@@ -116,7 +118,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		if endpoint.Port() == "" {
 			host = strings.TrimSuffix(host, ":")
 		}
-		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || r.ProtoMajor != 2 ||
+		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || r.ProtoMajor != major ||
 			(!download && r.Method != http.MethodPost) || (download && numbered || !download && p.Mode != "auto" && numbered != (p.Mode == "packet-up")) {
 			http.NotFound(w, r)
 			return

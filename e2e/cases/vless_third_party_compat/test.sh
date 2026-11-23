@@ -90,6 +90,12 @@ for attempt in 1 2; do
  wait "$reverse_pid" || true
  reverse_pid=''
 done
+wait_node_label "$(node_id_by_name "Mixed HTTP versions")" "127.0.0.1:14740" || fail "mixed HTTP server did not bind"
+wait_node_label "$(node_id_by_name "Mixed HTTP client")" "127.0.0.1:14740" || fail "mixed HTTP client unavailable"
+for port in 14742 14743; do
+ wait_socks_listener "$port"
+ [[ "$(get_target "$port" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "mixed HTTP/2 and HTTP/3 XHTTP on $port"
+done
 mapfile -t stream_cases < stream-cases
 for stream_case in "${stream_cases[@]}"; do
  read -r mode base <<< "$stream_case"
@@ -97,8 +103,8 @@ for stream_case in "${stream_cases[@]}"; do
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_socks_listener "$((base+2))"
  headers=()
- if [[ $mode == packet-up* ]]; then
-   # Finish the HTTP request headers only after several 8192-byte POSTs.
+ if [[ $mode == packet-up* || $mode == h3-* ]]; then
+   # Cross QUIC packet boundaries and exercise multiple POSTs in packet-up mode.
    headers=(-H "X-Test-Data: $(head -c 24576 tls-target/large.bin | base64 -w0)")
  fi
  [[ "$(get_target "$((base+3))" "${headers[@]}" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"

@@ -115,7 +115,16 @@ func (c config) validateProfile() error {
 				return errors.New("this profile requires empty flow for each user")
 			}
 		}
-		if alpn := c.stream.ALPN(); c.tlsEnabled && alpn != "" && c.alpn != "" && c.alpn != alpn {
+		if c.stream.Network == "xhttp" && c.alpn == "h3" && (!c.tlsEnabled || c.security != "") {
+			return errors.New("HTTP/3 requires built-in TLS")
+		}
+		if c.stream.Split() && c.stream.DownloadALPN == "h3" {
+			download := c.downloadProfile()
+			if !download.tlsEnabled || download.security != "" {
+				return errors.New("HTTP/3 download requires built-in TLS")
+			}
+		}
+		if alpn := c.runtimeStream().ALPN(); c.tlsEnabled && alpn != "" && c.alpn != "" && c.alpn != alpn {
 			return errors.New("incompatible ALPN for this HTTP transport")
 		}
 	}

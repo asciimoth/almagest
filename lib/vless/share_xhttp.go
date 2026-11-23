@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -82,8 +81,11 @@ func (c *config) parseXHTTPExtra(value string) error {
 	if d.Security == "tls" {
 		if d.TLS != nil {
 			c.downloadCertPins, c.downloadVerifyNames = d.TLS.Pins, d.TLS.VerifyNames
-			if len(d.TLS.ALPN) != 0 && !slices.Equal(d.TLS.ALPN, []string{"h2"}) {
-				return errors.New("extra: download requires h2")
+			if alpn := d.TLS.ALPN; len(alpn) > 0 {
+				if len(alpn) != 1 || (alpn[0] != "h2" && alpn[0] != "h3") {
+					return errors.New("extra: select h2 or h3 for the download ALPN")
+				}
+				c.stream.DownloadALPN = alpn[0]
 			}
 			if d.TLS.ServerName != "" {
 				host = d.TLS.ServerName
@@ -138,7 +140,7 @@ func (c config) shareXHTTPExtra() string {
 	if c.stream.Mode == "packet-up" || c.stream.Mode == "auto" {
 		x.PostBytes, x.Interval = c.stream.MaxPostBytes, c.stream.MinPostIntervalMS
 	}
-	if c.effectiveDownloadAddress() != "" || c.stream.Split() && c.server && (c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
+	if c.effectiveDownloadAddress() != "" || c.stream.Split() && c.server && (c.stream.DownloadALPN != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
 		address := c.downloadAddress
 		if address == "" {
 			address = c.address
@@ -152,7 +154,7 @@ func (c config) shareXHTTPExtra() string {
 			d.Reality = &downloadRealitySettings{leg.serverName, leg.publicKey, leg.shortID, realityFingerprints[leg.fingerprint].shareName}
 		} else if leg.tlsEnabled {
 			d.Security = "tls"
-			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{"h2"}}
+			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{leg.effectiveALPN()}}
 			if c.downloadSecurity == "tls" {
 				d.TLS.Pins, d.TLS.VerifyNames = c.downloadCertPins, c.downloadVerifyNames
 			}
