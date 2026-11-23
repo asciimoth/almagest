@@ -11,11 +11,20 @@ const (
 	MethodSecretsRename      SecretsMethod = "rename"
 	MethodSecretsDelete      SecretsMethod = "delete"
 
+	MethodVLESSPreview SecretsMethod = "vless_preview"
+	MethodVLESSImport  SecretsMethod = "vless_import"
+	MethodVLESSExport  SecretsMethod = "vless_export"
+
 	EventSecretsUpdate SecretsMethod = "update"
 )
 
 // SecretsMethods returns request methods for the secrets admin surface.
 func SecretsMethods() []string {
+	return append(CoreSecretsMethods(), string(MethodVLESSPreview), string(MethodVLESSImport), string(MethodVLESSExport))
+}
+
+// CoreSecretsMethods lists operations supported by the browser demo as well.
+func CoreSecretsMethods() []string {
 	return []string{
 		string(MethodSecretsSnapshot),
 		string(MethodSecretsSubscribe),
@@ -29,7 +38,7 @@ func SecretsMethods() []string {
 
 func IsSecretsMutation(method string) bool {
 	switch SecretsMethod(method) {
-	case MethodSecretsSetValue,
+	case MethodVLESSImport, MethodSecretsSetValue,
 		MethodSecretsSetNodes,
 		MethodSecretsRename,
 		MethodSecretsDelete:

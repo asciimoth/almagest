@@ -1,6 +1,9 @@
 package amnesianodes
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // SanitizeClipboard removes Amnesia values that identify or authorize one
 // client instance. Pasta uses the same node OnSave callback for config saves
@@ -14,7 +17,9 @@ func SanitizeClipboard(data string) string {
 		return data
 	}
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(data), &payload); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(data))
+	decoder.UseNumber() // Node IDs and numeric config values can exceed 53 bits.
+	if err := decoder.Decode(&payload); err != nil || strings.TrimSpace(data[decoder.InputOffset():]) != "" {
 		return data
 	}
 	nodes, ok := payload["nodes"].([]any)

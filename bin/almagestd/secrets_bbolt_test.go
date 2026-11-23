@@ -177,6 +177,50 @@ func TestGeneratedSecretRecoverySurvivesDatabaseReopen(t *testing.T) {
 	}
 }
 
+func TestGeneratedSecretRollback(t *testing.T) {
+	manager, err := openKVManager(filepath.Join(t.TempDir(), "kv.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close() //nolint:errcheck
+
+	const node, owner = "client", "pending-import"
+	original := storage.Secret{Value: "initial"}
+	for _, edit := range []string{"unchanged", "edited", "committed"} {
+		t.Run(edit, func(t *testing.T) {
+			key, err := manager.NewGeneratedSecret(original, node, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := original.Value
+			switch edit {
+			case "edited":
+				want = "new value"
+				_, err = manager.setSecretValue(key, want)
+			case "committed":
+				err = manager.CommitGeneratedSecret(key, node)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.RollbackGeneratedSecret(key, node, owner, original); err != nil {
+				t.Fatal(err)
+			}
+			if k, _, err := manager.RecoverGeneratedSecret(owner, node); err != nil || k != "" {
+				t.Fatal("rollback left a pending import", err)
+			}
+			got, err := manager.GetSecret(key, node)
+			if edit == "unchanged" {
+				if !errors.Is(err, storage.ErrSecretAccessDenied) {
+					t.Fatal("rollback kept the unused secret", err)
+				}
+			} else if err != nil || got.Value != want {
+				t.Fatal("rollback changed an edited or committed secret", err)
+			}
+		})
+	}
+}
+
 func TestGeneratedSecretRecoveryIsScopedAndValidated(t *testing.T) {
 	manager, err := openKVManager(filepath.Join(t.TempDir(), "kv.db"))
 	if err != nil {

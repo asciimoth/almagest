@@ -1,3 +1,4 @@
+import { openVlessShare } from "./vless_share.js";
 import { drawGraphNodeLabel, installGraphLabelHover } from "./graph_node_label.js";
 import { computeGraphNodeSize } from "./graph_node_size.js";
 import {
@@ -3020,6 +3021,15 @@ function mountMenu(nodeID: number): void {
   selectedMenu = {
     node: nodeID,
     menu: new FormularMenu("node-menu", nodeMenuID(nodeID), (message: unknown) => {
+      const action = message as { type?: string; blockId?: string; buttonId?: string; elementPath?: { elementId: string }[] };
+      const cls = snapshot.nodes[String(nodeID)]?.class;
+      if ((cls === "almagest/VlessClient" || cls === "almagest/VlessServer") &&
+          action.type === "button.press" && action.blockId === "config" &&
+          (action.buttonId === "importShare" || action.buttonId === "exportShare")) {
+        openVlessShare(nodeID, action.buttonId === "importShare", action.elementPath?.[0]?.elementId ?? "",
+          (method, payload) => request("secrets", method, payload));
+        return;
+      }
       tryBackend("formular", { id: nodeID, message });
     }, {
       defaultTheme: false,

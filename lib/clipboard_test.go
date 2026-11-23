@@ -2,8 +2,17 @@ package almagest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
+
+func TestVlessClipboardPreservesIDs(t *testing.T) {
+	const input = `{"nodes":[{"class":"almagest/VlessClient","id":9007199254740993,"config":{"uuidSecret":"private-selector"}},{"class":"almagest/Amnesia","config":{"connectionSecret":"other-selector"}}]}`
+	out := sanitizeNodeSecretClipboard(sanitizeAmnesiaClipboard(input))
+	if strings.Contains(out, "private-selector") || !strings.Contains(out, `"id":9007199254740993`) {
+		t.Fatalf("unexpected clipboard data %s", out)
+	}
+}
 
 func TestSanitizeTorDriverClipboardRemovesNodeScopedSelectors(t *testing.T) {
 	input := `{
@@ -27,7 +36,7 @@ func TestSanitizeTorDriverClipboardRemovesNodeScopedSelectors(t *testing.T) {
 	}`
 
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(sanitizeTorDriverClipboard(input)), &payload); err != nil {
+	if err := json.Unmarshal([]byte(sanitizeNodeSecretClipboard(input)), &payload); err != nil {
 		t.Fatal(err)
 	}
 	nodes := payload["nodes"].([]any)
@@ -56,8 +65,8 @@ func TestSanitizeTorDriverClipboardKeepsUnchangedAndMalformedData(t *testing.T) 
 		`{"version":1,"nodes":[{"class":"almagest/TorDriver","config":{"configuration":{"services":[{"name":"one"}]}}}]}`,
 		`{"version":1,"nodes":[{"class":"example/Other","config":{"configuration":{"services":[{"keySecret":"keep"}]}}}]}`,
 	} {
-		if got := sanitizeTorDriverClipboard(input); got != input {
-			t.Fatalf("sanitizeTorDriverClipboard(%q) = %q, want unchanged", input, got)
+		if got := sanitizeNodeSecretClipboard(input); got != input {
+			t.Fatalf("sanitizeNodeSecretClipboard(%q) = %q, want unchanged", input, got)
 		}
 	}
 }

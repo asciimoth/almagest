@@ -175,7 +175,15 @@ func TestUserRevocationAndListenerLifecycle(t *testing.T) {
 	a, b := dial(id1), dial(id2)
 	roundTrip(a)
 	roundTrip(b)
+	draft := formular.ArrayElementValue{ID: "new-device", Template: "user", Values: map[string]any{"name": "New device"}}
+	apply(map[string]any{"users": append(rows, draft)})
+	e2etest.Eventually(t, func() bool {
+		item, ok := e.MenuItem(server, "config", "users")
+		return ok && len(item.Elements) == 3 && item.Elements[2].Items[1].StatusText == ""
+	}, "a saved draft can wait for UUID generation")
+	roundTrip(a)
 	apply(map[string]any{"users": rows})
+	roundTrip(b)
 	rows[0].Values["name"] = "renamed device"
 	apply(map[string]any{"users": []formular.ArrayElementValue{rows[1], rows[0]}})
 	e2etest.Eventually(t, func() bool {

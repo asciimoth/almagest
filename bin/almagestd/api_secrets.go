@@ -3,9 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/asciimoth/almagest/lib/storage"
 
 	"github.com/asciimoth/almagest/bin/api"
+	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/vless"
 	"github.com/asciimoth/pasta/pasta"
 )
 
@@ -21,6 +22,16 @@ func (s *apiSession) handleSecretsMessage(msg api.Message) (api.Message, error) 
 	}
 
 	switch api.SecretsMethod(msg.Method) {
+	case api.MethodVLESSPreview, api.MethodVLESSExport, api.MethodVLESSImport:
+		req, err := decodePayload[vless.ShareAction](msg)
+		if err != nil {
+			return newRequestError(msg.ID, api.ErrorInvalidPayload, "invalid VLESS request")
+		}
+		result, err := vless.RunShareAction(s.engine, msg.Method, req)
+		if err != nil {
+			return newRequestError(msg.ID, api.ErrorBadRequest, err.Error())
+		}
+		return api.NewResponse(msg.ID, result)
 	case api.MethodSecretsSnapshot:
 		snapshot, err := manager.secretsSnapshot()
 		if err != nil {

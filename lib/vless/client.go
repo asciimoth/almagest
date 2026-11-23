@@ -38,6 +38,7 @@ func (n *clientNode) OnReady() error {
 }
 
 func (n *clientNode) OnStop() {
+	n.stopSave()
 	n.outputs.InvalidateAllLocked(n.W, n.ID)
 	n.network = nil
 	_ = links.CloseNetwork(n.upstream)
@@ -111,6 +112,14 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 }
 
 func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
+	if msg, ok := m.Payload.(credentialSaved); ok {
+		n.finishSave(msg, n.rebuild)
+		return nil
+	}
+	if req, ok := m.Payload.(*shareRequest); ok {
+		req.run(&n.settings)
+		return nil
+	}
 	if !n.changed(m.Payload) {
 		return nil
 	}

@@ -925,7 +925,7 @@ func (e *engine) Copy(workspace string, ids []uint64) string {
 	}
 
 	data := sanitizeAmnesiaClipboard(e.mainWorkspace.Copy(ids))
-	return sanitizeTorDriverClipboard(data)
+	return sanitizeNodeSecretClipboard(data)
 }
 
 func (e *engine) CopyLocked(workspace string, ids []uint64) string {
@@ -934,7 +934,7 @@ func (e *engine) CopyLocked(workspace string, ids []uint64) string {
 	}
 
 	data := sanitizeAmnesiaClipboard(e.mainWorkspace.CopyLocked(ids))
-	return sanitizeTorDriverClipboard(data)
+	return sanitizeNodeSecretClipboard(data)
 }
 
 func (e *engine) Paste(workspace string, data string) []uint64 {

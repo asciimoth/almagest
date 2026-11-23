@@ -72,6 +72,7 @@ func (n *serverNode) OnReady() error {
 }
 
 func (n *serverNode) OnStop() {
+	n.stopSave()
 	n.stopped = true
 	n.generation++
 	if n.worker != nil {
@@ -178,6 +179,14 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 }
 
 func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
+	if msg, ok := m.Payload.(credentialSaved); ok {
+		n.finishSave(msg, n.restart)
+		return nil
+	}
+	if req, ok := m.Payload.(*shareRequest); ok {
+		req.run(&n.settings)
+		return nil
+	}
 	switch msg := m.Payload.(type) {
 	case serverStopped:
 		if msg.worker == n.stopping {

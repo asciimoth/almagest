@@ -345,6 +345,17 @@ func (s *e2eSecretsStorage) DeleteSecret(key string) {
 }
 
 func (s *e2eSecretsStorage) DeleteGeneratedSecret(key, node string) error {
+	return s.deleteGeneratedSecret(key, node, "", "")
+}
+
+func (s *e2eSecretsStorage) RollbackGeneratedSecret(key, node, owner string, original storage.Secret) error {
+	if owner == "" {
+		return storage.ErrSecretInvalidName
+	}
+	return s.deleteGeneratedSecret(key, node, owner, original.Value)
+}
+
+func (s *e2eSecretsStorage) deleteGeneratedSecret(key, node, owner, originalValue string) error {
 	if s == nil {
 		return storage.ErrSecretClosed
 	}
@@ -362,6 +373,16 @@ func (s *e2eSecretsStorage) DeleteGeneratedSecret(key, node string) error {
 	}
 	if _, ok := record.nodes[node]; !ok {
 		return storage.ErrSecretAccessDenied
+	}
+	if owner != "" {
+		if record.owner != owner {
+			return nil
+		}
+		if record.secret.Value != originalValue {
+			record.owner = ""
+			s.records[key] = record
+			return nil
+		}
 	}
 	delete(s.records, key)
 	return nil

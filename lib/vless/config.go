@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"strconv"
 	"strings"
@@ -22,11 +23,11 @@ type config struct {
 	stream                                   streamtransport.Profile
 	encryption, decryption, decryptionSecret string
 	profile
-	server, udpEnabled                               bool
-	packetEncoding                                   string
-	address, uuidSecret, tlsConfig, serverName, alpn string
-	tlsEnabled                                       bool
-	users                                            []user
+	server, udpEnabled                                           bool
+	packetEncoding                                               string
+	address, uuidSecret, tlsConfig, serverName, alpn, shareLabel string
+	tlsEnabled                                                   bool
+	users                                                        []user
 }
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
@@ -64,20 +65,17 @@ func (c config) sameRuntime(next config) bool {
 	if c.tlsEnabled && c.security != "reality" && (c.tlsConfig != next.tlsConfig || c.effectiveALPN() != next.effectiveALPN()) {
 		return false
 	}
-	if len(c.users) != len(next.users) {
-		return false
-	}
+	return maps.Equal(c.userSelectors(), next.userSelectors())
+}
+
+func (c config) userSelectors() map[[2]string]int {
 	selectors := make(map[[2]string]int, len(c.users))
 	for _, u := range c.users {
-		selectors[[2]string{u.Secret, u.Flow}]++
-	}
-	for _, u := range next.users {
-		if selectors[[2]string{u.Secret, u.Flow}] == 0 {
-			return false
+		if u.Secret != "" {
+			selectors[[2]string{u.Secret, u.Flow}]++
 		}
-		selectors[[2]string{u.Secret, u.Flow}]--
 	}
-	return true
+	return selectors
 }
 
 func defaults(server bool) config {
@@ -127,6 +125,13 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			}
 			*field.ptr = strings.TrimSpace(value)
 		}
+	}
+	if raw, ok := values["shareLabel"]; ok {
+		label, ok := raw.(string)
+		if !ok {
+			return c, errors.New("invalid share label")
+		}
+		c.shareLabel = label
 	}
 	if c.stream.Network == "tcp" {
 		c.stream.Network = "raw"
@@ -260,6 +265,7 @@ func (c config) values() map[string]any {
 	v["security"] = c.security
 	v["shortId"] = c.shortID
 	if !c.server {
+		v["shareLabel"] = c.shareLabel
 		v["flow"] = c.flow
 		v["publicKey"] = c.publicKey
 		v["fingerprint"] = c.fingerprint
@@ -337,6 +343,9 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]string, map[strin
 	issues := map[string]string{}
 	owner := map[uuid.UUID]string{}
 	for _, u := range c.users {
+		if u.Secret == "" {
+			continue // A saved row can wait for explicit UUID generation.
+		}
 		id, err := resolveUUID(base, u.Secret)
 		if err != nil {
 			issues[u.ID] = err.Error()

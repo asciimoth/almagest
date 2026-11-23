@@ -78,8 +78,11 @@ func RequiresMutationLease(surface Surface, method string) bool {
 
 // SchedulesConfigAutosave reports whether a successful API request changes
 // state that must be exported through the regular idle autosave path. Config
-// updates and flags replacements write their documents before they return.
+// updates, flags replacements, and VLESS imports persist before they return.
 func SchedulesConfigAutosave(surface Surface, method string) bool {
+	if surface == SurfaceSecrets && SecretsMethod(method) == MethodVLESSImport {
+		return false
+	}
 	return RequiresMutationLease(surface, method) &&
 		surface != SurfaceConfig && surface != SurfaceSnapshots && surface != SurfaceFlags
 }

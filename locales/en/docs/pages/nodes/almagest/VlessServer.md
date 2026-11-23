@@ -18,6 +18,18 @@ duplicate UUIDs disable the affected rows. The listener stops when no valid
 users remain. Credential changes close current sessions before the new user
 table takes effect.
 
+To generate a credential, apply a user row with an empty UUID selector, then
+select **Generate UUID** on that row. If a save is interrupted, use the same
+action to recover the pending UUID. To replace a credential, clear its selector
+and apply the change first.
+
+Select **Export share link** on a saved row to share that user's profile. Enter
+the public server address and port that the client can reach. For external TLS,
+supply the settings from the external endpoint.
+
+When you copy a server, the copy keeps its user rows and security mode. Select
+UUID secrets and any required private key on the pasted server.
+
 Built-in TLS uses the engine's local CA to issue a certificate for the client's
 SNI, or the fallback certificate name if the client omits SNI. Both the default
 listen host and the default fallback name are `127.0.0.1`. For a client that

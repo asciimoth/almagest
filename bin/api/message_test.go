@@ -383,6 +383,9 @@ func TestSecretsMethodsAndSurfaceAreAdvertised(t *testing.T) {
 		string(MethodSecretsSetNodes):    false,
 		string(MethodSecretsRename):      false,
 		string(MethodSecretsDelete):      false,
+		string(MethodVLESSPreview):       false,
+		string(MethodVLESSImport):        false,
+		string(MethodVLESSExport):        false,
 	}
 	for _, method := range SecretsMethods() {
 		if _, ok := required[method]; ok {
@@ -393,6 +396,13 @@ func TestSecretsMethodsAndSurfaceAreAdvertised(t *testing.T) {
 		if !found {
 			t.Fatalf("SecretsMethods does not include %s", method)
 		}
+	}
+}
+
+func TestVLESSImportOwnsItsDurableSave(t *testing.T) {
+	if !RequiresMutationLease(SurfaceSecrets, string(MethodVLESSImport)) ||
+		SchedulesConfigAutosave(SurfaceSecrets, string(MethodVLESSImport)) {
+		t.Fatal("import must hold a mutation lease and perform one durable save")
 	}
 }
 

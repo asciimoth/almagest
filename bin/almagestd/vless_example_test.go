@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -188,4 +190,82 @@ func exerciseVlessTLSChanges(t *testing.T, e *e2etest.NodeE2E, manager *bboltKVM
 	ops.WaitClientFailure(http, "unknown authority")
 	session.sendTLSLocalCAInbox(result.localCANotifications)
 	ops.AssertClientRequestReturns(http, "VLESS example response", 5*time.Second)
+}
+
+func TestVlessShareAdminAPI(t *testing.T) {
+	manager, err := openKVManager(filepath.Join(t.TempDir(), "kv.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close() //nolint:errcheck
+	conf, err := ParseConfig([]byte(`{"nodes":{"client":{"Class":"almagest/VlessClient"}}}`), []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger := newNodeConfigAutosaveTrigger()
+	logs := logging.NewDebugLogFactory(64)
+	engine, err := almagest.BuildEngine(t.Context(), conf.Main, logs, e2etest.NewDebugSystem(), nil, nil, manager, nil, nil, nil, true,
+		almagest.WithNodeConfigChangeCallback(trigger.Notify))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close() //nolint:errcheck
+	writer := &configAutosaveTestWriter{failWrites: 1}
+	saver := newConfigAutosaver(engine, conf, newTestConfigPersistence(t, conf, writer), logs.EngineLogger(), time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); trigger.Run(ctx, saver) }()
+	defer func() { cancel(); <-done }()
+	session := (&AdminAPI{secrets: manager}).newAPISession(engine, nil, nil)
+	defer session.close()
+	node, _ := engine.NodeByName("main", "client")
+	const id = "00112233-4455-4677-8899-aabbccddeeff"
+	link := "vless://" + id + "@vpn.example:8443?type=ws&security=tls&sni=name.example&path=%2Fv#Work"
+	invalid := map[string]any{"node": node, "uri": link, "localEndpoint": "forwarder/path:443"}
+	rejected, err := session.handleMessage(mustRequest(t, "invalid", api.SurfaceSecrets, string(api.MethodVLESSImport), invalid))
+	if err != nil || rejected.Error == nil || !strings.Contains(rejected.Error.Message, "localEndpoint") {
+		t.Fatal("expected a localEndpoint error before import", err)
+	}
+	secrets, err := manager.secretsSnapshot()
+	if err != nil || len(secrets.Secrets) != 0 || writer.attemptCount() != 0 {
+		t.Fatal("invalid import changed secrets or attempted a config save", err)
+	}
+	call := func(method api.SecretsMethod, payload map[string]any) string {
+		t.Helper()
+		payload["node"] = node
+		response, err := session.handleMessage(mustRequest(t, "test", api.SurfaceSecrets, string(method), payload))
+		if err != nil || response.Error != nil {
+			t.Fatalf("%s request failed: %v %v", method, err, response.Error)
+		}
+		var output string
+		if err = json.Unmarshal(response.Result, &output); err != nil {
+			t.Fatal(err)
+		}
+		return output
+	}
+	preview := call(api.MethodVLESSPreview, map[string]any{"uri": link})
+	if !strings.Contains(preview, "host: name.example") || strings.Contains(preview, id) {
+		t.Fatal("invalid preview")
+	}
+	call(api.MethodVLESSImport, map[string]any{"uri": link})
+	writes := writer.snapshot()
+	if len(writes) != 1 || writer.attemptCount() != 2 || bytes.Contains(writes[0], []byte(id)) {
+		t.Fatal("expected one saved configuration after retry with the UUID stored only in Secrets")
+	}
+	saved, err := ParseConfig(writes[0], []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := saved.Main.Snapshot().(map[string]any)["nodes"].(map[string]any)["client"].(map[string]any)
+	if values["tlsEnabled"] == false || values["serverName"] != "name.example" || values["host"] != "name.example" || values["shareLabel"] != "Work" {
+		t.Fatal("saved profile differs from preview")
+	}
+	key := values["uuidSecret"].(string)
+	if _, err := manager.GetSecret(key, "other"); !errors.Is(err, storage.ErrSecretAccessDenied) {
+		t.Fatal("another node could read the imported UUID")
+	}
+	uri := call(api.MethodVLESSExport, map[string]any{})
+	if !strings.HasPrefix(uri, "vless://"+id+"@vpn.example:8443?") || !strings.HasSuffix(uri, "#Work") {
+		t.Fatal("invalid private export response")
+	}
 }

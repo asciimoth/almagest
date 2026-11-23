@@ -43,8 +43,8 @@ func (c config) validateProfile() error {
 	if _, err := c.encryptionClient(); err != nil {
 		return err
 	}
-	if c.decryption != "none" && (c.decryption != decryptionProfile || c.decryptionSecret == "") {
-		return errors.New("select native VLESS decryption and a key secret")
+	if c.decryption != "none" && c.decryption != decryptionProfile {
+		return errors.New("select native VLESS decryption")
 	}
 	encrypted := c.encryption != "none" || c.decryption != "none"
 	if encrypted && c.stream.HTTP() {
@@ -97,9 +97,6 @@ func (c config) validateProfile() error {
 		if c.server {
 			if err := validateAddress(c.target, false); err != nil {
 				return errors.New("enter a REALITY handshake target with a port")
-			}
-			if c.privateKeySecret == "" {
-				return errors.New("select a REALITY private key secret")
 			}
 		} else {
 			if _, err := decodeKey(c.publicKey); err != nil {

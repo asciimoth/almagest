@@ -50,6 +50,14 @@ type GeneratedSecretsStorage interface {
 	DeleteGeneratedSecret(key, node string) error
 }
 
+// GeneratedSecretRollback supports imports that create a secret before saving
+// its selector. Rollback removes only the original, uncommitted record in one
+// storage operation. A value edited during the save keeps its new value and
+// loses the import's recovery marker. A missing or replaced record is left alone.
+type GeneratedSecretRollback interface {
+	RollbackGeneratedSecret(key, node, owner string, original Secret) error
+}
+
 // SecretValueChanged is a pasta.InboxMessage payload sent to a node when a
 // secret it previously fetched changes, is deleted, or is renamed.
 //

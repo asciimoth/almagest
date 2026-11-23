@@ -925,7 +925,7 @@ func liveSurfaceCatalog() map[string]any {
 		string(api.SurfaceAdmin): map[string]any{"methods": admin}, string(api.SurfaceConfig): map[string]any{"methods": api.ConfigMethods()},
 		string(api.SurfaceDNS): map[string]any{"methods": api.DNSMethods()}, string(api.SurfaceEngine): map[string]any{"methods": api.EngineMethods()},
 		string(api.SurfaceKV): map[string]any{"methods": api.KVMethods()}, string(api.SurfaceLog): map[string]any{"methods": api.LogMethods()},
-		string(api.SurfaceSecrets):   map[string]any{"methods": api.SecretsMethods()},
+		string(api.SurfaceSecrets):   map[string]any{"methods": api.CoreSecretsMethods()},
 		string(api.SurfaceSnapshots): map[string]any{"methods": api.SnapshotsMethods()},
 		string(api.SurfaceTLS):       map[string]any{"methods": api.TLSMethods()},
 	}

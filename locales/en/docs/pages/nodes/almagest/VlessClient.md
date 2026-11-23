@@ -14,6 +14,16 @@ for both encodings.
 Select a secret that contains a UUID in the standard 36-character form. Grant
 this node access in Secrets. Revoking the secret closes its connections.
 
+Select **Import share link** to preview a `vless://` URI. Check the endpoint,
+label, flow, transport, and security settings. Select **Apply to this client**
+to replace its profile and store the UUID in Secrets. Leave the external address
+empty to use the TLS settings from the link on this node. If a configured TLS
+wrapper or forwarder handles TLS, enter its dial address and check that it
+provides the settings in the preview.
+
+Select **Export share link** to show the URI with its UUID. For external TLS,
+enter the public endpoint, its server name, and any required ALPN.
+
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
 Set **ALPN** if the peer requires a specific application protocol.

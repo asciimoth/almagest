@@ -68,19 +68,38 @@ func (c VlessServerClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassStat
 
 type settings struct {
 	nodekit.Base
+	pending                               *credentialSave
 	config                                config
 	effectiveTLS, formError, runtimeError string
 	issues                                map[string]string
 }
 
 func (n *settings) OnSave(cfg configer.Config) error {
-	return nodekit.SaveConfigMap(cfg, n.config.values(), defaults(n.config.server).values())
+	c := n.config
+	if n.pending != nil {
+		c = n.pending.next
+	}
+	return nodekit.SaveConfigMap(cfg, c.values(), defaults(c.server).values())
 }
 
 func (n *settings) form(msg any, rebuild func()) error {
 	switch m := msg.(type) {
+	case formular.ButtonPressMessage:
+		if !n.config.server || m.MenuID != pasta.NodeMenuID(n.ID) || m.BlockID != "config" || m.ButtonID != "generateUUID" || len(m.ElementPath) != 1 || m.ElementPath[0].ArrayFieldID != "users" {
+			return nil
+		}
+		n.formError = ""
+		if err := n.generate(m.ElementPath[0].ElementID); err != nil {
+			n.formError = err.Error()
+		}
+		n.sendConfig()
 	case formular.FormApplyMessage:
 		if m.MenuID != pasta.NodeMenuID(n.ID) || m.BlockID != "config" {
+			return nil
+		}
+		if n.pending != nil {
+			n.formError = "Wait for the credential save to finish"
+			n.sendConfig()
 			return nil
 		}
 		next, err := n.config.withValues(m.Values, false)
@@ -133,6 +152,9 @@ func (n *settings) validateSelector(field formular.FieldRef, selector string) er
 	// The panel validates each field after a snapshot. Preserve errors that
 	// depend on the whole user table when it validates an unchanged selector.
 	if len(field.ElementPath) == 1 {
+		if n.config.server && selector == "" {
+			return nil
+		}
 		id := field.ElementPath[0].ElementID
 		if reason := n.issues[id]; reason != "" {
 			for _, u := range n.config.users {
@@ -189,16 +211,23 @@ func (n *settings) changed(msg any) bool {
 				renamed = true
 			}
 		}
-		change(&n.config.uuidSecret)
-		if n.config.server {
-			change(&n.config.privateKeySecret)
-			change(&n.config.decryptionSecret)
+		update := func(c *config) {
+			change(&c.uuidSecret)
+			change(&c.privateKeySecret)
+			change(&c.decryptionSecret)
+			for i := range c.users {
+				change(&c.users[i].Secret)
+			}
 		}
-		for i := range n.config.users {
-			change(&n.config.users[i].Secret)
+		if p := n.pending; p != nil {
+			update(&p.next)
+			change(&p.key)
+			p.renamed = p.renamed || renamed
 		}
+		renamed = false
+		update(&n.config)
 		if renamed {
-			n.NotifyConfigChanged()
+			n.saveLiveRename()
 		}
 		return relevant
 	case storage.TlsConfigChanged:
@@ -208,7 +237,7 @@ func (n *settings) changed(msg any) bool {
 		next, relevant := nodekit.HandleTLSConfigChanged(n.config.tlsConfig, n.effectiveTLS, m)
 		if next != n.config.tlsConfig {
 			n.config.tlsConfig = next
-			n.NotifyConfigChanged()
+			n.saveLiveRename()
 		}
 		if relevant && n.config.security != "reality" && n.config.tlsEnabled {
 			return true
@@ -239,7 +268,13 @@ func (n *settings) block() formular.Block {
 		items = append(items, formular.PlainLabel("configError", msg))
 	}
 	if c.server {
-		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{formular.TextField("name", "Display name", ""), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, ""), flowField("")}}
+		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{
+			formular.TextField("name", "Display name", ""),
+			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, ""),
+			flowField(""),
+			formular.Button("generateUUID", "Generate UUID"),
+			formular.Button("exportShare", "Export share link"),
+		}}
 		f := &formular.Field{Kind: formular.FieldArray, Templates: []formular.ArrayTemplate{t}}
 		for _, u := range c.users {
 			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow})
@@ -251,7 +286,13 @@ func (n *settings) block() formular.Block {
 		}
 		items = append(items, formular.Item{Type: formular.ItemField, ID: "users", Label: "Users", Field: f})
 	} else {
-		items = append(items, flowField(c.flow), nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]))
+		items = append(items,
+			formular.TextField("shareLabel", "Share label", c.shareLabel),
+			formular.Button("importShare", "Import share link"),
+			formular.Button("exportShare", "Export share link"),
+			flowField(c.flow),
+			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]),
+		)
 	}
 	items = append(items, streamFields(c)...)
 	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp"))

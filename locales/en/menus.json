@@ -1797,6 +1797,15 @@
     "blocks": {
       "config": {
         "items": {
+          "shareLabel": {
+            "label": "Share label"
+          },
+          "importShare": {
+            "label": "Import share link"
+          },
+          "exportShare": {
+            "label": "Export share link"
+          },
           "network": {
             "label": "Stream transport"
           },
@@ -1910,7 +1919,29 @@
           },
           "users": {
             "label": "Users",
-            "help": "Select one UUID secret per user."
+            "help": "Select a UUID secret, or apply an empty row to generate one.",
+            "templates": {
+              "user": {
+                "label": "User",
+                "items": {
+                  "name": {
+                    "label": "Display name"
+                  },
+                  "uuidSecret": {
+                    "label": "UUID secret"
+                  },
+                  "flow": {
+                    "label": "VLESS flow"
+                  },
+                  "generateUUID": {
+                    "label": "Generate UUID"
+                  },
+                  "exportShare": {
+                    "label": "Export share link"
+                  }
+                }
+              }
+            }
           },
           "security": {
             "label": "Built-in security",

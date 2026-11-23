@@ -1,18 +1,22 @@
 package almagest
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 const clipboardTorDriverClass = "almagest/TorDriver"
 
-// sanitizeTorDriverClipboard removes node-scoped secret selectors from copied
-// TorDriver nodes. A pasted node has a different name and cannot access the
-// source node's secrets, so it must create its own private identities.
-func sanitizeTorDriverClipboard(data string) string {
+// sanitizeNodeSecretClipboard removes node-scoped secret selectors from copied
+// Tor and VLESS nodes. Pasted nodes must select their own credentials.
+func sanitizeNodeSecretClipboard(data string) string {
 	if data == "" {
 		return data
 	}
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(data), &payload); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(data))
+	decoder.UseNumber() // Node IDs and numeric config values can exceed 53 bits.
+	if err := decoder.Decode(&payload); err != nil || strings.TrimSpace(data[decoder.InputOffset():]) != "" {
 		return data
 	}
 	nodes, ok := payload["nodes"].([]any)
@@ -22,19 +26,32 @@ func sanitizeTorDriverClipboard(data string) string {
 	changed := false
 	for _, rawNode := range nodes {
 		node, ok := rawNode.(map[string]any)
-		if !ok || node["class"] != clipboardTorDriverClass {
+		if !ok {
 			continue
 		}
 		config, ok := node["config"].(map[string]any)
 		if !ok {
 			continue
 		}
-		configuration, ok := config["configuration"].(map[string]any)
-		if !ok {
-			continue
+		switch node["class"] {
+		case "almagest/VlessServer":
+			for _, key := range []string{"privateKeySecret", "decryptionSecret"} {
+				if _, present := config[key]; present {
+					delete(config, key)
+					changed = true
+				}
+			}
+			changed = sanitizeClipboardSelectors(config, "users", "uuidSecret") || changed
+		case "almagest/VlessClient":
+			if _, present := config["uuidSecret"]; present {
+				delete(config, "uuidSecret")
+				changed = true
+			}
+		case clipboardTorDriverClass:
+			configuration, _ := config["configuration"].(map[string]any)
+			changed = sanitizeClipboardSelectors(configuration, "services", "keySecret") || changed
+			changed = sanitizeClipboardSelectors(configuration, "clientAuthorizations", "privateKeySecret") || changed
 		}
-		changed = sanitizeTorClipboardSelectors(configuration, "services", "keySecret") || changed
-		changed = sanitizeTorClipboardSelectors(configuration, "clientAuthorizations", "privateKeySecret") || changed
 	}
 	if !changed {
 		return data
@@ -46,7 +63,7 @@ func sanitizeTorDriverClipboard(data string) string {
 	return string(sanitized)
 }
 
-func sanitizeTorClipboardSelectors(configuration map[string]any, list, selector string) bool {
+func sanitizeClipboardSelectors(configuration map[string]any, list, selector string) bool {
 	values, ok := configuration[list].([]any)
 	if !ok {
 		return false

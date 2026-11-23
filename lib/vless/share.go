@@ -1,0 +1,311 @@
+package vless
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/gofrs/uuid/v5"
+)
+
+// ShareOptions describes the peer-facing endpoint when TLS runs outside the node.
+// On import LocalEndpoint is the already configured forwarder or wrapper address.
+type ShareOptions struct {
+	LocalEndpoint string `json:"localEndpoint,omitempty"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	Security      string `json:"security,omitempty"`
+	SNI           string `json:"sni,omitempty"`
+	ALPN          string `json:"alpn,omitempty"`
+	Row           string `json:"row,omitempty"`
+}
+
+type shareProfile struct {
+	config
+	id uuid.UUID
+}
+
+func parseShare(raw string) (shareProfile, error) {
+	p := shareProfile{config: defaults(false)}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "vless" || u.Path != "" {
+		return p, errors.New("link: enter a vless:// URI")
+	}
+	if !utf8.ValidString(u.Fragment) {
+		return p, errors.New("label: invalid text")
+	}
+	id := u.User.Username()
+	p.id, err = uuid.FromString(id)
+	if _, password := u.User.Password(); err != nil || password || !strings.EqualFold(id, p.id.String()) {
+		return p, errors.New("UUID: enter a canonical UUID")
+	}
+	p.address, p.shareLabel = u.Host, u.Fragment
+	if err := validateShareEndpoint(p.address); err != nil {
+		return p, fmt.Errorf("endpoint: %w", err)
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return p, errors.New("query: invalid URL encoding")
+	}
+	security := q.Get("security")
+	p.tlsEnabled = security == "tls" || security == "reality"
+	if security == "reality" {
+		p.security = security
+		if !q.Has("fp") {
+			return p, errors.New("fp: specify the REALITY client fingerprint")
+		}
+		p.serverName = u.Hostname()
+	}
+	if !p.tlsEnabled && security != "none" && (security != "" || q.Has("security")) {
+		return p, errors.New("security: unsupported mode")
+	}
+	if q.Has("type") {
+		p.stream.Network = q.Get("type")
+		switch p.stream.Network {
+		case "tcp", "raw", "grpc", "ws", "xhttp":
+		default:
+			return p, errors.New("type: unsupported stream network")
+		}
+	}
+	if p.stream.Network == "tcp" {
+		p.stream.Network = "raw"
+	}
+	p.flow = q.Get("flow")
+	if q.Has("encryption") {
+		p.encryption = q.Get("encryption")
+	}
+	for key, vals := range q {
+		if len(vals) != 1 {
+			return p, fmt.Errorf("%s: repeated field", key)
+		}
+		v := vals[0]
+		if !utf8.ValidString(v) || strings.TrimSpace(v) != v {
+			return p, fmt.Errorf("%s: invalid text", key)
+		}
+		switch {
+		case key == "type" || key == "security" || key == "flow" || key == "encryption":
+		case key == "headerType" && p.stream.Network == "raw" && v == "none":
+		case key == "sni" && p.tlsEnabled:
+			if !validShareServerName(v) {
+				return p, errors.New("sni: enter a server name")
+			}
+			p.serverName = v
+		case key == "alpn" && security == "tls":
+			p.alpn = nodekit.NormalizeListText(v)
+			if v == "" || strings.ReplaceAll(p.alpn, "\n", ",") != v {
+				return p, errors.New("alpn: enter comma-separated protocols")
+			}
+		case key == "allowInsecure" && security == "tls" && (v == "0" || v == "false"):
+		case key == "pbk" && security == "reality":
+			p.publicKey = v
+		case key == "sid" && security == "reality":
+			p.shortID = v
+		case key == "fp" && security == "reality":
+			switch v {
+			case "chrome", "hellochrome_120":
+				p.fingerprint = "chrome120"
+			case "firefox", "hellofirefox_120":
+				p.fingerprint = "firefox120"
+			default:
+				return p, errors.New("fp: unsupported REALITY fingerprint")
+			}
+		case key == "host" && (p.stream.Network == "ws" || p.stream.Network == "xhttp"):
+			p.stream.Host = v
+		case key == "path" && (p.stream.Network == "ws" || p.stream.Network == "xhttp"):
+			p.stream.Path = v
+		case key == "authority" && p.stream.Network == "grpc":
+			p.stream.Host = v
+		case key == "serviceName" && p.stream.Network == "grpc":
+			p.stream.ServiceName = v
+		case key == "mode" && p.stream.Network == "grpc" && v == "gun":
+		case key == "mode" && p.stream.Network == "xhttp":
+			p.stream.Mode = v
+		default:
+			return p, fmt.Errorf("%s: unsupported for this profile", key)
+		}
+	}
+	if p.stream.Network == "xhttp" && !q.Has("mode") {
+		return p, errors.New("mode: specify stream-one for XHTTP")
+	}
+	if p.stream.HTTP() && p.stream.Host == "" {
+		p.stream.Host = p.defaultHTTPHost(u)
+	}
+	if err = p.validateProfile(); err != nil {
+		return p, err
+	}
+	return p, p.validate()
+}
+
+func (p shareProfile) defaultHTTPHost(u *url.URL) string {
+	// Xray prefers the TLS server name. Without one, gRPC uses the
+	// full dial address for an IP target and only the host for a DNS target.
+	host := p.serverName
+	if host == "" {
+		host = u.Hostname()
+		if p.stream.Network == "grpc" && net.ParseIP(host) != nil {
+			return u.Host
+		}
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+func validShareServerName(name string) bool {
+	if strings.Contains(name, ":") {
+		return net.ParseIP(name) != nil
+	}
+	return name != "" && !strings.ContainsAny(name, "/\\@?#[]") && validHostText(name)
+}
+
+func validHostText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r)
+	})
+}
+
+func validateShareEndpoint(address string) error {
+	if err := validateAddress(address, false); err != nil {
+		return err
+	}
+	// The dial address must fit entirely in the URI authority. Escape a
+	// literal percent sign here because a scoped IPv6 dial address uses %zone.
+	u, err := url.Parse("//" + strings.ReplaceAll(address, "%", "%25"))
+	if err != nil || u.User != nil || u.Host != address || !validHostText(address) {
+		return errors.New("enter a host and port without user information or a path")
+	}
+	return nil
+}
+
+func (p shareProfile) preview(local string) (config, string, error) {
+	c := p.config
+	q := c.shareQuery()
+	flow := c.flow
+	if flow == "" {
+		flow = "none"
+	}
+	summary := fmt.Sprintf("Endpoint: %s\nLabel: %s\nTransport: %s\nFlow: %s", c.address, c.shareLabel, c.stream.Network, flow)
+	q.Del("type")
+	q.Del("flow")
+	for _, field := range slices.Sorted(maps.Keys(q)) {
+		summary += fmt.Sprintf("\n%s: %s", field, q.Get(field))
+	}
+	if local == "" && c.tlsEnabled {
+		summary += "\nTLS is handled by this node."
+	}
+	if local != "" {
+		if !c.tlsEnabled || c.security == "reality" || c.flow != "" {
+			return c, "", errors.New("localEndpoint: external TLS requires ordinary TLS and empty flow")
+		}
+		if err := validateShareEndpoint(local); err != nil {
+			return c, "", fmt.Errorf("localEndpoint: %w", err)
+		}
+		summary += "\nExternal TLS: the configured wrapper or forwarder at " + local + " must provide the TLS settings above."
+		c.address, c.tlsEnabled, c.serverName, c.alpn = local, false, "", ""
+	}
+	return c, summary, nil
+}
+
+func (c config) shareQuery() url.Values {
+	network := c.stream.Network
+	if network == "raw" {
+		network = "tcp"
+	}
+	q := url.Values{"type": {network}, "encryption": {c.encryption}, "security": {"none"}}
+	set := func(k, v string) {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	set("flow", c.flow)
+	if c.tlsEnabled {
+		q.Set("security", "tls")
+		set("sni", c.serverName)
+		if c.security == "reality" {
+			q.Set("security", "reality")
+			set("pbk", c.publicKey)
+			set("sid", c.shortID)
+			if c.fingerprint == "chrome120" {
+				q.Set("fp", "hellochrome_120")
+			} else {
+				q.Set("fp", "hellofirefox_120")
+			}
+		} else {
+			set("alpn", strings.Join(nodekit.SplitListText(c.effectiveALPN()), ","))
+		}
+	}
+	switch network {
+	case "grpc":
+		set("authority", c.stream.Host)
+		set("serviceName", c.stream.ServiceName)
+	case "ws", "xhttp":
+		set("host", c.stream.Host)
+		set("path", c.stream.Path)
+		if network == "xhttp" {
+			set("mode", c.stream.Mode)
+		}
+	}
+	return q
+}
+
+func (p shareProfile) export(o ShareOptions) (string, error) {
+	if p.udpEnabled {
+		return "", errors.New("udpEnabled: packet settings cannot be represented")
+	}
+	if p.tlsEnabled && p.security != "reality" && p.tlsConfig != "" {
+		return "", errors.New("tlsConfig: a named TLS policy cannot be represented")
+	}
+	if o.Endpoint != "" {
+		if p.tlsEnabled && p.serverName == "" {
+			// Moving the dial endpoint must preserve the certificate identity.
+			original, _, err := net.SplitHostPort(p.address)
+			if err != nil {
+				return "", errors.New("endpoint: invalid configured address")
+			}
+			replacement, _, _ := net.SplitHostPort(o.Endpoint)
+			if replacement != original {
+				p.serverName = original
+			}
+		}
+		p.address = o.Endpoint
+	}
+	if !p.tlsEnabled {
+		p.serverName, p.alpn = "", ""
+		switch o.Security {
+		case "none":
+			if o.SNI != "" || o.ALPN != "" {
+				return "", errors.New("security: TLS settings require TLS")
+			}
+		case "tls":
+			if o.Endpoint == "" || o.SNI == "" {
+				return "", errors.New("external TLS: enter the public endpoint and SNI")
+			}
+			p.tlsEnabled, p.serverName, p.alpn = true, o.SNI, nodekit.NormalizeListText(o.ALPN)
+		default:
+			return "", errors.New("security: specify tls or none for the external endpoint")
+		}
+	} else if o.Security != "" || o.SNI != "" || o.ALPN != "" {
+		return "", errors.New("security: this profile uses built-in TLS")
+	}
+	if p.serverName != "" && !validShareServerName(p.serverName) {
+		return "", errors.New("sni: enter a server name")
+	}
+	if err := p.validateProfile(); err != nil {
+		return "", err
+	}
+	if err := validateShareEndpoint(p.address); err != nil {
+		return "", fmt.Errorf("endpoint: %w", err)
+	}
+	if err := p.validate(); err != nil {
+		return "", err
+	}
+	u := url.URL{Scheme: "vless", User: url.User(p.id.String()), Host: p.address, RawQuery: strings.ReplaceAll(p.shareQuery().Encode(), "+", "%20"), Fragment: p.shareLabel, RawFragment: strings.ReplaceAll(url.QueryEscape(p.shareLabel), "+", "%20")}
+	return u.String(), nil
+}

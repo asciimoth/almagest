@@ -235,6 +235,17 @@ func (m *bboltKVManager) CommitGeneratedSecret(key, node string) error {
 }
 
 func (m *bboltKVManager) DeleteGeneratedSecret(key, node string) error {
+	return m.deleteGeneratedSecret(key, node, "", "")
+}
+
+func (m *bboltKVManager) RollbackGeneratedSecret(key, node, owner string, original storage.Secret) error {
+	if !validGeneratedSecretOwner(owner) {
+		return storage.ErrSecretInvalidName
+	}
+	return m.deleteGeneratedSecret(key, node, owner, original.Value)
+}
+
+func (m *bboltKVManager) deleteGeneratedSecret(key, node, owner, originalValue string) error {
 	if !validSecretName(key) || !validSecretNodeName(node) {
 		return storage.ErrSecretInvalidName
 	}
@@ -258,6 +269,19 @@ func (m *bboltKVManager) DeleteGeneratedSecret(key, node string) error {
 		nodes := normalizeSecretNodes(record.Nodes)
 		if len(nodes) != 1 || nodes[0] != node {
 			return storage.ErrSecretAccessDenied
+		}
+		if owner != "" {
+			if record.GeneratedOwner != owner {
+				return nil
+			}
+			if record.Value != originalValue {
+				record.GeneratedOwner = ""
+				encoded, err := encodeSecretRecord(record)
+				if err != nil {
+					return err
+				}
+				return bucket.Put([]byte(key), encoded)
+			}
 		}
 		if err := bucket.Delete([]byte(key)); err != nil {
 			return err
