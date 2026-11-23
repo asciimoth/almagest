@@ -17,8 +17,9 @@ import (
 )
 
 func TestConcurrentStreamsAndShutdown(t *testing.T) {
-	for _, network := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up"} {
-		t.Run(network, func(t *testing.T) {
+	for _, name := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "auto/xhttp", "auto/stream-up", "auto/packet-up"} {
+		t.Run(name, func(t *testing.T) {
+			network := strings.TrimPrefix(name, "auto/")
 			profile := Profile{Network: network, Host: "bücher.test:443", ServiceName: "Tunnel", Path: "/relay", Mode: "stream-one"}
 			if network == "stream-up" || network == "packet-up" {
 				profile.Network = "xhttp"
@@ -32,10 +33,14 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			serverProfile := profile
+			if strings.HasPrefix(name, "auto/") {
+				serverProfile.Mode = "auto"
+			}
 			var accepted atomic.Int64
 			done := make(chan error, 1)
 			go func() {
-				done <- profile.Serve(ctx, lis, nil, 8, time.Second, func(ctx context.Context, c net.Conn) {
+				done <- serverProfile.Serve(ctx, lis, nil, 8, time.Second, func(ctx context.Context, c net.Conn) {
 					accepted.Add(1)
 					stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 					defer stop()
@@ -228,7 +233,7 @@ func TestProfileValidation(t *testing.T) {
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, edit := range []func(*Profile){func(p *Profile) { p.Mode = "auto" }, func(p *Profile) { p.Host = "a/b" }, func(p *Profile) { p.Path = "relative" }, func(p *Profile) { p.Network = "grpc" }} {
+	for _, edit := range []func(*Profile){func(p *Profile) { p.Mode = "invalid" }, func(p *Profile) { p.Host = "a/b" }, func(p *Profile) { p.Path = "relative" }, func(p *Profile) { p.Network = "grpc" }} {
 		other := p
 		edit(&other)
 		if other.Validate() == nil {

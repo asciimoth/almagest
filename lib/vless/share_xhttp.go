@@ -8,28 +8,40 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/asciimoth/almagest/lib/streamtransport"
 )
 
 // Xray's extra query parameter contains a JSON XHTTP settings object.
 type xhttpExtra struct {
-	PostBytes int               `json:"scMaxEachPostBytes,omitempty"`
-	Interval  int               `json:"scMinPostsIntervalMs,omitempty"`
-	Download  *downloadSettings `json:"downloadSettings,omitempty"`
+	Xmux      *streamtransport.Xmux `json:"xmux,omitempty"`
+	PostBytes int                   `json:"scMaxEachPostBytes,omitempty"`
+	Interval  int                   `json:"scMinPostsIntervalMs,omitempty"`
+	Download  *downloadSettings     `json:"downloadSettings,omitempty"`
 }
 type downloadSettings struct {
-	Address  string       `json:"address"`
-	Port     int          `json:"port"`
-	Network  string       `json:"network"`
-	Security string       `json:"security"`
-	TLS      *downloadTLS `json:"tlsSettings,omitempty"`
+	Address  string                   `json:"address"`
+	Port     int                      `json:"port"`
+	Network  string                   `json:"network"`
+	Security string                   `json:"security"`
+	Reality  *downloadRealitySettings `json:"realitySettings,omitempty"`
+	TLS      *downloadTLS             `json:"tlsSettings,omitempty"`
 	HTTP     struct {
 		Host string `json:"host"`
 		Path string `json:"path"`
 	} `json:"xhttpSettings"`
 }
+type downloadRealitySettings struct {
+	ServerName  string `json:"serverName"`
+	PublicKey   string `json:"publicKey"`
+	ShortID     string `json:"shortId"`
+	Fingerprint string `json:"fingerprint"`
+}
 type downloadTLS struct {
-	ServerName string   `json:"serverName"`
-	ALPN       []string `json:"alpn"`
+	Pins        string   `json:"pinnedPeerCertSha256,omitempty"`
+	VerifyNames string   `json:"verifyPeerCertByName,omitempty"`
+	ServerName  string   `json:"serverName"`
+	ALPN        []string `json:"alpn"`
 }
 
 func (c config) downloadSNI() string {
@@ -41,16 +53,19 @@ func (c config) downloadSNI() string {
 }
 
 func (c *config) parseXHTTPExtra(value string) error {
-	if !c.stream.Split() {
-		return errors.New("extra: select a split XHTTP mode")
-	}
 	dec := json.NewDecoder(strings.NewReader(value))
 	dec.DisallowUnknownFields()
 	var x *xhttpExtra
 	if err := dec.Decode(&x); err != nil || x == nil || dec.Decode(new(any)) != io.EOF {
 		return errors.New("extra: unsupported XHTTP settings")
 	}
-	if c.stream.Mode != "packet-up" && (x.PostBytes != 0 || x.Interval != 0) {
+	if x.Xmux != nil {
+		c.stream.Xmux = *x.Xmux
+	}
+	if !c.stream.Split() && (x.Xmux == nil || x.Download != nil) {
+		return errors.New("extra: download requires split mode")
+	}
+	if c.stream.Mode != "auto" && c.stream.Mode != "packet-up" && (x.PostBytes != 0 || x.Interval != 0) {
 		return errors.New("extra: POST limits require packet-up mode")
 	}
 	c.stream.MaxPostBytes, c.stream.MinPostIntervalMS = x.PostBytes, x.Interval
@@ -64,8 +79,9 @@ func (c *config) parseXHTTPExtra(value string) error {
 	// Xray uses the download address as the TLS identity when SNI is absent.
 	// The HTTP authority defaults to this identity, or to the address on plain streams.
 	host := unscopedHost(d.Address)
-	if c.tlsEnabled {
+	if d.Security == "tls" {
 		if d.TLS != nil {
+			c.downloadCertPins, c.downloadVerifyNames = d.TLS.Pins, d.TLS.VerifyNames
 			if len(d.TLS.ALPN) != 0 && !slices.Equal(d.TLS.ALPN, []string{"h2"}) {
 				return errors.New("extra: download requires h2")
 			}
@@ -73,11 +89,28 @@ func (c *config) parseXHTTPExtra(value string) error {
 				host = d.TLS.ServerName
 			}
 		}
-		if d.Security != "tls" || host != c.downloadSNI() {
-			return errors.New("extra: download requires the same TLS identity")
+		c.downloadServerName = host
+	} else if d.Security == "reality" {
+		r := d.Reality
+		if r == nil {
+			return errors.New("missing download REALITY settings")
 		}
-	} else if (d.Security != "" && d.Security != "none") || d.TLS != nil {
-		return errors.New("extra: download security must match the upload")
+		c.downloadServerName, c.downloadPublicKey, c.downloadShortID = r.ServerName, r.PublicKey, r.ShortID
+		fp, err := parseRealityFingerprint(r.Fingerprint)
+		if err != nil {
+			return err
+		}
+		c.downloadFingerprint = fp
+		host = r.ServerName
+	} else if d.Security != "" && d.Security != "none" {
+		return errors.New("unsupported download security")
+	}
+	if d.Security != "tls" && d.TLS != nil || d.Security != "reality" && d.Reality != nil {
+		return errors.New("incompatible download settings")
+	}
+	c.downloadSecurity = d.Security
+	if c.downloadSecurity == "" {
+		c.downloadSecurity = "none"
 	}
 	if strings.TrimSpace(d.HTTP.Path) != d.HTTP.Path {
 		return errors.New("extra: download path has leading or trailing whitespace")
@@ -99,10 +132,13 @@ func (c *config) parseXHTTPExtra(value string) error {
 
 func (c config) shareXHTTPExtra() string {
 	var x xhttpExtra
-	if c.stream.Mode == "packet-up" {
+	if c.stream.Xmux != (streamtransport.Xmux{}) {
+		x.Xmux = &c.stream.Xmux
+	}
+	if c.stream.Mode == "packet-up" || c.stream.Mode == "auto" {
 		x.PostBytes, x.Interval = c.stream.MaxPostBytes, c.stream.MinPostIntervalMS
 	}
-	if c.downloadAddress != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "" {
+	if c.effectiveDownloadAddress() != "" || c.stream.Split() && c.server && (c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
 		address := c.downloadAddress
 		if address == "" {
 			address = c.address
@@ -110,9 +146,16 @@ func (c config) shareXHTTPExtra() string {
 		host, port, _ := net.SplitHostPort(address)
 		n, _ := strconv.Atoi(port)
 		d := &downloadSettings{Address: host, Port: n, Network: "xhttp", Security: "none"}
-		if c.tlsEnabled {
+		leg := c.downloadProfile()
+		if leg.security == "reality" {
+			d.Security = "reality"
+			d.Reality = &downloadRealitySettings{leg.serverName, leg.publicKey, leg.shortID, realityFingerprints[leg.fingerprint].shareName}
+		} else if leg.tlsEnabled {
 			d.Security = "tls"
-			d.TLS = &downloadTLS{c.downloadSNI(), []string{"h2"}}
+			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{"h2"}}
+			if c.downloadSecurity == "tls" {
+				d.TLS.Pins, d.TLS.VerifyNames = c.downloadCertPins, c.downloadVerifyNames
+			}
 		}
 		d.HTTP.Host, d.HTTP.Path = c.stream.DownloadHost, c.stream.DownloadPath
 		if d.HTTP.Host == "" {

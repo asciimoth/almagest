@@ -27,6 +27,20 @@ Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, a CA,
 and a server certificate for each run. Custom ID fixtures generate separate
 credentials.
 
+## XHTTP automatic mode
+
+The `auto` fixture uses Xray 26.3.27 in both roles. Each client selects its mode
+automatically and connects to a server that requires numbered POSTs. The
+Almagest client uses a separate TLS name on the download leg. The `reality-auto`
+fixture uses Xray 25.3.6 in both roles and requires `stream-one`. The
+`mixed-cases` fixtures connect Almagest to Xray 26.3.27 through two
+independently authenticated frontends. A REALITY upload and TLS download require
+`stream-up`. The opposite combination requires `packet-up`. Each pair checks a
+successful transfer and rejection of a wrong identity on either route. The TLS
+download uses separate SNI and certificate verification names. It must reject
+the wrong verification name even when the certificate pin matches. The original
+split fixtures use inherited security.
+
 ## Custom string user IDs
 
 The six `custom-id-LABEL-FORM` fixtures use pinned Xray 25.3.6 in both endpoint
@@ -119,9 +133,9 @@ download. The case checks that each forwarding port carried a connection. The
 Xray client uses `download.test/receive` for the GET and `vless.test/graph` for
 the POST. Packet-up sends a request larger than its 8192-byte POST limit in each
 direction. Built-in and external TLS both verify `vless.test` and use ALPN `h2`.
-Vision requires access to the underlying TLS stream. The HTTP server accepts
-ordinary TLS or HTTP/2 from a TLS wrapper. HTTP transports continue to reject
-Vision, REALITY, and VLESS Encryption.
+XHTTP also supports built-in REALITY. WebSocket and gRPC use ordinary TLS or an
+external TLS endpoint. All three HTTP transports require empty flow and VLESS
+encryption set to `none`.
 
 The `encrypted` and `encrypted-external` fixtures run a separate Xray 26.3.27
 process. They use raw TCP, one X25519 key pair per server, and empty flow. Xray

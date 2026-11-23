@@ -1,6 +1,8 @@
 """Create one isolated graph and independent Xray configurations for each role."""
+import hashlib
 import json
 import os
+import ssl
 import subprocess
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
@@ -94,15 +96,18 @@ Path("tls-target/large.bin").write_bytes(os.urandom(512 * 1024))
 node("Graph TLS", "TlsWrapper", ["Network -> [Backend] Network"], serverName="vless.test")
 node("Graph TLS target", "HttpServer", ["Network -> [Graph TLS] Network"],
      host="127.0.0.1", port=18094, response="handshake target")
+node("Graph h2 TLS", "TlsWrapper", ["Network -> [Backend] Network"], serverName="vless.test", serverAlpn="h2")
+node("Graph h2 target", "HttpServer", ["Network -> [Graph h2 TLS] Network"],
+     host="127.0.0.1", port=18095, response="handshake target")
 node("Profile egress", "NetworkRouter", ["slot 1 -> [Backend] Network", "slot 2 -> [Transport] Network"],
      rules="DIAL\nADDR_S 127.0.0.1\nAND\nSLOT 2\n\nTRUE\nSLOT 1")
 
 
-split_modes = ["stream-up", "stream-up-external", "packet-up", "packet-up-external"]
+split_modes = ["stream-up", "stream-up-external", "packet-up", "packet-up-external", "auto"]
 
 
 def transport_profile(mode):
-    return "xhttp" if mode in split_modes else mode.removesuffix("-external")
+    return "xhttp" if mode in split_modes or mode == "reality-auto" else mode.removesuffix("-external")
 
 
 def stream(server, mode, wrong_ca=False, download_port=None):
@@ -113,6 +118,11 @@ def stream(server, mode, wrong_ca=False, download_port=None):
         else:
             settings = {"serverName": "vless.test", "publicKey": graph_public,
                         "fingerprint": "chrome", "shortId": short_id}
+        if mode == "reality-auto":
+            if server:
+                settings["dest"] = "127.0.0.1:18095"
+            return {"network": "xhttp", "security": "reality", "realitySettings": settings,
+                    "xhttpSettings": {"mode": "stream-one" if server else "auto", "host": "vless.test", "path": "/graph"}}
         return {"network": "tcp", "security": "reality", "realitySettings": settings}
     if mode == "bare":
         return {"network": "tcp", "security": "none"}
@@ -134,6 +144,8 @@ def stream(server, mode, wrong_ca=False, download_port=None):
             transport[profile + "Settings"] = {"host": "vless.test", "path": "/graph"}
             if profile == "xhttp":
                 transport["xhttpSettings"]["mode"] = mode.removesuffix("-external") if mode in split_modes else "stream-one"
+                if mode == "auto" and server:
+                    transport["xhttpSettings"]["mode"] = "packet-up"
                 if mode.startswith("packet-up"):
                     transport["xhttpSettings"]["scMaxEachPostBytes"] = 8192
                 if mode in split_modes and not server and download_port is not None:
@@ -162,6 +174,7 @@ groups = [
     (12300, tls_modes(["ws", "grpc", "xhttp", "encrypted"])),
     (12400, packet_modes),
     (12500, split_modes),
+    (12550, ["reality-auto"]),
     (12600, tls_modes(name for name in encryption_profiles if name != "encrypted")),
     (14300, list(custom_profiles)),
 ]
@@ -193,8 +206,16 @@ for mode, base in mode_ports.items():
             if mode in split_modes:
                 server_security.update(downloadHost="download.test", downloadPath="/receive")
                 client_security["downloadAddress"] = f"127.0.0.1:{base+6}"
+        if mode == "reality-auto":
+            fields["xhttpMode"] = "auto"
+        if mode == "auto":
+            client_security.update(downloadSecurity="tls", downloadServerName="other.test", maxConcurrency=2, cMaxReuseTimes=2, hMaxRequestTimes=3)
         client_security.update(fields)
         server_security.update(fields)
+        if mode == "auto":
+            server_security["xhttpMode"] = "packet-up"
+        if mode == "reality-auto":
+            server_security.update(xhttpMode="stream-one", realityTarget="handshake.graph.test:18095")
     if packets:
         client_security.update(udpEnabled=True, packetEncoding="xudp")
         server_security.update(udpEnabled=True, packetEncoding="xudp")
@@ -244,6 +265,53 @@ for mode, base in mode_ports.items():
         if profile in encryption_profiles:
             outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = enc + (graph_kem if kem else graph_encryption)
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
+
+# Terminate each security layer on a separate Xray TCP frontend. Both
+# frontends relay the authenticated HTTP/2 carrier to one XHTTP session table.
+mixed_cases = []
+cert_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path("server.pem").read_text())).hexdigest()
+for index, upload in enumerate(("tls", "reality")):
+    base = 14600 + 20 * index
+    download = "tls" if upload == "reality" else "reality"
+    mode = "stream-up" if upload == "reality" else "packet-up"
+    inbound = {"listen": "127.0.0.1", "port": base, "tag": f"mixed backend {index}", "protocol": "vless",
+               "settings": {"decryption": "none", "clients": [{"id": identity}]},
+               "streamSettings": {"network": "xhttp", "security": "none",
+                                  "xhttpSettings": {"mode": mode, "path": "/mixed", "host": "mixed.test"}}}
+    inbounds.append(inbound)
+    for offset, security in enumerate((upload, download), 1):
+        outer = stream(True, "builtin" if security == "tls" else "reality")
+        if security == "tls":
+            outer["tlsSettings"]["alpn"] = ["h2"]
+        inbounds.append({"listen": "127.0.0.1", "port": base+offset, "tag": f"mixed frontend {index}-{offset}",
+                         "protocol": "vless", "settings": {"decryption": "none", "clients": [{"id": identity}],
+                                                           "fallbacks": [{"dest": base}]},
+                         "streamSettings": outer})
+    faults = ["valid", "upload", "download"]
+    if download == "tls":
+        faults.append("verification-name")
+    for offset, fault in enumerate(faults, 4):
+        name = f"Mixed {upload} {fault}"
+        allowed.append(name)
+        settings = dict(network="xhttp", xhttpMode="auto", host="mixed.test", path="/mixed",
+                        uuidSecret="peer", tlsEnabled=True, serverName="other.test" if upload == "tls" else "vless.test",
+                        downloadAddress=f"127.0.0.1:{base+2}", downloadSecurity=download,
+                        downloadServerName="sni-only.test" if download == "tls" else "vless.test")
+        if upload == "reality":
+            settings.update(security="reality", publicKey=peer_public, shortId=short_id, fingerprint="chrome120",
+                            downloadCertPins=cert_pin, downloadVerifyNames="wrong.test,other.test")
+        else:
+            settings.update(downloadPublicKey=peer_public, downloadShortID=short_id, downloadFingerprint="chrome120")
+        if fault == "upload":
+            settings["publicKey" if upload == "reality" else "serverName"] = graph_public if upload == "reality" else "wrong.test"
+        if fault == "download":
+            settings["downloadPublicKey" if download == "reality" else "downloadCertPins"] = graph_public if download == "reality" else "00" * 32
+        if fault == "verification-name":
+            settings["downloadVerifyNames"] = "wrong.test"
+        node(name, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}", **settings)
+        node("SOCKS "+name, "LocalProxy", [f"proxy -> [{name}] Network"], socksHost="127.0.0.1", socksPort=base+offset, wsHost="", wsPort=0)
+        mixed_cases.append(f"{base+offset} {fault} 127.0.0.1:{base+1} {name}\n")
+Path("mixed-cases").write_text("".join(mixed_cases))
 
 # Reuse the pinned Xray REALITY listeners. Change only the Almagest client.
 fingerprint_cases = []
@@ -555,7 +623,7 @@ peer_config = {
 
 
 def uses_new_peer(tag):
-    return ("encrypted" in tag or tag in new_xray_packet_tags
+    return (tag.startswith("mixed ") or "encrypted" in tag or tag in new_xray_packet_tags
             or any(tag.endswith(" " + mode) for mode in packet_modes + split_modes))
 
 

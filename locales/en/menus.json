@@ -1839,11 +1839,59 @@
           },
           "downloadAddress": {
             "label": "Download address",
-            "help": "Enter a host and port for the second connection. Both connections use the same TLS settings."
+            "help": "Enter the host and port for the download connection. Leave empty to use the upload address."
+          },
+          "downloadSecurity": {
+            "label": "Download security",
+            "help": "Leave empty to use the upload security settings. Select tls, reality, or none to configure a separate download connection."
+          },
+          "downloadServerName": {
+            "label": "Download server name"
+          },
+          "downloadTLSConfig": {
+            "label": "Download TLS policy"
+          },
+          "downloadCertPins": {
+            "label": "Download certificate SHA-256 fingerprints",
+            "help": "Separate hexadecimal fingerprints with commas. The download TLS policy must also trust the certificate chain."
+          },
+          "downloadVerifyNames": {
+            "label": "Download certificate verification names",
+            "help": "Separate names with commas. The certificate must match at least one name. Leave empty to verify the download server name."
+          },
+          "downloadPublicKey": {
+            "label": "Download REALITY public key"
+          },
+          "downloadShortID": {
+            "label": "Download REALITY short ID"
+          },
+          "downloadFingerprint": {
+            "label": "Download REALITY fingerprint",
+            "help": "Leave empty to use chrome120."
           },
           "scMinPostsIntervalMs": {
             "label": "Minimum POST interval (ms)",
             "help": "Zero selects the default of 30 milliseconds."
+          },
+          "maxConcurrency": {
+            "label": "Concurrent XHTTP sessions per connection",
+            "help": "Enter an integer or a range such as 2-4. Select either this limit or the connection count."
+          },
+          "maxConnections": {
+            "label": "XHTTP connection count"
+          },
+          "cMaxReuseTimes": {
+            "label": "Total sessions per connection"
+          },
+          "hMaxRequestTimes": {
+            "label": "HTTP requests per connection"
+          },
+          "hMaxReusableSecs": {
+            "label": "Connection reuse lifetime (seconds)"
+          },
+          "hKeepAlivePeriod": {
+            "label": "HTTP/2 keepalive period (seconds)",
+            "help": "Zero uses 45 seconds. A negative value disables pings."
           },
           "encryption": {
             "label": "VLESS encryption"

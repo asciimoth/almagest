@@ -18,7 +18,7 @@ import (
 
 // The GET and POST requests have the same lifetime as the returned stream.
 // Each request uses an explicit ClientConn so HTTP cannot redial outside the graph.
-func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down *http.ClientConn) (net.Conn, error) {
+func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down requestConn) (net.Conn, error) {
 	id, err := uuid.NewV4()
 	if err != nil {
 		_ = up.Close()
@@ -43,7 +43,7 @@ func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down *ht
 			}
 		})
 	}
-	c := &clientStream{Conn: carrier, upload: upload, download: download, writer: upload, connection: up, done: make(chan struct{}), shutdown: shutdown}
+	c := &clientStream{Conn: carrier, upload: upload, download: download, writer: upload, done: make(chan struct{}), shutdown: shutdown}
 	// Keep the response pipe open until the reader consumes the last bytes.
 	go func() {
 		req := splitRequest(lifetime, http.MethodGet, *downloadURL, nil)
@@ -70,7 +70,7 @@ func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down *ht
 			shutdown()
 		}
 	}()
-	if p.Mode == "packet-up" {
+	if p.Mode != "stream-up" {
 		return packetStream{c}, nil
 	}
 	return c, nil
@@ -89,7 +89,7 @@ func splitRequest(ctx context.Context, method string, endpoint url.URL, body io.
 }
 
 // Wait for each acknowledgement before sending the next numbered POST.
-func (p Profile) sendPosts(ctx context.Context, cc *http.ClientConn, endpoint url.URL, body io.Reader) error {
+func (p Profile) sendPosts(ctx context.Context, cc requestConn, endpoint url.URL, body io.Reader) error {
 	buf := make([]byte, min(64<<10, p.postSize()))
 	var next time.Time
 	for seq := uint64(0); ; seq++ {

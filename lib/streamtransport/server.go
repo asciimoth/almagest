@@ -70,7 +70,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if split != nil {
+		if split != nil && (p.Mode != "auto" || r.URL.EscapedPath() != path || r.Method != http.MethodPost) {
 			split.ServeHTTP(w, r)
 			return
 		}

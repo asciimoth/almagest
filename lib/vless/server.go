@@ -441,9 +441,14 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 	}
 	ready(label)
 	if s.stream.HTTP() {
+		httpListener := listener
+		if s.reality != nil {
+			httpListener = &realityListener{Listener: listener, ctx: ctx, profile: s.reality, proxy: s.proxy}
+			s.reality = nil
+		}
 		cfg := s.tls
 		s.tls = nil // Serve owns the outer TLS handshake on this listener.
-		return s.stream.Serve(ctx, listener, cfg, maxSessions, handshakeTimeout, func(ctx context.Context, conn net.Conn) { s.serve(ctx, conn, handshakeTimeout) })
+		return s.stream.Serve(ctx, httpListener, cfg, maxSessions, handshakeTimeout, func(ctx context.Context, conn net.Conn) { s.serve(ctx, conn, handshakeTimeout) })
 	}
 	slots := make(chan struct{}, maxSessions)
 	for {
@@ -461,4 +466,48 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 			_ = conn.Close()
 		}
 	}
+}
+
+// Authenticate on the HTTP server's per-connection goroutine. A slow handshake
+// then occupies one carrier slot and leaves Accept available to other clients.
+type realityListener struct {
+	net.Listener
+	ctx     context.Context
+	profile *realityProfile
+	proxy   gonnect.Network
+}
+
+func (l *realityListener) Accept() (net.Conn, error) {
+	raw, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	handshake := sync.OnceValues(func() (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(l.ctx, handshakeTimeout)
+		defer cancel()
+		stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+		defer stop()
+		return l.profile.server(ctx, raw, l.proxy)
+	})
+	return &realityCarrier{Conn: raw, handshake: handshake}, nil
+}
+
+type realityCarrier struct {
+	net.Conn
+	handshake func() (net.Conn, error)
+}
+
+func (c *realityCarrier) Read(b []byte) (int, error) {
+	secure, err := c.handshake()
+	if err != nil {
+		return 0, err
+	}
+	return secure.Read(b)
+}
+func (c *realityCarrier) Write(b []byte) (int, error) {
+	secure, err := c.handshake()
+	if err != nil {
+		return 0, err
+	}
+	return secure.Write(b)
 }

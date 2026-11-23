@@ -26,8 +26,9 @@ import (
 const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
-	mux  streammux.Config
-	pool *streammux.Pool
+	mux                    streammux.Config
+	pool                   *streammux.Pool
+	httpPool, downloadPool *streamtransport.Pool
 	gonnect.RejectNetwork
 	stream                   streamtransport.Profile
 	encryption               *encryption.ClientInstance
@@ -90,25 +91,43 @@ func (n *clientNetwork) openVision(stream net.Conn, response *responseConn, comm
 func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *responseConn) (net.Conn, error)) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	raw, stream, err := n.dialCarrier(ctx, n.address)
+	raw, stream, err := n.openTransport(ctx)
 	if err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
+	stopStream := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	defer stopStream()
+	response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
+	conn, err := handshake(stream, response)
+	if !stopStream() || !stop() || ctx.Err() != nil {
+		_ = raw.Close()
+		_ = stream.Close()
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		_ = raw.Close()
+		_ = stream.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// openTransport returns the carrier to abort and the stream for the VLESS handshake.
+func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, error) {
+	if n.stream.Network == "xhttp" {
+		c, err := n.httpPool.Open(ctx, n.downloadPool)
+		return c, c, err
+	}
+	raw, stream, err := n.dialCarrier(ctx, n.address, n.tls, n.reality)
+	if err != nil {
+		return nil, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stop()
 	if n.stream.HTTP() {
-		if n.stream.Split() && n.downloadAddress != "" {
-			downRaw, down, dialErr := n.dialCarrier(ctx, n.downloadAddress)
-			if dialErr != nil {
-				_ = raw.Close()
-				return nil, dialErr
-			}
-			stopDown := context.AfterFunc(ctx, func() { _ = downRaw.Close() })
-			stream, err = n.stream.SplitClient(ctx, stream, down)
-			stopDown()
-		} else {
-			stream, err = n.stream.Client(ctx, stream)
-		}
+		stream, err = n.stream.Client(ctx, stream)
 		if err == nil && n.stream.Network == "ws" {
 			// The WebSocket adapter closes the carrier when a pending
 			// read times out. Keep that read alive across graph deadlines.
@@ -127,42 +146,60 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 	}
 	if err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, nil, err
 	}
-	stopStream := context.AfterFunc(ctx, func() { _ = stream.Close() })
-	defer stopStream()
-	response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
-	conn, err := handshake(stream, response)
-	if !stopStream() || !stop() || ctx.Err() != nil {
-		_ = raw.Close()
-		_ = stream.Close()
-		return nil, ctx.Err()
+	return raw, stream, nil
+}
+
+func (n *clientNetwork) initHTTPPools(downloadTLS *tls.Config, downloadReality *realityProfile) error {
+	if n.stream.Network != "xhttp" {
+		return nil
 	}
+	var err error
+	n.httpPool, err = streamtransport.NewPool(n.stream, false, func(ctx context.Context) (net.Conn, error) {
+		return n.dialHTTP(ctx, n.address, n.tls, n.reality)
+	})
+	if err != nil || n.downloadAddress == "" {
+		return err
+	}
+	n.downloadPool, err = streamtransport.NewPool(n.stream, true, func(ctx context.Context) (net.Conn, error) {
+		return n.dialHTTP(ctx, n.downloadAddress, downloadTLS, downloadReality)
+	})
+	return err
+}
+
+type httpCarrier struct {
+	net.Conn
+	raw net.Conn
+}
+
+func (c httpCarrier) Close() error { return c.raw.Close() }
+
+func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.Config, reality *realityProfile) (net.Conn, error) {
+	raw, stream, err := n.dialCarrier(ctx, address, cfg, reality)
 	if err != nil {
-		_ = raw.Close()
-		_ = stream.Close()
 		return nil, err
 	}
-	return conn, nil
+	return httpCarrier{stream, raw}, nil
 }
 
 // Keep the graph connection so failed setup can abort it without waiting for
 // a TLS close notification on a peer that has stopped reading.
-func (n *clientNetwork) dialCarrier(ctx context.Context, address string) (net.Conn, net.Conn, error) {
+func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tls.Config, r *realityProfile) (net.Conn, net.Conn, error) {
 	raw, err := n.upstream.Dial(ctx, "tcp", address)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	stream := raw
-	if n.reality != nil {
-		stream, err = n.reality.client(ctx, raw)
+	if r != nil {
+		stream, err = r.client(ctx, raw)
 		if err != nil {
 			_ = raw.Close()
 			return nil, nil, err
 		}
-	} else if n.tls != nil {
-		conn := tls.Client(raw, n.tls)
+	} else if cfg != nil {
+		conn := tls.Client(raw, cfg)
 		if err = conn.HandshakeContext(ctx); err != nil {
 			_ = raw.Close()
 			return nil, nil, err

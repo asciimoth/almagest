@@ -10,6 +10,7 @@ import (
 )
 
 type Profile struct {
+	Xmux                                              Xmux
 	Network, Host, Path, ServiceName, Mode            string
 	DownloadHost, DownloadPath                        string
 	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
@@ -47,8 +48,13 @@ func (p Profile) Validate() error {
 	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, "?#%\r\n") {
 		return errors.New("enter an absolute HTTP path without a query or fragment")
 	}
+	if p.Network == "xhttp" {
+		if err := p.Xmux.Validate(); err != nil {
+			return err
+		}
+	}
 	if p.Network == "xhttp" && p.Mode != "stream-one" && !p.Split() {
-		return errors.New("select XHTTP mode stream-one, stream-up or packet-up")
+		return errors.New("select XHTTP mode auto, stream-one, stream-up or packet-up")
 	}
 	if p.Split() {
 		down := p.downloadProfile()
@@ -59,7 +65,7 @@ func (p Profile) Validate() error {
 			return errors.New("enter an absolute download path without a query or fragment")
 		}
 	}
-	if p.Network == "xhttp" && p.Mode == "packet-up" {
+	if p.Network == "xhttp" && (p.Mode == "packet-up" || p.Mode == "auto") {
 		if p.MaxBufferedPosts < 0 || p.MaxBufferedPosts > 256 {
 			return errors.New("maximum buffered POST count must be between 1 and 256, or zero for the default")
 		}
@@ -108,6 +114,9 @@ func (p Profile) Active() Profile {
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
 	}
+	if p.Network != "xhttp" {
+		p.Xmux = Xmux{}
+	}
 	if !p.Split() {
 		p.DownloadHost, p.DownloadPath = "", ""
 	} else {
@@ -116,7 +125,7 @@ func (p Profile) Active() Profile {
 			p.DownloadHost, p.DownloadPath = strings.ToLower(u.Host), u.Path
 		}
 	}
-	if p.Network == "xhttp" && p.Mode == "packet-up" {
+	if p.Network == "xhttp" && (p.Mode == "packet-up" || p.Mode == "auto") {
 		p.MaxPostBytes = p.postSize()
 		p.MaxBufferedPosts = p.bufferedPosts()
 		p.MinPostIntervalMS = p.postIntervalMS()
@@ -137,10 +146,13 @@ func (p Profile) Active() Profile {
 }
 
 func (p Profile) Split() bool {
-	return p.Network == "xhttp" && (p.Mode == "stream-up" || p.Mode == "packet-up")
+	return p.Network == "xhttp" && (p.Mode == "auto" || p.Mode == "stream-up" || p.Mode == "packet-up")
 }
 
 func (p Profile) downloadProfile() Profile {
+	// A separate Xray route reads xmux from its own xhttpSettings. A
+	// download route without nested xmux settings uses the defaults.
+	p.Xmux = Xmux{}
 	if p.DownloadHost != "" {
 		p.Host = p.DownloadHost
 	}

@@ -94,14 +94,37 @@ POST at a time. **Maximum bytes per POST** and **Minimum POST interval (ms)**
 map to Xray's `scMaxEachPostBytes` and `scMinPostsIntervalMs`. Zero selects the
 defaults of 1,000,000 bytes and 30 ms. The client can send smaller POSTs.
 
-Both split modes use one graph connection per session by default. Set **Download
-address** to a host and port to dial a second connection through the same graph
-network. **Download HTTP host** and **Download HTTP path** override the GET
-route. Setting either also selects a separate connection. Both connections use
-the same TLS policy, certificate name, and ALPN. Route both endpoints to the
-same server. Share links can carry the split settings in the XHTTP `extra`
-parameter. An external TLS forwarder with a separate download address requires
-manual configuration.
+Use `auto` to select the Xray mode. The client uses `packet-up` for ordinary TLS
+and external TLS. With built-in REALITY it uses `stream-one`, or `stream-up`
+when a download endpoint is configured. An XHTTP share link without a mode
+selects `auto`.
+
+Set **Download address** to route GET requests through a separate graph
+connection. **Download HTTP host** and **Download HTTP path** override its HTTP
+route. Setting a download host, path, or security mode without a download
+address opens a separate connection to the upload address. Send both routes to
+the same XHTTP session handler. Saved split profiles inherit the upload
+security. To select independent settings, set **Download security** to `tls`,
+`reality`, or `none`. For TLS, select the certificate name and local TLS policy.
+You can also specify certificate SHA-256 fingerprints or verification names as
+comma-separated lists. For REALITY, set the server name, public key, short ID,
+and fingerprint. Share links store the remote settings in
+`extra.downloadSettings`. The local TLS policy must trust the certificate chain
+even when a share link includes a pin. Local TLS policy names belong to the
+workspace.
+
+The XHTTP connection pool belongs to the current graph route and security
+configuration. Set `maxConcurrency` for concurrent sessions per connection or
+`maxConnections` for the pool size. Set `cMaxReuseTimes` for total session uses,
+`hMaxRequestTimes` for HTTP requests per carrier, and `hMaxReusableSecs` for its
+reuse lifetime in seconds. Each accepts an integer or an inclusive range such as
+`2-4`. Set `hKeepAlivePeriod` in seconds. Zero uses 45 seconds and a negative
+value disables pings. With all settings at zero the pool allows one session per
+carrier and selects limits of 600–900 requests and 1800–3000 seconds. These
+controls apply to the upload connection and any GET that shares it. A separate
+download route uses its own pool with the default limits. When GET and POST
+share a connection, allow two concurrent HTTP/2 requests per active session
+within the peer's stream limit.
 
 With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or `h2` for HTTP/2.

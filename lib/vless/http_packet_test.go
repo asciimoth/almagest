@@ -90,7 +90,9 @@ func httpPacketClient(t *testing.T, transport gonnect.Network, server inbound, i
 	select {
 	case address := <-ready:
 		t.Cleanup(func() { cancel(); <-done })
-		return &clientNetwork{upstream: transport, address: address, credential: id, stream: server.stream, udpEnabled: true, packetEncoding: server.packetEncoding}
+		client := &clientNetwork{upstream: transport, address: address, credential: id, stream: server.stream, udpEnabled: true, packetEncoding: server.packetEncoding}
+		initTestHTTPPools(t, client)
+		return client
 	case <-done:
 		cancel()
 		t.Fatalf("start listener: %v", listenErr)

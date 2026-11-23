@@ -84,20 +84,21 @@ features that need direct TLS access, such as Vision and REALITY. See the
 
 Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
 the request path. For gRPC, set the service name. For XHTTP, match the client
-mode and path. Use empty user flows. For UDP destinations, enable UDP on both
-peers and select the same packet encoding. For XHTTP with `packetaddr`, use
-Almagest at both ends. The server completes TLS, checks the HTTP request, then
-authenticates VLESS on that stream. For XHTTP `stream-up` or `packet-up`, route
-the POST and GET requests to the same node. Set **Download HTTP host** and
-**Download HTTP path** when the GET uses a different route. Each GET and each
-POST occupies an HTTP request slot. Numbered packet uploads wait for earlier
-POSTs. Set **Maximum bytes per POST** to the peer's packet size limit (up to
-1,000,000 bytes, also the default). Unpaired POSTs and POSTs waiting for a
-missing sequence number expire after 30 seconds. Set **Maximum pending POSTs per
-session** to bound the queue for out-of-order requests (default 30). The
-listener accepts up to 256 carriers and 256 active HTTP requests. With external
-TLS, set the wrapper's server ALPN to `http/1.1` for WebSocket or `h2` for gRPC
-and XHTTP.
+mode and path, or select `auto` to accept all three HTTP request patterns. XHTTP
+supports built-in TLS and REALITY on the listener. Use empty user flows. For UDP
+destinations, enable UDP on both peers and select the same packet encoding. For
+XHTTP with `packetaddr`, use Almagest at both ends. The server completes TLS,
+checks the HTTP request, then authenticates VLESS on that stream. For XHTTP
+`stream-up` or `packet-up`, route the POST and GET requests to the same node.
+Set **Download HTTP host** and **Download HTTP path** when the GET uses a
+different route. Each GET and each POST occupies an HTTP request slot. Numbered
+packet uploads wait for earlier POSTs. Set **Maximum bytes per POST** to the
+peer's packet size limit (up to 1,000,000 bytes, also the default). Unpaired
+POSTs and POSTs waiting for a missing sequence number expire after 30 seconds.
+Set **Maximum pending POSTs per session** to bound the queue for out-of-order
+requests (default 30). The listener accepts up to 256 carriers and 256 active
+HTTP requests. With external TLS, set the wrapper's server ALPN to `http/1.1`
+for WebSocket or `h2` for gRPC and XHTTP.
 
 For VLESS Encryption, select `raw`, use TCP destinations, and leave each user's
 flow empty. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both

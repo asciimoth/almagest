@@ -36,7 +36,9 @@ xray-encryption run -config encryption.json >"$E2E_RUNTIME/encryption.log" 2>&1 
 encryption_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
 sing_pid=$!
-for base in 12500 12510 12520 12530; do
+openssl s_server -accept 127.0.0.1:18095 -alpn h2 -cert server.pem -key server.key -www -quiet >"$E2E_RUNTIME/h2-target.log" 2>&1 &
+split_forwarders+=("$!")
+for base in 12500 12510 12520 12530 12540; do
  for offset in 5 6; do
    port=$((base+offset))
    socat -d -d "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" "TCP:127.0.0.1:$((port-5))" 2>"$E2E_RUNTIME/download-$port.log" &
@@ -101,7 +103,7 @@ for stream_case in "${stream_cases[@]}"; do
  fi
  [[ "$(get_target "$((base+3))" "${headers[@]}" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
  [[ "$(get_target "$((base+2))" "${headers[@]}" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
- if [[ $mode == stream-up* || $mode == packet-up* ]]; then
+ if [[ $mode == stream-up* || $mode == auto || $mode == packet-up* ]]; then
    for port in "$((base+5))" "$((base+6))"; do
      grep -Fq 'starting data transfer loop' "$E2E_RUNTIME/download-$port.log" || fail "unused download endpoint on $port"
    done
@@ -123,6 +125,15 @@ for stream_case in "${stream_cases[@]}"; do
    done
  fi
 done
+while read -r port verification address name; do
+ wait_node_label "$(node_id_by_name "$name")" "$address" || fail "client $name unavailable"
+ wait_socks_listener "$port"
+ if [[ $verification == valid ]]; then
+   [[ "$(get_target "$port" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "mixed XHTTP security on $port"
+ else
+   expect_rejection "$port" http://target.xray.test:18091/
+ fi
+done < mixed-cases
 while read -r name port verification; do
  wait_socks_listener "$port"
  if [[ $verification == wrong-key ]]; then

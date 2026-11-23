@@ -183,6 +183,12 @@ func (n *clientNode) closeNetwork() {
 		n.cancelReverse()
 		n.cancelReverse = nil
 	}
+	if n.network != nil && n.network.httpPool != nil {
+		n.network.httpPool.Close()
+		if n.network.downloadPool != nil {
+			n.network.downloadPool.Close()
+		}
+	}
 	if n.network != nil && n.network.pool != nil {
 		n.network.pool.Close()
 	}
@@ -247,7 +253,26 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("invalid VLESS encryption")
 		return
 	}
-	n.network = &clientNetwork{stream: n.config.stream, downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	down := n.config.downloadProfile()
+	downTLS, downReality := cfg, reality
+	if n.config.effectiveDownloadAddress() != "" && n.config.downloadSecurity != "" {
+		downTLS, n.effectiveDownloadTLS, err = n.config.downloadTLSSettings(&n.Base)
+		if err == nil {
+			downReality, err = down.realitySettings(&n.Base)
+		}
+		if err != nil {
+			n.runtimeError = err.Error()
+			_ = n.SetLabel("invalid download security")
+			return
+		}
+	}
+	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	if err := n.network.initHTTPPools(downTLS, downReality); err != nil {
+		n.closeNetwork()
+		n.runtimeError = err.Error()
+		_ = n.SetLabel("invalid XHTTP config")
+		return
+	}
 	if n.config.reverseEnabled {
 		ctx, cancel := context.WithCancel(n.Context())
 		network, listeners := n.network, n.listeners

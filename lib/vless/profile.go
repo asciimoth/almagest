@@ -54,8 +54,31 @@ func (c config) validateProfile() error {
 	if err := c.stream.Validate(); err != nil {
 		return err
 	}
-	if c.stream.Mode == "packet-up" && c.stream.Split() && (c.server && c.stream.MinPostIntervalMS != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
+	if (c.stream.Mode == "packet-up" || c.stream.Mode == "auto") && c.stream.Split() && (c.server && c.stream.MinPostIntervalMS != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
 		return errors.New("XHTTP POST control belongs to the other endpoint")
+	}
+	if c.stream.Split() && c.downloadSecurity != "" {
+		if c.server || (c.downloadSecurity != "tls" && c.downloadSecurity != "reality" && c.downloadSecurity != "none") {
+			return errors.New("invalid download security")
+		}
+		if c.downloadSecurity == "tls" {
+			if c.downloadServerName != "" && !validShareServerName(c.downloadServerName) {
+				return errors.New("invalid download TLS server name")
+			}
+			if _, err := c.downloadPins(); err != nil {
+				return err
+			}
+			if c.downloadVerifyNames != "" {
+				for name := range strings.SplitSeq(c.downloadVerifyNames, ",") {
+					if !validShareServerName(strings.TrimSpace(name)) {
+						return errors.New("invalid download certificate verification name")
+					}
+				}
+			}
+		}
+		if err := c.downloadProfile().validateProfile(); err != nil {
+			return err
+		}
 	}
 	if c.stream.Split() && c.downloadAddress != "" {
 		if c.server {
@@ -84,7 +107,7 @@ func (c config) validateProfile() error {
 		return errors.New("VLESS Encryption requires TCP destinations")
 	}
 	if c.stream.HTTP() || encrypted {
-		if c.security != "" || c.flow != "" {
+		if c.security != "" && c.stream.Network != "xhttp" || c.flow != "" {
 			return errors.New("this profile requires ordinary TLS or external TLS, and empty flow")
 		}
 		for _, u := range c.users {

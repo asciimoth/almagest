@@ -26,12 +26,19 @@ type account struct {
 	Flow, Reverse string
 }
 
+type downloadOptions struct {
+	downloadSecurity, downloadServerName, downloadTLSConfig string
+	downloadPublicKey, downloadShortID, downloadFingerprint string
+	downloadCertPins, downloadVerifyNames                   string
+}
+
 type config struct {
-	reverseEnabled                           bool
-	fallbacks                                []fallbackRule
-	mux                                      streammux.Config
-	stream                                   streamtransport.Profile
-	downloadAddress                          string
+	reverseEnabled  bool
+	fallbacks       []fallbackRule
+	mux             streammux.Config
+	stream          streamtransport.Profile
+	downloadAddress string
+	downloadOptions
 	encryption, decryption, decryptionSecret string
 	profile
 	server, udpEnabled                                           bool
@@ -58,10 +65,20 @@ func (c config) sameRuntime(next config) bool {
 	if c.effectiveDownloadAddress() != next.effectiveDownloadAddress() {
 		return false
 	}
-	if c.stream.Active() != next.stream.Active() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
+	if c.effectiveDownloadAddress() != "" && !c.sameDownloadSecurity(next) {
 		return false
 	}
-	if c.security != next.security || c.runtimeFlow() != next.runtimeFlow() {
+	if c.runtimeStream().Active() != next.runtimeStream().Active() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
+		return false
+	}
+	if c.address != next.address || c.uuidSecret != next.uuidSecret || c.runtimeFlow() != next.runtimeFlow() {
+		return false
+	}
+	return c.sameSecurity(next) && maps.Equal(c.userSelectors(), next.userSelectors())
+}
+
+func (c config) sameSecurity(next config) bool {
+	if c.security != next.security || c.tlsEnabled != next.tlsEnabled {
 		return false
 	}
 	if c.security == "reality" {
@@ -79,26 +96,76 @@ func (c config) sameRuntime(next config) bool {
 			return false
 		}
 	}
-	if c.address != next.address || c.uuidSecret != next.uuidSecret || c.tlsEnabled != next.tlsEnabled {
-		return false
-	}
 	if c.tlsEnabled && c.serverName != next.serverName {
 		return false
 	}
 	if c.tlsEnabled && c.security != "reality" && (c.tlsConfig != next.tlsConfig || c.effectiveALPN() != next.effectiveALPN()) {
 		return false
 	}
-	return maps.Equal(c.userSelectors(), next.userSelectors())
+	return true
+}
+
+func (c config) sameDownloadSecurity(next config) bool {
+	if c.downloadSecurity != next.downloadSecurity {
+		return false
+	}
+	if c.downloadSecurity == "" {
+		return true // The upload comparison covers inherited settings.
+	}
+	if c.downloadSecurity == "tls" {
+		pins, _ := c.downloadPins()
+		nextPins, _ := next.downloadPins()
+		if !maps.Equal(pins, nextPins) || c.downloadVerifyNames != next.downloadVerifyNames {
+			return false
+		}
+	}
+	return c.downloadProfile().sameSecurity(next.downloadProfile())
+}
+
+func (c config) downloadProfile() config {
+	if c.downloadSecurity == "" {
+		return c
+	}
+	c.address = c.effectiveDownloadAddress()
+	c.alpn = "" // The independent XHTTP leg selects h2.
+	c.security = ""
+	c.tlsEnabled = c.downloadSecurity != "none"
+	if c.downloadSecurity == "reality" {
+		c.security = "reality"
+	}
+	c.serverName, c.tlsConfig, c.publicKey, c.shortID, c.fingerprint = c.downloadServerName, c.downloadTLSConfig, c.downloadPublicKey, c.downloadShortID, c.downloadFingerprint
+	if c.fingerprint == "" {
+		c.fingerprint = "chrome120"
+	}
+	c.downloadSecurity, c.downloadAddress = "", ""
+	return c
 }
 
 func (c config) effectiveDownloadAddress() string {
 	if c.server || !c.stream.Split() {
 		return ""
 	}
-	if c.downloadAddress == "" && (c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
+	if c.downloadAddress == "" && (c.downloadSecurity != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
 		return c.address
 	}
 	return c.downloadAddress
+}
+
+// Resolve auto before comparing client settings or opening its carriers.
+// A server in auto mode accepts all three request patterns.
+func (c config) runtimeStream() streamtransport.Profile {
+	stream := c.stream
+	if !c.server && stream.Network == "xhttp" && stream.Mode == "auto" {
+		switch {
+		case c.security != "reality":
+			stream.Mode = "packet-up"
+		case c.effectiveDownloadAddress() != "":
+			stream.Mode = "stream-up"
+		default:
+			stream.Mode = "stream-one"
+		}
+	}
+	return stream
 }
 
 func (c config) runtimeFlow() string {
@@ -149,6 +216,13 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 	}{
 		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
 		{"network", &c.stream.Network}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
+		{"downloadSecurity", &c.downloadSecurity},
+		{"downloadServerName", &c.downloadServerName},
+		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
+		{"downloadTLSConfig", &c.downloadTLSConfig},
+		{"downloadPublicKey", &c.downloadPublicKey},
+		{"downloadShortID", &c.downloadShortID},
+		{"downloadFingerprint", &c.downloadFingerprint},
 		{"downloadAddress", &c.downloadAddress}, {"downloadHost", &c.stream.DownloadHost}, {"downloadPath", &c.stream.DownloadPath},
 		{"encryption", &c.encryption}, {"decryption", &c.decryption}, {"decryptionSecret", &c.decryptionSecret},
 		{"flow", &c.flow}, {"security", &c.security},
@@ -168,8 +242,26 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			*field.ptr = strings.TrimSpace(value)
 		}
 	}
+	for key, field := range map[string]*streamtransport.LimitRange{"maxConcurrency": &c.stream.Xmux.Concurrency, "maxConnections": &c.stream.Xmux.Connections, "cMaxReuseTimes": &c.stream.Xmux.Reuse, "hMaxRequestTimes": &c.stream.Xmux.Requests, "hMaxReusableSecs": &c.stream.Xmux.Lifetime} {
+		if raw, ok := values[key]; ok {
+			text, ok := formular.StringValue(raw)
+			if !ok {
+				n, ok := formular.IntValue(raw)
+				if !ok {
+					return c, fmt.Errorf("invalid %s", key)
+				}
+				text = strconv.Itoa(n)
+			}
+			r, err := streamtransport.ParseRange(text)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", key, err)
+			}
+			*field = r
+		}
+	}
 	for key, field := range map[string]*int{
 		"muxMaxConnections":    &c.mux.Connections,
+		"hKeepAlivePeriod":     &c.stream.Xmux.KeepAlive,
 		"muxMaxStreams":        &c.mux.Streams,
 		"scMaxEachPostBytes":   &c.stream.MaxPostBytes,
 		"scMinPostsIntervalMs": &c.stream.MinPostIntervalMS,
@@ -192,6 +284,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 	}
 	if c.stream.Network == "tcp" {
 		c.stream.Network = "raw"
+	}
+	if c.downloadTLSConfig == nodekit.DefaultTLSConfigName {
+		c.downloadTLSConfig = ""
 	}
 	if c.tlsConfig == nodekit.DefaultTLSConfigName {
 		// An explicit default and the empty selector resolve to the same policy.
@@ -339,6 +434,19 @@ func (c config) values() map[string]any {
 	v["downloadHost"], v["downloadPath"] = c.stream.DownloadHost, c.stream.DownloadPath
 	v["scMaxEachPostBytes"] = c.stream.MaxPostBytes
 	if !c.server {
+		v["downloadCertPins"], v["downloadVerifyNames"] = c.downloadCertPins, c.downloadVerifyNames
+		v["downloadSecurity"] = c.downloadSecurity
+		v["downloadServerName"] = c.downloadServerName
+		v["downloadTLSConfig"] = c.downloadTLSConfig
+		v["downloadPublicKey"] = c.downloadPublicKey
+		v["downloadShortID"] = c.downloadShortID
+		v["downloadFingerprint"] = c.downloadFingerprint
+		v["maxConcurrency"] = c.stream.Xmux.Concurrency.String()
+		v["maxConnections"] = c.stream.Xmux.Connections.String()
+		v["cMaxReuseTimes"] = c.stream.Xmux.Reuse.String()
+		v["hMaxRequestTimes"] = c.stream.Xmux.Requests.String()
+		v["hMaxReusableSecs"] = c.stream.Xmux.Lifetime.String()
+		v["hKeepAlivePeriod"] = c.stream.Xmux.KeepAlive
 		v["downloadAddress"] = c.downloadAddress
 		v["scMinPostsIntervalMs"] = c.stream.MinPostIntervalMS
 	} else {

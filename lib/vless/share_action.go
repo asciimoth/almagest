@@ -94,6 +94,11 @@ func (n *settings) importCredential(next config, p shareProfile) (<-chan error, 
 	if _, _, err = next.tlsSettings(&n.Base); err != nil {
 		return nil, err
 	}
+	if next.effectiveDownloadAddress() != "" && next.downloadSecurity == "tls" {
+		if _, _, err := next.downloadTLSSettings(&n.Base); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = next.realitySettings(&n.Base); err != nil {
 		return nil, err
 	}

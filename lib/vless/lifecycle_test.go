@@ -640,7 +640,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 }
 
 func TestStreamProfileReplacement(t *testing.T) {
-	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "encrypted", "encrypted-resumed", "xray", "yamux"} {
+	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "auto", "encrypted", "encrypted-resumed", "xray", "yamux"} {
 		t.Run(profile, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
@@ -705,7 +705,7 @@ func TestStreamProfileReplacement(t *testing.T) {
 				for _, c := range []map[string]any{clientConfig, serverConfig} {
 					c["udpEnabled"] = true
 					c["network"] = profile
-					if profile == "stream-up" || profile == "packet-up" {
+					if profile == "auto" || profile == "stream-up" || profile == "packet-up" {
 						c["network"] = "xhttp"
 						c["xhttpMode"] = profile
 						c["downloadHost"] = "down.test"
@@ -715,6 +715,10 @@ func TestStreamProfileReplacement(t *testing.T) {
 					c["serviceName"] = "Graph"
 					c["path"] = "/stream"
 				}
+			}
+			if profile == "auto" {
+				clientConfig["maxConcurrency"] = "4"
+				clientConfig["hMaxRequestTimes"] = "2-3"
 			}
 			attach := func(n uint64, port string) uint64 {
 				return e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", n, "right", port)
@@ -747,6 +751,9 @@ func TestStreamProfileReplacement(t *testing.T) {
 				return c
 			}
 			a, b := connect(), connect()
+			if profile == "auto" {
+				applyConfig(e, client, map[string]any{"xhttpMode": "packet-up"})
+			}
 			// An application can time out while waiting for data, then
 			// extend the deadline and continue on the same connection.
 			var reply [2]byte

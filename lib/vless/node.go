@@ -75,10 +75,10 @@ func (c VlessServerClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassStat
 
 type settings struct {
 	nodekit.Base
-	pending                               *credentialSave
-	config                                config
-	effectiveTLS, formError, runtimeError string
-	issues                                map[string]string
+	pending                                                     *credentialSave
+	config                                                      config
+	effectiveDownloadTLS, effectiveTLS, formError, runtimeError string
+	issues                                                      map[string]string
 }
 
 type networkLinkAdded struct{ link uint64 }
@@ -205,6 +205,11 @@ func (n *settings) validateEdit(next config) error {
 	if _, err := next.decryptionKey(&n.Base); err != nil {
 		return err
 	}
+	if next.effectiveDownloadAddress() != "" && next.downloadSecurity == "tls" {
+		if _, _, err := next.downloadTLSSettings(&n.Base); err != nil {
+			return err
+		}
+	}
 	if _, err := next.realitySettings(&n.Base); err != nil {
 		return err
 	}
@@ -249,12 +254,15 @@ func (n *settings) changed(msg any) bool {
 		if n.config.server {
 			return false
 		}
+		down, downRelevant := nodekit.HandleTLSConfigChanged(n.config.downloadTLSConfig, n.effectiveDownloadTLS, m)
 		next, relevant := nodekit.HandleTLSConfigChanged(n.config.tlsConfig, n.effectiveTLS, m)
-		if next != n.config.tlsConfig {
-			n.config.tlsConfig = next
+		if down != n.config.downloadTLSConfig || next != n.config.tlsConfig {
+			n.config.downloadTLSConfig, n.config.tlsConfig = down, next
 			n.saveLiveRename()
 		}
-		if relevant && n.config.security != "reality" && n.config.tlsEnabled {
+		downloadTLSActive := n.config.downloadSecurity == "tls" && n.config.effectiveDownloadAddress() != ""
+		uploadTLSActive := n.config.security != "reality" && n.config.tlsEnabled
+		if (downRelevant && downloadTLSActive) || (relevant && uploadTLSActive) {
 			return true
 		}
 		// Policy list changes also update the selector on clients that use
@@ -312,7 +320,7 @@ func (n *settings) block() formular.Block {
 			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]),
 		)
 	}
-	items = append(items, streamFields(c)...)
+	items = append(items, n.streamFields()...)
 	muxOff := formular.ReadonlyWhen(formular.FieldEquals("muxProtocol", "none"))
 	items = append(items,
 		formular.TextField("muxProtocol", "TCP mux protocol", c.mux.Protocol, formular.AllowedValues("none", "xray", "yamux")),
@@ -344,14 +352,7 @@ func (n *settings) block() formular.Block {
 	if c.server {
 		name = "Certificate name or REALITY server name"
 	} else {
-		policy := nodekit.TLSConfigSelectorItem(&n.Base, c.tlsConfig, "")
-		// Apply submits every field. Keep the selected name in the form
-		// while the runtime temporarily uses the default policy.
-		if policy.Status == formular.StatusWarn {
-			policy.Value = c.tlsConfig
-			policy.AllowedValues = append(policy.AllowedValues, c.tlsConfig)
-		}
-		items = append(items, policy)
+		items = append(items, n.policySelector(c.tlsConfig))
 	}
 	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
 	for i := start; i < len(items); i++ {
@@ -364,25 +365,62 @@ func (n *settings) block() formular.Block {
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: items}
 }
 
-func streamFields(c config) []formular.Item {
+func (n *settings) policySelector(name string) formular.Item {
+	policy := nodekit.TLSConfigSelectorItem(&n.Base, name, "")
+	// Apply submits every field. Preserve a missing selection while the
+	// runtime uses the default policy.
+	if policy.Status == formular.StatusWarn {
+		policy.Value = name
+		policy.AllowedValues = append(policy.AllowedValues, name)
+	}
+	return policy
+}
+
+func (n *settings) streamFields() []formular.Item {
+	c := n.config
 	host := formular.TextField("host", "HTTP host", c.stream.Host)
 	formular.ReadonlyWhen(formular.FieldEquals("network", "raw"))(&host)
 	path := formular.TextField("path", "HTTP path", c.stream.Path)
 	formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "grpc")))(&path)
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
-	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("stream-one", "stream-up", "packet-up"))
+	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	items := []formular.Item{
 		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "xhttp")),
 		host, path, service, mode,
 	}
-	splitOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one")))
-	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldNotEquals("xhttpMode", "packet-up")))
+	splitInactive := formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one"))
+	splitOnly := formular.ReadonlyWhen(splitInactive)
+	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.AllStateConditions(formular.FieldNotEquals("xhttpMode", "auto"), formular.FieldNotEquals("xhttpMode", "packet-up"))))
 	items = append(items, formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly), formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),
 		formular.IntField("scMaxEachPostBytes", "Maximum bytes per POST", c.stream.MaxPostBytes, packetOnly))
 	if !c.server {
-		items = append(items, formular.TextField("downloadAddress", "Download address", c.downloadAddress, splitOnly), formular.IntField("scMinPostsIntervalMs", "Minimum POST interval (ms)", c.stream.MinPostIntervalMS, packetOnly))
+		xhttpOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))
+		tlsOnly := formular.ReadonlyWhen(formular.AnyStateConditions(splitInactive, formular.FieldNotEquals("downloadSecurity", "tls")))
+		realityOnly := formular.ReadonlyWhen(formular.AnyStateConditions(splitInactive, formular.FieldNotEquals("downloadSecurity", "reality")))
+		secureOnly := formular.ReadonlyWhen(formular.AnyStateConditions(splitInactive, formular.FieldEquals("downloadSecurity", ""), formular.FieldEquals("downloadSecurity", "none")))
+		policy := n.policySelector(c.downloadTLSConfig)
+		policy.ID, policy.Label = "downloadTLSConfig", "Download TLS policy"
+		tlsOnly(&policy)
+		items = append(items,
+			formular.TextField("downloadAddress", "Download address", c.downloadAddress, splitOnly),
+			formular.TextField("downloadSecurity", "Download security (empty inherits upload)", c.downloadSecurity, splitOnly, formular.AllowedValues("", "none", "tls", "reality")),
+			formular.TextField("downloadServerName", "Download server name", c.downloadServerName, secureOnly),
+			policy,
+			formular.TextField("downloadCertPins", "Download certificate SHA-256 fingerprints", c.downloadCertPins, tlsOnly),
+			formular.TextField("downloadVerifyNames", "Download certificate verification names", c.downloadVerifyNames, tlsOnly),
+			formular.TextField("downloadPublicKey", "Download REALITY public key", c.downloadPublicKey, realityOnly),
+			formular.TextField("downloadShortID", "Download REALITY short ID", c.downloadShortID, realityOnly),
+			formular.TextField("downloadFingerprint", "Download REALITY fingerprint", c.downloadFingerprint, realityOnly),
+			formular.IntField("scMinPostsIntervalMs", "Minimum POST interval (ms)", c.stream.MinPostIntervalMS, packetOnly),
+			formular.TextField("maxConcurrency", "Concurrent XHTTP sessions per connection", c.stream.Xmux.Concurrency.String(), xhttpOnly),
+			formular.TextField("maxConnections", "XHTTP connection count", c.stream.Xmux.Connections.String(), xhttpOnly),
+			formular.TextField("cMaxReuseTimes", "Total sessions per connection", c.stream.Xmux.Reuse.String(), xhttpOnly),
+			formular.TextField("hMaxRequestTimes", "HTTP requests per connection", c.stream.Xmux.Requests.String(), xhttpOnly),
+			formular.TextField("hMaxReusableSecs", "Connection reuse lifetime (seconds)", c.stream.Xmux.Lifetime.String(), xhttpOnly),
+			formular.IntField("hKeepAlivePeriod", "HTTP/2 keepalive period (seconds)", c.stream.Xmux.KeepAlive, xhttpOnly),
+		)
 		return append(items, formular.TextField("encryption", "VLESS encryption", c.encryption))
 	}
 	items = append(items, formular.IntField("scMaxBufferedPosts", "Maximum pending POSTs per session", c.stream.MaxBufferedPosts, packetOnly))

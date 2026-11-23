@@ -15,6 +15,11 @@ import (
 	"github.com/coder/websocket"
 )
 
+type requestConn interface {
+	http.RoundTripper
+	Close() error
+}
+
 // Client takes ownership of one connection after the outer TLS handshake.
 // A ClientConn restricts HTTP to this carrier, including on peer errors.
 func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error) {
@@ -32,6 +37,9 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 		_ = carrier.Close()
 		return nil, err
 	}
+	return p.openHTTP(ctx, endpoint, carrier, cc)
+}
+func (p Profile) openHTTP(ctx context.Context, endpoint *url.URL, carrier net.Conn, cc requestConn) (net.Conn, error) {
 	if p.Split() {
 		return p.splitClient(ctx, carrier, cc, cc)
 	}
@@ -45,8 +53,10 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 		return websocket.NetConn(context.WithoutCancel(ctx), ws, websocket.MessageBinary), nil
 	}
 	body, upload := net.Pipe()
-	req, err := http.NewRequest(http.MethodPost, endpoint.String(), body)
+	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	req, err := http.NewRequestWithContext(lifetime, http.MethodPost, endpoint.String(), body)
 	if err != nil {
+		cancel()
 		_ = cc.Close()
 		return nil, err
 	}
@@ -58,7 +68,12 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 		req.Header.Set("Referer", endpoint.String())
 	}
 	download, response := net.Pipe()
-	c := &clientStream{Conn: carrier, upload: upload, download: download, connection: cc, done: make(chan struct{})}
+	shutdown := sync.OnceFunc(func() {
+		cancel()
+		_ = body.Close()
+		_ = cc.Close()
+	})
+	c := &clientStream{Conn: carrier, upload: upload, download: download, shutdown: shutdown, done: make(chan struct{})}
 	c.writer = upload
 	if p.Network == "grpc" {
 		c.writer = hunkWriter{upload}
@@ -68,12 +83,12 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 		c.downloadErr = p.readResponse(cc, req, response)
 		close(c.done)
 		_ = response.Close()
-		_ = body.Close()
+		shutdown()
 	}()
 	return c, nil
 }
 
-func (p Profile) readResponse(cc *http.ClientConn, req *http.Request, dst io.Writer) error {
+func (p Profile) readResponse(cc requestConn, req *http.Request, dst io.Writer) error {
 	result, err := cc.RoundTrip(req)
 	if err != nil {
 		return err
@@ -120,7 +135,6 @@ type clientStream struct {
 	downloadErr      error
 	done             chan struct{}
 	writer           io.Writer
-	connection       *http.ClientConn
 	shutdown         func()
 }
 
@@ -154,11 +168,8 @@ func (c *clientStream) CloseWrite() error { return c.upload.Close() }
 func (c *clientStream) Close() error {
 	_ = c.upload.Close()
 	_ = c.download.Close()
-	if c.shutdown != nil {
-		c.shutdown()
-		return nil
-	}
-	return c.connection.Close()
+	c.shutdown()
+	return nil
 }
 
 func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.Conn) (*http.ClientConn, error) {
@@ -169,6 +180,13 @@ func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.
 	protocols.SetHTTP1(p.Network == "ws")
 	protocols.SetUnencryptedHTTP2(p.Network != "ws")
 	transport := http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return carrier, nil }}
+	period := p.Xmux.KeepAlive
+	if period == 0 {
+		period = 45
+	}
+	if p.Network == "xhttp" && period > 0 {
+		transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: time.Duration(period) * time.Second}
+	}
 	port := endpoint.Port()
 	if port == "" {
 		port = "80"
@@ -201,8 +219,9 @@ func (p Profile) SplitClient(ctx context.Context, up, down net.Conn) (net.Conn, 
 	if err != nil {
 		return fail(err)
 	}
-	endpoint, _ = p.downloadProfile().endpoint()
-	download, err := p.clientConn(ctx, endpoint, down)
+	downloadProfile := p.downloadProfile()
+	endpoint, _ = downloadProfile.endpoint()
+	download, err := downloadProfile.clientConn(ctx, endpoint, down)
 	if err != nil {
 		_ = upload.Close()
 		return fail(err)

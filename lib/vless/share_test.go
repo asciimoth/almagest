@@ -16,7 +16,11 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=ws&security=tls&path=%2Fwith%20space&host=ws.example",
 		"type=grpc&authority=grpc.example&serviceName=Graph&mode=gun",
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
+		"type=xhttp",
+		"type=xhttp&mode=auto",
 		"type=xhttp&mode=stream-up",
+		"type=xhttp&security=tls&sni=up.test&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":"2-4","hMaxRequestTimes":10},"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"reality","realitySettings":{"serverName":"r.test","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","fingerprint":"chrome","shortId":"01"}}}`),
+		"type=xhttp&mode=auto&security=reality&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sni=r.test&extra=" + url.QueryEscape(`{"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"tls.test","verifyPeerCertByName":"down.test","pinnedPeerCertSha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`),
 		"type=xhttp&mode=packet-up&security=tls&sni=peer.example&extra=" + url.QueryEscape(`{"scMaxEachPostBytes":8192,"scMinPostsIntervalMs":5,"downloadSettings":{"network":"xhttp","address":"download.example","port":8443,"security":"tls","tlsSettings":{"serverName":"peer.example","alpn":["h2"]},"xhttpSettings":{"host":"down.example","path":"/read"}}}`),
 		"type=tcp&security=tls&flow=xtls-rprx-vision",
 		"type=tcp&security=tls&flow=xtls-rprx-vision-udp443",
@@ -27,6 +31,9 @@ func TestShareProfileRoundTrip(t *testing.T) {
 			p, err := parseShare(shareBase + query + "#Lab%20%2F%20%E2%98%83")
 			if err != nil {
 				t.Fatal(err)
+			}
+			if query == "type=xhttp" && p.stream.Mode != "auto" {
+				t.Fatalf("omitted XHTTP mode selected %q", p.stream.Mode)
 			}
 			if p.address != "[2001:db8::1]:8443" || p.shareLabel != "Lab / ☃" {
 				t.Fatal("endpoint or label changed")
@@ -72,14 +79,14 @@ func TestShareRealityFingerprint(t *testing.T) {
 func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 	for _, tc := range []struct{ query, field string }{
 		{"type=xhttp&mode=stream-one&extra=%7B%7D", "extra"},
-		{"type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":8}}`), "extra"},
-		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"other.example","port":443,"security":"tls"}}`), "extra"},
+		{"type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":-8}}`), "extra"},
 		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.1"]}}}`), "extra"},
 		{"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"security":"none","xhttpSettings":{"path":"/trimmed "}}}`), "path"},
+		{"type=xhttp&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"serverName":"bad name"},"xhttpSettings":{"host":"down.test"}}}`), "server name"},
 		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
-		{"security=tls&fp=random", "fp"}, {"security=reality&fp=random", "fp"}, {"type=xhttp", "mode"},
+		{"security=tls&fp=random", "fp"}, {"security=reality&fp=random", "fp"}, {"type=xhttp&mode=bad", "mode"},
 		{"security=tls&sni=relay.example:443", "sni"},
 		{"security=tls&sni=relay%00.example", "sni"}, {"security=tls&sni=relay%5Cname", "sni"},
 	} {
@@ -290,5 +297,39 @@ func TestShareEndpointValidation(t *testing.T) {
 		if err != nil || next.address != endpoint {
 			t.Errorf("endpoint %q did not round-trip: got %q, error %v", endpoint, next.address, err)
 		}
+	}
+}
+
+func TestShareDownloadTLSPolicy(t *testing.T) {
+	p, err := parseShare(shareBase + "type=xhttp&mode=stream-up&security=tls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.downloadSecurity = "tls"
+	p.downloadTLSConfig = "private-roots"
+	if _, err := p.export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "downloadTLSConfig") {
+		t.Fatalf("export with named download policy returned %v", err)
+	}
+
+	p.downloadTLSConfig = ""
+	link, err := p.export(ShareOptions{Endpoint: "forwarder.example:443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := parseShare(link)
+	if err != nil || next.downloadServerName != "2001:db8::1" || next.downloadAddress != "forwarder.example:443" {
+		t.Fatalf("moved download address %q and identity %q: %v", next.downloadAddress, next.downloadServerName, err)
+	}
+
+	p.downloadSecurity = ""
+	p.stream.DownloadPath = "/receive"
+	p.downloadCertPins = "inactive"
+	link, err = p.export(ShareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err = parseShare(link)
+	if err != nil || next.downloadCertPins != "" {
+		t.Fatalf("inherited security exported pins %q: %v", next.downloadCertPins, err)
 	}
 }

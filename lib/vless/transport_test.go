@@ -317,6 +317,20 @@ func TestServerAcceptsPayloadBeforeClientReadsResponse(t *testing.T) {
 	}
 }
 
+// Use the same pools as a node, with inherited download security.
+func initTestHTTPPools(t *testing.T, n *clientNetwork) {
+	t.Helper()
+	if err := n.initHTTPPools(n.tls, n.reality); err != nil {
+		t.Fatal(err)
+	}
+	if n.httpPool != nil {
+		t.Cleanup(n.httpPool.Close)
+	}
+	if n.downloadPool != nil {
+		t.Cleanup(n.downloadPool.Close)
+	}
+}
+
 func TestTLSFailureDoesNotSendUUID(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	client, _ := wire.NewClient(id.String(), "", nil)
@@ -333,6 +347,7 @@ func TestTLSFailureDoesNotSendUUID(t *testing.T) {
 				tls:      &tls.Config{ServerName: "test", MinVersion: tls.VersionTLS12},
 				upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }},
 			}
+			initTestHTTPPools(t, &n)
 			var received bytes.Buffer
 			done := make(chan struct{})
 			go func() {
@@ -600,6 +615,10 @@ func TestSplitDownloadDialCancellation(t *testing.T) {
 			}
 		}},
 	}
+	initTestHTTPPools(t, &n)
+	// Read the HTTP/2 connection preface and settings. No session has opened.
+	drained := make(chan error, 1)
+	go func() { _, err := io.Copy(io.Discard, peer); drained <- err }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -618,8 +637,12 @@ func TestSplitDownloadDialCancellation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("dial did not stop")
 	}
-	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
-		t.Fatal("upload left open after download failure", err)
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upload left open after download failure")
 	}
 }

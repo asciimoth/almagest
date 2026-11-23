@@ -131,7 +131,7 @@ func parseShare(raw string) (shareProfile, error) {
 		}
 	}
 	if p.stream.Network == "xhttp" && !q.Has("mode") {
-		return p, errors.New("mode: specify an XHTTP mode")
+		p.stream.Mode = "auto"
 	}
 	if p.stream.HTTP() && p.stream.Host == "" {
 		p.stream.Host = p.defaultHTTPHost(u)
@@ -216,6 +216,12 @@ func (p shareProfile) preview(local string) (config, string, error) {
 			return c, "", fmt.Errorf("localEndpoint: %w", err)
 		}
 		summary += "\nExternal TLS: the configured wrapper or forwarder at " + local + " must provide the TLS settings above."
+		if c.effectiveDownloadAddress() != "" && c.downloadSecurity != "" {
+			if c.downloadSecurity != "tls" || c.downloadProfile().downloadSNI() != c.downloadSNI() || c.downloadCertPins != "" || c.downloadVerifyNames != "" {
+				return c, "", errors.New("localEndpoint: independent download security requires a separate forwarder")
+			}
+			c.downloadSecurity, c.downloadServerName = "", ""
+		}
 		c.replaceShareEndpoint(local)
 		c.tlsEnabled, c.serverName, c.alpn = false, "", ""
 	}
@@ -255,9 +261,7 @@ func (c config) shareQuery() url.Values {
 		set("path", c.stream.Path)
 		if network == "xhttp" {
 			set("mode", c.stream.Mode)
-			if c.stream.Split() {
-				set("extra", c.shareXHTTPExtra())
-			}
+			set("extra", c.shareXHTTPExtra())
 		}
 	}
 	return q
@@ -272,7 +276,7 @@ func (c *config) replaceShareEndpoint(address string) {
 }
 
 func (p shareProfile) export(o ShareOptions) (string, error) {
-	if !p.tlsEnabled && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
+	if !p.tlsEnabled && p.downloadSecurity == "" && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
 		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
 	}
 	if p.reverseEnabled {
@@ -287,7 +291,13 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 	if p.tlsEnabled && p.security != "reality" && p.tlsConfig != "" {
 		return "", errors.New("tlsConfig: a named TLS policy cannot be represented")
 	}
+	if p.effectiveDownloadAddress() != "" && p.downloadSecurity == "tls" && p.downloadTLSConfig != "" {
+		return "", errors.New("downloadTLSConfig: a named TLS policy cannot be represented")
+	}
 	if o.Endpoint != "" {
+		if p.downloadSecurity == "tls" && p.downloadServerName == "" && p.effectiveDownloadAddress() == p.address {
+			p.downloadServerName = p.downloadProfile().downloadSNI()
+		}
 		if p.tlsEnabled && p.serverName == "" {
 			// Moving the dial endpoint must preserve the certificate identity.
 			original, _, err := net.SplitHostPort(p.address)

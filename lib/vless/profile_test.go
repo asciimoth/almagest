@@ -539,6 +539,7 @@ func TestStreamTLSVerification(t *testing.T) {
 				n.stream = streamtransport.Profile{Network: transport, Host: "example.com", Path: "/path", ServiceName: "Tunnel", Mode: "stream-one"}
 				n.tls.NextProtos = []string{n.stream.ALPN()}
 			}
+			initTestHTTPPools(t, &n)
 			c, err := n.Dial(t.Context(), "tcp", "example.test:443")
 			if c != nil {
 				_ = c.Close()
@@ -562,9 +563,9 @@ func TestSplitDownloadFailureAfterUploadTLS(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up, remote := net.Pipe()
 		defer remote.Close() //nolint:errcheck
-		// After TLS, the peer waits for the first HTTP request.
-		handshake := make(chan error, 1)
-		go func() { handshake <- tls.Server(remote, peer.TLS).HandshakeContext(t.Context()) }()
+		// Consume HTTP/2 setup frames until the failed download closes the carrier.
+		drained := make(chan error, 1)
+		go func() { _, err := io.Copy(io.Discard, tls.Server(remote, peer.TLS)); drained <- err }()
 		refused := errors.New("download connection refused")
 		var failedAt time.Time
 		n := clientNetwork{
@@ -578,15 +579,13 @@ func TestSplitDownloadFailureAfterUploadTLS(t *testing.T) {
 				return nil, refused
 			}},
 		}
+		initTestHTTPPools(t, &n)
 		_, err := n.Dial(t.Context(), "tcp", "target.test:443")
 		if !errors.Is(err, refused) || time.Since(failedAt) != 0 {
 			t.Fatalf("failed split dial returned %v after %v", err, time.Since(failedAt))
 		}
-		if err := <-handshake; err != nil {
+		if err := <-drained; err != nil {
 			t.Fatal(err)
-		}
-		if _, err := remote.Read(make([]byte, 1)); err != io.EOF {
-			t.Fatalf("upload carrier remained open after download failure: %v", err)
 		}
 	})
 }
@@ -649,6 +648,70 @@ func TestEquivalentSplitDownloadRoute(t *testing.T) {
 		// Only the client opens a second carrier for an explicit download route.
 		if c.sameRuntime(next) != server || next.sameRuntime(c) != server {
 			t.Errorf("explicit download route with server=%v: sameRuntime = %v", server, c.sameRuntime(next))
+		}
+	}
+}
+
+func TestAutoModeEquivalentEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name, security, download, mode string
+	}{
+		{"ordinary TLS", "", "", "packet-up"},
+		{"REALITY", "reality", "", "stream-one"},
+		{"split REALITY", "reality", "download.test:443", "stream-up"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := defaults(false)
+			c.stream.Network, c.stream.Host, c.stream.Mode = "xhttp", "relay.test", "auto"
+			c.security, c.downloadAddress = tc.security, tc.download
+			c.serverName = "relay.test"
+			c.publicKey = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+			if err := c.validateProfile(); err != nil {
+				t.Fatal(err)
+			}
+			next := c
+			next.stream.Mode = tc.mode
+			if !c.sameRuntime(next) {
+				t.Fatal("selecting the current mode would close active sessions")
+			}
+			next = c
+			next.stream.MaxPostBytes = 4096
+			if c.sameRuntime(next) != (tc.mode != "packet-up") {
+				t.Fatalf("incorrect runtime comparison for a POST limit in %s", tc.mode)
+			}
+		})
+	}
+	server := defaults(true)
+	server.stream.Network, server.stream.Host, server.stream.Mode = "xhttp", "relay.test", "auto"
+	next := server
+	next.stream.Mode = "packet-up"
+	if server.sameRuntime(next) {
+		t.Fatal("server must apply a change to its accepted modes")
+	}
+}
+
+func TestDownloadRealityEquivalentEdits(t *testing.T) {
+	c, err := defaults(false).withValues(map[string]any{
+		"network": "xhttp", "host": "relay.test", "xhttpMode": "stream-up",
+		"downloadSecurity": "reality", "downloadServerName": "download.test",
+		"downloadPublicKey": base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+		"downloadShortID":   "ab",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key, value string
+		equivalent bool
+	}{
+		{"downloadShortID", "AB00", true},
+		{"downloadFingerprint", "chrome120", true},
+		{"downloadShortID", "ab01", false},
+		{"downloadFingerprint", "safari16", false},
+	} {
+		next, err := c.withValues(map[string]any{tc.key: tc.value}, false)
+		if err != nil || c.sameRuntime(next) != tc.equivalent {
+			t.Errorf("%s=%q: equivalent = %t, error = %v", tc.key, tc.value, c.sameRuntime(next), err)
 		}
 	}
 }
