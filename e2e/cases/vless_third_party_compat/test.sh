@@ -154,4 +154,8 @@ for base in 14000 14010 14020 14030; do
    python3 mux_streams.py "$port" "$carrier"
  done
 done
+
+wait_node_label "$(node_id_by_name 'Server fallback')" '127.0.0.1:14100' || fail 'fallback listener unavailable'
+wait_socks_listener 14103
+python3 fallback_probe.py
 log 'case passed'

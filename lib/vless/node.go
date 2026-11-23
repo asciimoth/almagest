@@ -47,7 +47,7 @@ func (VlessClientClass) DefaultNodeParams() pasta.NodeClassParams {
 }
 
 func (VlessServerClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("right", "listen"), links.NetworkPort("right", "proxy")}}
+	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("right", "listen"), links.NetworkPort("right", "proxy"), links.NetworkPort("right", "fallback")}}
 }
 
 func (c VlessClientClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
@@ -293,6 +293,7 @@ func (n *settings) block() formular.Block {
 			f.Elements = append(f.Elements, row)
 		}
 		items = append(items, formular.Item{Type: formular.ItemField, ID: "users", Label: "Users", Field: f})
+		items = append(items, fallbackField(c.fallbacks))
 	} else {
 		items = append(items,
 			formular.TextField("shareLabel", "Share label", c.shareLabel),

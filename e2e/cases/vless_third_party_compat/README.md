@@ -117,3 +117,22 @@ The `-tls` fixtures use built-in TLS and verify the test CA. The others use a
 bare TCP carrier. Each client sends data to two TCP listeners at the same time.
 The probe counts established connections to the VLESS listener and checks the
 replies in reverse order.
+
+## Fallback routing
+
+The `Server fallback` fixture and a pinned Xray 25.3.6 server use equivalent
+fallback rules on raw TCP with built-in TLS and decryption `none`.
+`fallback_probe.py` checks default, SNI, ALPN, path, query removal, inherited
+rules, longest SNI matches, and PROXY protocol versions 1 and 2. Ordinary HTTP,
+short blocks, invalid versions, and unknown UUIDs must reach only the fixed
+fallback services. Malformed requests with a known UUID must close. Echo
+services check that the relay preserves the first application bytes. A
+graph-only HTTP service checks the fallback Network route.
+
+An Xray 25.3.6 client makes authenticated VLESS requests on the same native
+listener while fallback requests run. Go tests cover cancellation during TLS,
+fallback dial, and active relay, plus link removal, config replacement,
+credential revocation, save/restore, and TCP half-close. The existing built-in
+TLS, Vision, secure Vision XUDP, and TLS mux fixtures also run with native
+fallback rules enabled. Fallback requires built-in TLS; REALITY, HTTP
+transports, external TLS, and VLESS Encryption are rejected.

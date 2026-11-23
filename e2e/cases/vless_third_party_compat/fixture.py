@@ -343,6 +343,58 @@ for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
         sing["route"]["rules"].append({"inbound": [client], "action": "route", "outbound": client})
 Path("sing.json").write_text(json.dumps(sing))
 
+# Fallback rules run on the same listener as an authenticated Xray client.
+fallback_rules = [
+    {"dest": 18120},
+    {"path": "/path", "type": "tcp", "dest": "127.0.0.1:18121"},
+    {"name": "less.test", "dest": "127.0.0.1:18121"},
+    {"name": "vless.test", "dest": "127.0.0.1:18122"},
+    {"name": "vless.test", "alpn": "http/1.1", "dest": "127.0.0.1:18123"},
+    {"name": "vless.test", "path": "/path", "dest": "127.0.0.1:18124"},
+    {"name": "vless.test", "alpn": "http/1.1", "path": "/path", "dest": "127.0.0.1:18125"},
+    {"path": "/proxy1", "dest": "127.0.0.1:18120", "xver": 1},
+    {"path": "/proxy2", "dest": "127.0.0.1:18120", "xver": 2},
+    {"path": "/graph-only", "dest": "target.almagest.test:18090"},
+]
+# Bind the same address on two separate Networks. The response identifies
+# which server port (proxy or fallback) made the dial.
+node("Fallback backend", "MockNetwork")
+node("Fallback HTTP target", "HttpServer", ["Network -> [Fallback backend] Network"],
+     host="127.0.0.1", port=18090, response="Fallback target")
+node("Fallback egress", "NetworkRouter", ["slot 1 -> [Fallback backend] Network", "slot 2 -> [Transport] Network"],
+     rules="DIAL\nADDR_S 127.0.0.1\nAND\nSLOT 2\n\nTRUE\nSLOT 1")
+node("Server fallback", "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network",
+     "fallback -> [Fallback egress] Network"], address="127.0.0.1:14100", alpn="http/1.1\nh2",
+     users=[{"id": "peer", "uuidSecret": "peer"}],
+     fallbacks=[dict(rule, id=f"fallback-{i}") for i, rule in enumerate(fallback_rules)])
+allowed.append("Server fallback")
+peer_fallbacks = [dict(rule) for rule in fallback_rules]
+peer_fallbacks[-1]["dest"] = "127.0.0.1:18091"
+settings = stream(True, "builtin")
+settings["tlsSettings"]["alpn"] = ["http/1.1", "h2"]
+inbounds.extend([
+    {"tag": "Server fallback", "listen": "127.0.0.1", "port": 14101, "protocol": "vless",
+     "settings": {"decryption": "none", "clients": [{"id": identity}], "fallbacks": peer_fallbacks},
+     "streamSettings": settings},
+    {"tag": "Client fallback", "listen": "127.0.0.1", "port": 14103, "protocol": "socks"},
+])
+outbounds.append({"tag": "Client fallback", "protocol": "vless",
+                  "settings": {"vnext": [{"address": "127.0.0.1", "port": 14100,
+                                           "users": [{"id": identity, "encryption": "none"}]}]},
+                  "streamSettings": stream(False, "builtin")})
+rules.append({"type": "field", "inboundTag": ["Client fallback"], "outboundTag": "Client fallback"})
+# Recheck existing authenticated protocols with fallback enabled. REALITY and
+# VLESS Encryption remain separate profiles without VLESS fallback routing.
+with_fallback = {"Server builtin", "Server vision", "Server vision-xudp",
+                 "Server vision-udp443-xudp", "Server mux-xray-tls", "Server mux-yamux-tls"}
+for name in with_fallback:
+    nodes[name]["fallbacks"] = [dict(rule, id=f"fallback-{i}") for i, rule in enumerate(fallback_rules)]
+    nodes[name]["Links"].append("fallback -> [Fallback egress] Network")
+for inbound in inbounds:
+    if inbound["tag"] in with_fallback and inbound["protocol"] == "vless":
+        inbound["settings"]["fallbacks"] = peer_fallbacks
+
+
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {

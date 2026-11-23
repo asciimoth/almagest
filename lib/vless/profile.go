@@ -39,6 +39,9 @@ type profile struct {
 }
 
 func (c config) validateProfile() error {
+	if err := c.validateFallbacks(); err != nil {
+		return err
+	}
 	if err := c.mux.Validate(); err != nil {
 		return err
 	}

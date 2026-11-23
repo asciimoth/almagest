@@ -2010,6 +2010,36 @@
           },
           "realityTarget": {
             "label": "REALITY handshake target (proxy Network)"
+          },
+          "fallbacks": {
+            "label": "Fallback rules",
+            "help": "Use raw TCP, built-in TLS, and decryption none. Connect the fallback Network. Empty matches are defaults.",
+            "templates": {
+              "fallback": {
+                "label": "Fallback",
+                "items": {
+                  "name": {
+                    "label": "TLS SNI match",
+                    "help": "Match the SNI name. The longest matching name takes priority."
+                  },
+                  "alpn": {
+                    "label": "Negotiated ALPN match"
+                  },
+                  "path": {
+                    "label": "HTTP path match",
+                    "help": "Match the first HTTP/1 request path without its query. Start with /."
+                  },
+                  "dest": {
+                    "label": "Destination (fallback Network)",
+                    "help": "Enter a host and port. Only TCP destinations are supported."
+                  },
+                  "xver": {
+                    "label": "PROXY protocol version",
+                    "help": "Use 0 for none, 1 for text, or 2 for binary."
+                  }
+                }
+              }
+            }
           }
         }
       }

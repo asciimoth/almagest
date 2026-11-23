@@ -184,6 +184,7 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 			}
 		}
 		p.stream.MaxBufferedPosts = 0 // Server-only queue limit.
+		p.fallbacks = nil             // Fallback services are local to the server.
 		p.server, p.users, p.decryption, p.decryptionSecret = false, nil, "none", ""
 	}
 	var err error

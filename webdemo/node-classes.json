@@ -1201,6 +1201,13 @@
           "types": [
             "almagest/network"
           ]
+        },
+        {
+          "direction": "right",
+          "name": "fallback",
+          "types": [
+            "almagest/network"
+          ]
         }
       ]
     },

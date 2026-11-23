@@ -2,6 +2,7 @@ package vless
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -296,6 +297,8 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
+	fallbacks      fallbackTable
+	fallback       gonnect.Network
 	mux            streammux.Config
 	muxSlots       chan struct{}
 	stream         streamtransport.Profile
@@ -316,6 +319,13 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	defer cancel()
 	expire := context.AfterFunc(handshake, func() { _ = raw.Close() })
 	defer expire()
+	finishHandshake := func() bool {
+		if !expire() || handshake.Err() != nil {
+			return false
+		}
+		cancel()
+		return true
+	}
 	conn := raw
 	if s.reality != nil {
 		var err error
@@ -341,6 +351,28 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux
 	// internally before our handler could enforce the allowed command.
+	carrier := conn // Vision also needs the underlying TLS connection.
+	if len(s.fallbacks) > 0 {
+		first := make([]byte, 2048)
+		count, _ := conn.Read(first)
+		first = first[:count]
+		if count == 0 {
+			return
+		}
+		conn = prefixConn{Conn: carrier, reader: io.MultiReader(bytes.NewReader(first), carrier)}
+		var known bool
+		if count >= 18 && first[0] == wire.Version {
+			_, known = s.users[uuid.UUID(first[1:17])]
+		}
+		if !known {
+			var state tls.ConnectionState
+			if secure, ok := carrier.(*tls.Conn); ok {
+				state = secure.ConnectionState()
+			}
+			s.serveFallback(ctx, handshake, conn, state, first, finishHandshake)
+			return
+		}
+	}
 	req, err := wire.ReadRequest(conn)
 	if err != nil {
 		return
@@ -373,14 +405,13 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	payload := conn
 	if flow == visionFlow {
-		payload, err = newVisionStream(conn, conn, req.UUID)
+		payload, err = newVisionStream(conn, carrier, req.UUID)
 		if err != nil {
 			return
 		}
 	}
 	if req.Command == vmess.CommandTCP && req.Destination.String() == streammux.SingEndpoint {
-		if s.mux.Protocol == streammux.Yamux && expire() {
-			cancel()
+		if s.mux.Protocol == streammux.Yamux && finishHandshake() {
 			s.serveMux(ctx, conn)
 		}
 		return
@@ -394,8 +425,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			}
 			payload = conn
 		}
-		if expire() {
-			cancel()
+		if finishHandshake() {
 			if useTCPMux {
 				s.serveMux(ctx, conn)
 			} else {
@@ -418,8 +448,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		defer close(done)
 		copyStream(target, payload)
 	}()
-	if _, err = conn.Write([]byte{wire.Version, 0}); err == nil && expire() && handshake.Err() == nil {
-		cancel()
+	if _, err = conn.Write([]byte{wire.Version, 0}); err == nil && finishHandshake() {
 		copyStream(payload, target)
 	} else {
 		_ = raw.Close()

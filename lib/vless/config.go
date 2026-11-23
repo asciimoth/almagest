@@ -22,6 +22,7 @@ import (
 type user struct{ ID, Name, Secret, Flow string }
 
 type config struct {
+	fallbacks                                []fallbackRule
 	mux                                      streammux.Config
 	stream                                   streamtransport.Profile
 	downloadAddress                          string
@@ -36,6 +37,9 @@ type config struct {
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
+	if !maps.Equal(newFallbackTable(c.fallbacks), newFallbackTable(next.fallbacks)) {
+		return false
+	}
 	if c.mux.Protocol != next.mux.Protocol || (c.mux.Enabled() && c.mux != next.mux) {
 		return false
 	}
@@ -206,6 +210,13 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.packetEncoding = v
 	}
+	if raw, ok := values["fallbacks"]; ok {
+		rules, err := parseFallbacks(raw, stored)
+		if err != nil {
+			return c, err
+		}
+		c.fallbacks = rules
+	}
 	if err := validateExtensions(values); err != nil {
 		return c, err
 	}
@@ -333,6 +344,7 @@ func (c config) values() map[string]any {
 		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow})
 	}
 	v["users"] = rows
+	v["fallbacks"] = fallbackValues(c.fallbacks)
 	return v
 }
 

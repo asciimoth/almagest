@@ -106,3 +106,50 @@ To set server padding, append padding blocks to the lifetime, for example
 `mlkem768x25519plus.random.60s.100-64-128`. Use the same padding syntax and
 bounds as the [client](@docs/node/almagest/VlessClient). Each endpoint selects
 its own padding. Set decryption to `none` for ordinary VLESS.
+
+## Fallback routing
+
+To share the TLS listener with a website or another TCP service, connect
+[fallback](@port/right/fallback) to the Network that reaches that service. Add
+**Fallback rules** with a fixed destination host and port. A port alone means
+`127.0.0.1:PORT` on the fallback Network. The node resolves and dials the
+service through **fallback**. It accepts up to 64 rules. Unix sockets are not
+supported.
+
+Use raw transport, built-in TLS, and decryption `none`. Fallback is separate
+from the REALITY handshake target. External TLS, REALITY, HTTP transports, and
+VLESS Encryption cannot use these rules. An incompatible edit keeps the previous
+valid configuration. A missing fallback Network stops the listener while rules
+are configured. Removing or replacing this Network closes active sessions.
+
+Leave the SNI, ALPN, and path matches empty for a default rule. More specific
+rules select a TLS SNI name, a negotiated ALPN, and an HTTP/1 path, in that
+order. SNI selects an exact name or the longest contained name. Name and ALPN
+matches ignore case. Within each name, an ALPN group inherits missing paths from
+the empty ALPN group. Then each named group inherits missing paths from the same
+ALPN group under the empty name. The last row wins when match fields are
+identical. With no matching rule or default, the connection closes.
+
+Path matching reads only the first application block and checks at most its
+first 64 bytes, as in Xray 25.3.6. It removes the query string. It does not
+parse HTTP/2 paths or wait for a request path split across blocks. Set listener
+ALPN to `http/1.1` for a website, or add `h2` when the fallback service accepts
+HTTP/2.
+
+After TLS, a short first block (less than 18 bytes), an invalid VLESS version,
+or an unknown UUID goes to fallback. Use a trusted fallback service. It receives
+all application bytes, which can include a VLESS credential if the first block
+is short. Once the UUID is known, malformed VLESS requests and flow errors close
+the connection. Only authenticated requests can use **proxy**. Each fallback
+uses the destination in the selected rule. Fallback sessions share the server's
+256-connection limit and setup timeout. A service can close its write side while
+it continues to read the upload.
+
+Set **PROXY protocol version** to `1` or `2` only if the service accepts that
+protocol. It adds the client's source and listener address before the
+application bytes. The default `0` adds no header.
+
+The Docker compatibility case compares these rules, malformed input, and unknown
+UUIDs with Xray 25.3.6. It also uses an authenticated Xray client on the same
+listener and checks a fallback destination that is reachable only through the
+graph.
