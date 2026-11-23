@@ -74,6 +74,14 @@ type settings struct {
 	issues                                map[string]string
 }
 
+type networkLinkAdded struct{ link uint64 }
+
+func (n *settings) checkNetworkLink(link uint64) {
+	// The provider's link callback runs first and can already have queued
+	// a network. Requesting it again can close the handle we just received.
+	n.W.SendInboxLocked(pasta.InboxMessage{ReceiverNode: n.ID, Payload: networkLinkAdded{link}})
+}
+
 func (n *settings) OnSave(cfg configer.Config) error {
 	c := n.config
 	if n.pending != nil {
@@ -271,7 +279,7 @@ func (n *settings) block() formular.Block {
 		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{
 			formular.TextField("name", "Display name", ""),
 			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, ""),
-			flowField(""),
+			formular.TextField("flow", "VLESS flow", "", formular.AllowedValues("", visionFlow)),
 			formular.Button("generateUUID", "Generate UUID"),
 			formular.Button("exportShare", "Export share link"),
 		}}
@@ -290,7 +298,7 @@ func (n *settings) block() formular.Block {
 			formular.TextField("shareLabel", "Share label", c.shareLabel),
 			formular.Button("importShare", "Import share link"),
 			formular.Button("exportShare", "Export share link"),
-			flowField(c.flow),
+			formular.TextField("flow", "VLESS flow", c.flow, formular.AllowedValues("", visionFlow, visionUDP443)),
 			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", c.uuidSecret, n.issues["client"] != "", n.issues["client"]),
 		)
 	}
@@ -334,10 +342,6 @@ func (n *settings) block() formular.Block {
 		formular.ReadonlyWhen(condition)(&items[i])
 	}
 	return formular.Block{ID: "config", Order: 10, Generation: 1, Form: true, Items: items}
-}
-
-func flowField(value string) formular.Item {
-	return formular.TextField("flow", "VLESS flow", value, formular.AllowedValues("", visionFlow))
 }
 
 func streamFields(c config) []formular.Item {

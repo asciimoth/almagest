@@ -18,6 +18,8 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 )
 
+var errVisionUDP443 = errors.New("blocked UDP destination port 443 for Vision")
+
 func isUDP(network string) bool { return network == "udp" || network == "udp4" || network == "udp6" }
 
 func anyLocal(address string) bool {
@@ -31,6 +33,9 @@ func (n *clientNetwork) PacketDial(ctx context.Context, network, address string)
 	dst, err := parseDestination(network, address)
 	if err != nil {
 		return nil, err
+	}
+	if n.flow == visionFlow && dst.Port == 443 {
+		return nil, errVisionUDP443
 	}
 	return n.openPacket(ctx, network, dst)
 }
@@ -82,15 +87,26 @@ func (n *clientNetwork) openPacket(ctx context.Context, network string, dst M.So
 	}
 	c, err := n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
 		mux := n.packetEncoding == "xudp"
-		req := wire.Request{UUID: n.credential, Command: vmess.CommandUDP, Destination: dst}
+		command := byte(vmess.CommandUDP)
 		if mux {
-			req.Command = vmess.CommandMux
+			command = vmess.CommandMux
 		}
-		// Send only the request. The first datagram belongs to the caller.
-		if err := wire.WriteRequest(stream, req, nil); err != nil {
-			return nil, err
+		var carrier net.Conn
+		if usesVision(n.flow) {
+			v, err := n.openVision(stream, response, command, dst)
+			if err != nil {
+				return nil, err
+			}
+			carrier = withReadDeadline(v)
+		} else {
+			protocol := wire.NewConn(response, n.credential, command, dst, "")
+			// Send only the request. The first datagram belongs to the caller.
+			if _, err := protocol.Write(nil); err != nil {
+				return nil, err
+			}
+			carrier = protocol
 		}
-		return &packetSocket{Conn: stream, owner: n, bound: dst, network: network, mux: mux, response: response, reader: packetReader(response)}, nil
+		return &packetSocket{Conn: carrier, owner: n, bound: dst, network: network, mux: mux, reader: packetReader(carrier)}, nil
 	})
 	if err != nil {
 		n.packetCount.Add(-1)
@@ -111,7 +127,6 @@ type packetSocket struct {
 	bound           M.Socksaddr
 	network         string
 	mux             bool
-	response        *responseConn
 	reader          *bufio.Reader
 	readErr         error
 	readMu, writeMu sync.Mutex
@@ -176,6 +191,9 @@ func (p *packetSocket) WriteTo(data []byte, addr net.Addr) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if p.owner.flow == visionFlow && dst.Port == 443 {
+		return 0, errVisionUDP443
+	}
 	if p.bound.IsValid() && dst != p.bound {
 		return 0, gonnect.ErrUnsupported
 	}
@@ -188,8 +206,9 @@ func (p *packetSocket) WriteTo(data []byte, addr net.Addr) (int, error) {
 	}
 	n, err := writeFrame(p.Conn, p.mux, f)
 	if err != nil {
-		// Only an untouched frame can be sent again after a deadline.
-		if n != 0 || !isTimeout(err) {
+		// TLS records cannot be retried after a write timeout, even when
+		// the encoder reports zero payload bytes.
+		if n != 0 || !isTimeout(err) || p.owner.tls != nil || p.owner.reality != nil {
 			_ = p.Close()
 		} else if f.status == vmess.StatusNew {
 			p.first.Store(nil)
@@ -236,12 +255,6 @@ func isTimeout(err error) bool {
 }
 
 func (p *packetSocket) readDatagram(data []byte) (int, net.Addr, error) {
-	if p.response != nil {
-		if err := wire.ReadResponse(p.response); err != nil {
-			return 0, nil, err
-		}
-		p.response = nil
-	}
 	for {
 		f, err := readFrame(p.reader, p.mux)
 		if err != nil {

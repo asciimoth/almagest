@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -83,6 +84,12 @@ func TestServerStartsWithRestoredProxyRouter(t *testing.T) {
 		_ = c.Close()
 	}
 	// Force a router outage without removing the servers' proxy links.
+	address := addresses["Server 0"]
+	pending, err := e.DebugSystem.OutNetwork.Dial(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pending.Close() //nolint:errcheck
 	router := testkit.NodeIDByName(t, e.Engine, "main", "Router")
 	for _, slot := range []string{"slot 1", "slot 2"} {
 		port, ok := e.Engine.PortSnapshot("main", e.NodePort(router, "right", slot))
@@ -93,9 +100,23 @@ func TestServerStartsWithRestoredProxyRouter(t *testing.T) {
 	}
 	server := testkit.NodeIDByName(t, e.Engine, "main", "Server 0")
 	e.WaitNodeLabel(server, "waiting for proxy")
+	requireClosedConnection(t, pending)
+	testkit.Eventually(t, func() bool {
+		c, err := e.DebugSystem.OutNetwork.Dial(t.Context(), "tcp", address)
+		if err != nil {
+			return true
+		}
+		_ = c.Close()
+		return false
+	}, "listener closes while the proxy is unavailable")
 	backend := testkit.NodeIDByName(t, e.Engine, "main", "Backend")
 	e.MustAddTypedLinkByPortName(links.TypeNetwork, backend, "left", "Network", router, "right", "slot 1")
-	e.WaitNodeLabel(server, addresses["Server 0"])
+	e.WaitNodeLabel(server, address)
+	c, err := e.DebugSystem.OutNetwork.Dial(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal("server did not reopen its listener", err)
+	}
+	_ = c.Close()
 }
 
 func TestUserRevocationAndListenerLifecycle(t *testing.T) {
@@ -740,4 +761,104 @@ func TestStreamProfileReplacement(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRealityVisionXUDPReplacement(t *testing.T) {
+	secrets := e2etest.NewSecretsStorage()
+	secrets.SetSecret("peer", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets.SetSecret("key", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(key.Bytes())}, "server")
+	sys := e2etest.NewDebugSystem()
+	logs := logging.NewDebugLogFactory(128)
+	rc := receiverClass{&receiver{Receiver: networktest.NewReceiver(32)}}
+	engine, err := almagest.BuildEngine(t.Context(), nil, logs, sys, nil, nil, secrets, nil, []pasta.NodeClass{rc}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close() //nolint:errcheck
+	e := e2etest.NewNodeE2EFromEngine(t, engine, logs, sys, secrets)
+	backend, err := sys.OutNetwork.Listen(t.Context(), "tcp", "127.0.0.1:18890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewUnstartedServer(nil)
+	_ = site.Listener.Close()
+	site.Listener = backend
+	site.StartTLS()
+	defer site.Close()
+	target, err := sys.OutNetwork.ListenUDP(t.Context(), "udp4", "127.0.0.1:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close() //nolint:errcheck
+
+	carrier := e.AddNode("almagest/OutNetwork", "carrier")
+	server := e.AddNode(vless.NodeTypeVlessServer, "server")
+	client := e.AddNode(vless.NodeTypeVlessClient, "client")
+	sink := e.AddNode(rc.ClassName(), "sink")
+	address := "127.0.0.1:18891"
+	applyConfig(e, server, map[string]any{"address": address, "serverName": "relay.test", "security": "reality",
+		"privateKeySecret": "key", "realityTarget": backend.Addr().String(), "udpEnabled": true, "packetEncoding": "xudp",
+		"users": []formular.ArrayElementValue{{ID: "one", Template: "user", Values: map[string]any{"uuidSecret": "peer", "flow": wire.FlowVision}}}})
+	applyConfig(e, client, map[string]any{"address": address, "serverName": "relay.test", "security": "reality",
+		"publicKey": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), "udpEnabled": true,
+		"packetEncoding": "xudp", "uuidSecret": "peer", "flow": wire.FlowVision + "-udp443"})
+	linkProxy := func() uint64 {
+		return e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", server, "right", "proxy")
+	}
+	proxy := linkProxy()
+	e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", server, "right", "listen")
+	e.MustAddTypedLinkByPortName(links.TypeNetwork, client, "left", "Network", sink, "right", "Network")
+	e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", client, "right", "out")
+	// Use the first published output, as an application can dial immediately.
+	var out links.NetworkPayload
+	select {
+	case out = <-rc.receiver.Events:
+		if out.Network == nil {
+			t.Fatal("client published an empty initial output")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client did not publish its network")
+	}
+	connect := func() net.Conn {
+		t.Helper()
+		e.WaitNodeLabel(server, address)
+		conn, err := out.Network.Dial(t.Context(), "udp", target.LocalAddr().String())
+		if err != nil {
+			t.Fatal("dial packet target", err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		_ = target.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err = conn.Write([]byte("ping")); err != nil {
+			t.Fatal("write ping", err)
+		}
+		var data [16]byte
+		n, from, err := target.ReadFrom(data[:])
+		if err != nil || string(data[:n]) != "ping" {
+			t.Fatal("target did not receive ping", err)
+		}
+		if _, err = target.WriteTo([]byte("pong"), from); err != nil {
+			t.Fatal(err)
+		}
+		n, err = conn.Read(data[:])
+		if err != nil || string(data[:n]) != "pong" {
+			t.Fatal("client did not receive pong", err)
+		}
+		return conn
+	}
+	current := connect()
+	e.Engine.RemoveLink("main", proxy)
+	e.WaitNodeLabel(server, "waiting for proxy")
+	requireClosedConnection(t, current)
+	linkProxy()
+	current = connect()
+	secrets.DeleteSecret("peer")
+	if !engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "peer"}}}) {
+		t.Fatal("credential change was not delivered")
+	}
+	requireClosedConnection(t, current)
 }

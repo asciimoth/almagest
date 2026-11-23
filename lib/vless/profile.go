@@ -26,6 +26,11 @@ import (
 )
 
 const visionFlow = wire.FlowVision
+const visionUDP443 = visionFlow + "-udp443"
+
+func usesVision(flow string) bool {
+	return flow == visionFlow || flow == visionUDP443
+}
 
 var realityServerName = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.VerifyDNSLength(true))
 
@@ -70,8 +75,11 @@ func (c config) validateProfile() error {
 		return errors.New("unsupported VLESS flow: select flow on each server user")
 	}
 	checkFlow := func(flow string) error {
-		if flow != "" && (flow != visionFlow || !c.tlsEnabled || c.udpEnabled) {
-			return errors.New("unsupported VLESS flow: Vision requires built-in TLS and TCP only")
+		if flow != "" && (!usesVision(flow) || !c.tlsEnabled || c.server && flow == visionUDP443) {
+			return errors.New("unsupported VLESS flow for this endpoint or TLS mode")
+		}
+		if flow != "" && c.udpEnabled && c.packetEncoding != "xudp" {
+			return errors.New("select XUDP for UDP destinations with Vision")
 		}
 		return nil
 	}
@@ -84,8 +92,8 @@ func (c config) validateProfile() error {
 		}
 	}
 	if c.security == "reality" {
-		if c.udpEnabled {
-			return errors.New("REALITY requires TCP only")
+		if c.udpEnabled && c.packetEncoding != "xudp" {
+			return errors.New("REALITY requires XUDP for UDP destinations")
 		}
 		ascii, err := realityServerName.ToASCII(c.serverName)
 		if err != nil || len(ascii) != len(c.serverName) || !strings.EqualFold(ascii, c.serverName) || strings.HasSuffix(ascii, ".") || net.ParseIP(ascii) != nil {

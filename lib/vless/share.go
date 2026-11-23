@@ -147,9 +147,9 @@ func (p shareProfile) defaultHTTPHost(u *url.URL) string {
 	// full dial address for an IP target and only the host for a DNS target.
 	host := p.serverName
 	if host == "" {
-		host = u.Hostname()
+		host = unscopedHost(u.Hostname())
 		if p.stream.Network == "grpc" && net.ParseIP(host) != nil {
-			return u.Host
+			return net.JoinHostPort(host, u.Port())
 		}
 	}
 	if strings.Contains(host, ":") {
@@ -270,7 +270,8 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 				return "", errors.New("endpoint: invalid configured address")
 			}
 			replacement, _, _ := net.SplitHostPort(o.Endpoint)
-			if replacement != original {
+			original = unscopedHost(original)
+			if unscopedHost(replacement) != original {
 				p.serverName = original
 			}
 		}

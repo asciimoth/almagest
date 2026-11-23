@@ -106,7 +106,7 @@ func (n *serverNode) OnLinkAdd(link, port uint64, _, _ string) error {
 		n.proxyLink = link
 	}
 	if port == n.listen || port == n.proxy {
-		std.RequestLocked(n.W, n.ID, link)
+		n.checkNetworkLink(link)
 	}
 	return nil
 }
@@ -170,7 +170,9 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 	}
 	// A router can go down and back up while keeping the same wrapper.
 	// Reconcile its readiness even when the payload identity did not change.
-	if n.worker == nil {
+	if n.worker != nil && (!links.NetworkIsReady(n.listenNetwork) || !links.NetworkIsReady(n.proxyNetwork)) {
+		n.restart()
+	} else if n.worker == nil {
 		n.start()
 	} else {
 		n.updateLabel()
@@ -188,6 +190,11 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		return nil
 	}
 	switch msg := m.Payload.(type) {
+	case networkLinkAdded:
+		link := msg.link
+		if (link == n.listenLink && !links.NetworkIsReady(n.listenNetwork)) || (link == n.proxyLink && !links.NetworkIsReady(n.proxyNetwork)) {
+			std.RequestLocked(n.W, n.ID, link)
+		}
 	case serverStopped:
 		if msg.worker == n.stopping {
 			n.stopping = nil

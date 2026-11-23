@@ -78,7 +78,22 @@ func TestSecureProfileEditsAndRestore(t *testing.T) {
 				t.Fatal("loaded external TLS profile")
 			}
 			if _, err = cfg.withValues(map[string]any{"udpEnabled": true}, false); err == nil {
-				t.Fatal("enabled untested packet profile")
+				t.Fatal("enabled native UDP on a Vision profile")
+			}
+			cfg, err = cfg.withValues(map[string]any{"udpEnabled": true, "packetEncoding": "xudp"}, false)
+			if err != nil {
+				t.Fatal("rejected Vision with XUDP", err)
+			}
+			if server {
+				cfg.users[0].Flow = visionUDP443
+				if err = cfg.validateProfile(); err == nil {
+					t.Fatal("accepted client-only flow on a server row")
+				}
+			} else {
+				cfg.flow = visionUDP443
+				if err := cfg.validateProfile(); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -90,6 +105,30 @@ func TestVisionRejectsHiddenTLS(t *testing.T) {
 	defer b.Close() //nolint:errcheck
 	if _, err := newVisionStream(a, struct{ net.Conn }{tls.Client(a, &tls.Config{})}, uuid.Nil); err == nil {
 		t.Fatal("accepted hidden TLS connection")
+	}
+}
+
+func TestVisionUDP443RuntimeChange(t *testing.T) {
+	for _, udp := range []bool{false, true} {
+		c := defaults(false)
+		c.flow, c.udpEnabled, c.packetEncoding = visionFlow, udp, "xudp"
+		next, err := c.withValues(map[string]any{"flow": visionUDP443}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSame := !udp
+		if c.sameRuntime(next) != wantSame || next.sameRuntime(c) != wantSame {
+			t.Errorf("changing the UDP/443 policy with udpEnabled=%v: want sameRuntime=%v", udp, wantSame)
+		}
+		saved := configer.NewMemory(nil)
+		node := settings{config: next}
+		if err := node.OnSave(saved); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := readConfig(saved, false)
+		if err != nil || restored.flow != visionUDP443 || restored.udpEnabled != udp || restored.packetEncoding != "xudp" {
+			t.Fatalf("UDP/443 settings did not survive restore (udpEnabled=%v): %v", udp, err)
+		}
 	}
 }
 
@@ -111,7 +150,7 @@ func TestRealityServerName(t *testing.T) {
 }
 
 // Return a dialed client and its TLS peer after the VLESS request header.
-func visionClientPeer(t *testing.T) (net.Conn, *tls.Conn, uuid.UUID) {
+func visionClientPeer(t *testing.T, flow string) (net.Conn, *tls.Conn, uuid.UUID) {
 	t.Helper()
 	site := httptest.NewTLSServer(nil)
 	t.Cleanup(site.Close)
@@ -119,7 +158,7 @@ func visionClientPeer(t *testing.T) (net.Conn, *tls.Conn, uuid.UUID) {
 	t.Cleanup(func() { _ = raw.Close(); _ = peer.Close() })
 	id := uuid.Must(uuid.NewV4())
 	client := clientNetwork{
-		flow: visionFlow, credential: id,
+		flow: flow, credential: id,
 		tls:      site.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),
 		upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil }},
 	}
@@ -127,7 +166,10 @@ func visionClientPeer(t *testing.T) (net.Conn, *tls.Conn, uuid.UUID) {
 	secure := tls.Server(peer, site.TLS)
 	header := make(chan error, 1)
 	go func() {
-		_, err := wire.ReadRequest(secure)
+		req, err := wire.ReadRequest(secure)
+		if err == nil && req.Flow != visionFlow {
+			err = errors.New("incorrect Vision flow on the wire")
+		}
 		header <- err
 	}()
 	conn, err := client.Dial(t.Context(), "tcp", "echo.test:443")
@@ -162,7 +204,7 @@ func readFirstVisionFrame(t *testing.T, peer net.Conn, id uuid.UUID) (content, p
 }
 
 func TestVisionClearsFramePadding(t *testing.T) {
-	conn, peer, id := visionClientPeer(t)
+	conn, peer, id := visionClientPeer(t, visionUDP443)
 	// The first six bytes of an inner ClientHello select nonempty TLS padding.
 	prefix := []byte{22, 3, 1, 0, 100, 1}
 	done := make(chan error, 1)
@@ -177,7 +219,7 @@ func TestVisionClearsFramePadding(t *testing.T) {
 }
 
 func TestVisionRejectsWrongPeerWithoutReportingUUID(t *testing.T) {
-	conn, peer, id := visionClientPeer(t)
+	conn, peer, id := visionClientPeer(t, visionFlow)
 	wrong := id
 	wrong[15] ^= 1
 	go func() {
@@ -226,7 +268,7 @@ func TestVisionReaderSkipsPaddingOnlyContinueFrames(t *testing.T) {
 }
 
 func TestVisionInterruptedWriteCountsCompleteFrames(t *testing.T) {
-	conn, peer, id := visionClientPeer(t)
+	conn, peer, id := visionClientPeer(t, visionFlow)
 	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +297,7 @@ func TestVisionInterruptedWriteCountsCompleteFrames(t *testing.T) {
 }
 
 func TestVisionResumesPartialHeaderAfterDeadline(t *testing.T) {
-	conn, peer, id := visionClientPeer(t)
+	conn, peer, id := visionClientPeer(t, visionFlow)
 	first := make(chan error, 1)
 	go func() {
 		// Split the first Vision header after its UUID.

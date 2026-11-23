@@ -139,7 +139,7 @@ func checkHTTP2Upload(t *testing.T, c net.Conn) {
 }
 
 func TestHTTP2StreamLimit(t *testing.T) {
-	p := Profile{Network: "xhttp", Host: "relay.test", Path: "/relay", Mode: "stream-one"}
+	p := Profile{Network: "xhttp", Host: "relay.test:", Path: "/relay", Mode: "stream-one"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	lis, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
@@ -164,12 +164,13 @@ func TestHTTP2StreamLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cc.Close() //nolint:errcheck
-	request := func(want int) io.ReadCloser {
+	request := func(host string, want int) io.ReadCloser {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://relay.test/relay/", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		req.Host = host
 		resp, err := cc.RoundTrip(req)
 		if err != nil {
 			t.Fatal(err)
@@ -182,13 +183,13 @@ func TestHTTP2StreamLimit(t *testing.T) {
 	}
 	// Keep the first response open while issuing a second request on the
 	// same carrier. Reading EOF confirms the first handler released its slot.
-	first := request(http.StatusOK)
-	request(http.StatusServiceUnavailable)
+	first := request("relay.test", http.StatusOK)
+	request("relay.test", http.StatusServiceUnavailable)
 	close(release)
 	if _, err := io.Copy(io.Discard, first); err != nil {
 		t.Fatal(err)
 	}
-	request(http.StatusOK)
+	request("relay.test:", http.StatusOK)
 	cancel()
 	select {
 	case err := <-done:
@@ -217,6 +218,16 @@ func TestProfileValidation(t *testing.T) {
 	peer.Host = "XN--BCHER-KVA.test:443"
 	if p.Active() != peer.Active() {
 		t.Fatal("equivalent HTTP authorities would replace active streams")
+	}
+	for _, host := range []string{"relay.test", "[2001:db8::1]"} {
+		p.Host, peer.Host = host, host+":"
+		if err := peer.Validate(); err != nil || p.Active() != peer.Active() {
+			t.Errorf("empty port changed HTTP authority %q: %v", host, err)
+		}
+	}
+	p.Host = "2001:db8::1"
+	if p.Validate() == nil {
+		t.Error("accepted an unbracketed IPv6 HTTP authority")
 	}
 }
 

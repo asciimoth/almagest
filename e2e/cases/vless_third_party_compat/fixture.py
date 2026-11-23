@@ -79,12 +79,21 @@ def stream(server, mode, wrong_ca=False):
 stream_modes = ["builtin", "external", "bare", "vision", "reality", "reality-vision"]
 for profile in ("ws", "grpc", "xhttp", "encrypted"):
     stream_modes.extend((profile, profile + "-external"))
+packet_modes = [
+    "vision-xudp", "reality-xudp", "reality-vision-xudp",
+    "vision-udp443-xudp", "reality-vision-udp443-xudp",
+]
+stream_modes.extend(packet_modes)
 for index, mode in enumerate(stream_modes):
     base = 12000 + 10 * index + (10 if index >= 3 else 0)
     if index >= 6:
         base = 12300 + 10 * (index - 6)
+    packets = mode in packet_modes
+    if packets:
+        base = 12400 + 10 * packet_modes.index(mode)
     profile = mode.removesuffix("-external")
     flow = "xtls-rprx-vision" if "vision" in mode else ""
+    client_flow = flow + "-udp443" if "udp443" in mode else flow
     builtin = mode not in ("external", "bare") and not mode.endswith("-external")
     reality = {"security": "reality", "shortId": short_id} if mode.startswith("reality") else {}
     client_security = dict(reality, publicKey=peer_public, fingerprint="firefox120" if flow else "chrome120") if reality else {}
@@ -100,6 +109,9 @@ for index, mode in enumerate(stream_modes):
             fields["xhttpMode"] = "stream-one"
         client_security.update(fields)
         server_security.update(fields)
+    if packets:
+        client_security.update(udpEnabled=True, packetEncoding="xudp")
+        server_security.update(udpEnabled=True, packetEncoding="xudp")
     if profile == "encrypted":
         client_security["encryption"] = "mlkem768x25519plus.native.1rtt." + peer_encryption
         server_security.update(decryption="mlkem768x25519plus.native.0s", decryptionSecret="decrypt-key")
@@ -114,14 +126,18 @@ for index, mode in enumerate(stream_modes):
                  clientAlpn=alpn, serverAlpn=alpn)
         if role == "Client":
             node(name, "VlessClient", [f"out -> [{network}] Network"], address=f"127.0.0.1:{base+1}",
-                 tlsEnabled=builtin, serverName="vless.test", uuidSecret="peer", flow=flow, **client_security)
+                 tlsEnabled=builtin, serverName="vless.test", uuidSecret="peer", flow=client_flow, **client_security)
         else:
-            egress = "Profile egress" if flow or reality else "Backend"
+            egress = "Profile egress" if (flow or reality) and not packets else "Backend"
             node(name, "VlessServer", [f"listen -> [{network}] Network", f"proxy -> [{egress}] Network"],
                  address=f"127.0.0.1:{base}", tlsEnabled=builtin, **server_security,
                  users=[{"id": "test", "name": "Peer", "uuidSecret": "peer", "flow": flow}])
-    node("SOCKS " + mode, "LocalProxy", [f"proxy -> [{client}] Network"],
-         socksHost="127.0.0.1", socksPort=base+2, wsHost="", wsPort=0)
+    if packets:
+        node("SOCKS " + mode, "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{client}] Network"],
+             socksHost="127.0.0.1", socksPort=base+2, defaultListenHost="0.0.0.0", commands={"cmdUDPAssoc": True})
+    else:
+        node("SOCKS " + mode, "LocalProxy", [f"proxy -> [{client}] Network"],
+             socksHost="127.0.0.1", socksPort=base+2, wsHost="", wsPort=0)
     inbounds.append({"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
                      "settings": {"decryption": "none", "clients": [{"id": identity, "flow": flow}]},
                      "streamSettings": stream(True, mode)})
@@ -130,10 +146,12 @@ for index, mode in enumerate(stream_modes):
     for wrong in ([False, True] if mode == "builtin" else [False]):
         tag = "wrong-ca" if wrong else client
         inbounds.append({"tag": tag, "listen": "127.0.0.1", "port": base+(4 if wrong else 3),
-                         "protocol": "socks", "settings": {"auth": "noauth"}})
+                         "protocol": "socks", "settings": {"auth": "noauth", "udp": packets}})
         outbounds.append({"tag": tag, "protocol": "vless", "settings": {"vnext": [{
-            "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none", "flow": flow}]}]},
+            "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none", "flow": client_flow}]}]},
                           "streamSettings": stream(False, mode, wrong)})
+        if packets and not flow:
+            outbounds[-1]["mux"] = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1, "xudpProxyUDP443": "allow"}
         if profile == "encrypted":
             outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = "mlkem768x25519plus.native.1rtt." + graph_encryption
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
@@ -171,7 +189,10 @@ rules.append({"type": "field", "inboundTag": ["frontend"], "outboundTag": "front
 
 # Each peer sends UDP to a target reachable only through the server's proxy.
 # The reverse path has a separate target on the reference peer's network.
-for name, network, port in (("graph", "Backend", 18100), ("peer", "Transport", 18101)):
+for name, network, port in (
+    ("graph", "Backend", 18100), ("peer", "Transport", 18101),
+    ("graph443", "Backend", 443), ("graph2", "Backend", 18102),
+):
     node("UDP target " + name, "UDPPingServer", [f"Network -> [{network}] Network"],
          network="udp4", local_host="127.0.0.1", local_port=port)
 
@@ -216,7 +237,10 @@ for index, encoding in enumerate(("native", "xudp")):
 
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
-config["Secrets"]["reality-key"] = {"Value": graph_private, "Nodes": ["Server reality", "Server reality-vision"]}
+config["Secrets"]["reality-key"] = {
+    "Value": graph_private,
+    "Nodes": ["Server " + m for m in stream_modes if m.startswith("reality")],
+}
 config["Secrets"]["decrypt-key"] = {"Value": graph_decryption, "Nodes": ["Server encrypted", "Server encrypted-external"]}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
@@ -227,9 +251,15 @@ peer_config = {
     "inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": rules},
     "dns": {"hosts": {"target.xray.test": "127.0.0.1", "vless.test": "127.0.0.1"}, "servers": ["localhost"]},
 }
-for encrypted, name in ((False, "xray.json"), (True, "encryption.json")):
+
+
+def uses_new_peer(tag):
+    return "encrypted" in tag or any(tag.endswith(" " + mode) for mode in packet_modes)
+
+
+for newer, name in ((False, "xray.json"), (True, "encryption.json")):
     profile = dict(peer_config)
-    profile["inbounds"] = [i for i in inbounds if ("encrypted" in i["tag"]) == encrypted]
-    profile["outbounds"] = [o for o in outbounds if o["tag"] == "target" or ("encrypted" in o["tag"]) == encrypted]
-    profile["routing"] = {"rules": [r for r in rules if ("encrypted" in r["outboundTag"]) == encrypted]}
+    profile["inbounds"] = [i for i in inbounds if uses_new_peer(i["tag"]) == newer]
+    profile["outbounds"] = [o for o in outbounds if o["tag"] == "target" or uses_new_peer(o["tag"]) == newer]
+    profile["routing"] = {"rules": [r for r in rules if uses_new_peer(r["outboundTag"]) == newer]}
     Path(name).write_text(json.dumps(profile))

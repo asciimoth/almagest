@@ -1866,7 +1866,7 @@
           },
           "flow": {
             "label": "VLESS flow",
-            "help": "Leave empty for standard VLESS or select the flow from the server user row."
+            "help": "Leave empty for standard VLESS. Both Vision options require the Vision flow on the server user. Select xtls-rprx-vision-udp443 to allow UDP port 443."
           }
         }
       }

@@ -71,7 +71,7 @@ func (n *clientNode) OnLinkAdd(link, port uint64, _, _ string) error {
 		n.sendTo(link)
 	case n.out:
 		n.upstreamLink = link
-		std.RequestLocked(n.W, n.ID, link)
+		n.checkNetworkLink(link)
 	}
 	return nil
 }
@@ -112,6 +112,12 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 }
 
 func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
+	if msg, ok := m.Payload.(networkLinkAdded); ok {
+		if msg.link == n.upstreamLink && !links.NetworkIsReady(n.upstream) {
+			std.RequestLocked(n.W, n.ID, msg.link)
+		}
+		return nil
+	}
 	if msg, ok := m.Payload.(credentialSaved); ok {
 		n.finishSave(msg, n.rebuild)
 		return nil

@@ -16,14 +16,14 @@ const packetIdleTimeout = time.Minute
 const maxMuxAssociations = 16
 
 type packetRelay struct {
-	stream     net.Conn
-	proxy      gonnect.Network
-	mux        bool
-	cancel     context.CancelFunc
-	idle       *time.Timer
-	writeMu    sync.Mutex
-	sentHeader bool
-	sessions   map[uint16]*packetAssociation
+	stream       net.Conn
+	proxy        gonnect.Network
+	mux          bool
+	cancel       context.CancelFunc
+	idle         *time.Timer
+	writeMu      sync.Mutex
+	headerWriter net.Conn
+	sessions     map[uint16]*packetAssociation
 }
 
 type packetAssociation struct {
@@ -42,11 +42,11 @@ func (a *packetAssociation) close() {
 	a.idle.Stop()
 }
 
-func (s inbound) servePackets(parent context.Context, stream net.Conn, req *wire.Request) {
+func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, req *wire.Request) {
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
-		stream: stream, proxy: s.proxy, mux: req.Command == vmess.CommandMux,
+		headerWriter: headerWriter, stream: stream, proxy: s.proxy, mux: req.Command == vmess.CommandMux,
 		cancel: cancel, idle: time.AfterFunc(packetIdleTimeout, cancel),
 		sessions: make(map[uint16]*packetAssociation),
 	}
@@ -236,11 +236,11 @@ func (r *packetRelay) reply(f packetFrame) error {
 	if err := r.stream.SetWriteDeadline(time.Now().Add(packetIdleTimeout)); err != nil {
 		return err
 	}
-	if !r.sentHeader {
-		if _, err := r.stream.Write([]byte{wire.Version, 0}); err != nil {
+	if r.headerWriter != nil {
+		if _, err := r.headerWriter.Write([]byte{wire.Version, 0}); err != nil {
 			return err
 		}
-		r.sentHeader = true
+		r.headerWriter = nil
 	}
 	_, err := writeFrame(r.stream, r.mux, f)
 	return err

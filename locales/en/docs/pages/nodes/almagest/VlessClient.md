@@ -36,8 +36,13 @@ name, X25519 public key (unpadded base64url), and short ID. Select the
 `chrome120` or `firefox120` fingerprint. The public key verifies the server. The
 UUID secret authenticates the VLESS user.
 
-Keep **Built-in TLS** enabled and **Enable UDP** disabled for these profiles.
 The short ID accepts zero to eight bytes in hexadecimal.
+
+Keep **Built-in TLS** enabled for Vision and REALITY. To use UDP with either
+profile or with both together, enable UDP and select `xudp` on both nodes. The
+client flow `xtls-rprx-vision` blocks datagrams to destination port 443. Select
+`xtls-rprx-vision-udp443` to allow them. Both client flows use
+`xtls-rprx-vision` on the server user.
 
 To use external TLS, disable **Built-in TLS** and connect **out** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. With VLESS

@@ -61,6 +61,8 @@ func (p Profile) endpoint() (*url.URL, error) {
 	if err != nil || u.Host != host || u.Hostname() == "" || u.User != nil || strings.ContainsAny(host, "/?#@") {
 		return nil, errors.New("enter an HTTP host")
 	}
+	// net/http removes an empty port when it creates the client request.
+	u.Host = strings.TrimSuffix(host, ":")
 	u.Path = p.path()
 	return u, nil
 }

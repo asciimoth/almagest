@@ -62,7 +62,11 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if ctx.Err() != nil || !strings.EqualFold(r.Host, endpoint.Host) || r.URL.EscapedPath() != path {
+		host := r.Host
+		if endpoint.Port() == "" {
+			host = strings.TrimSuffix(host, ":")
+		}
+		if ctx.Err() != nil || !strings.EqualFold(host, endpoint.Host) || r.URL.EscapedPath() != path {
 			http.NotFound(w, r)
 			return
 		}

@@ -47,8 +47,12 @@ target** to a TLS 1.3 service reachable through **proxy**. The REALITY server
 opens a connection to this target for each handshake. Rotating the private key
 closes existing sessions.
 
-Keep **Built-in TLS** enabled and **Enable UDP** disabled for these profiles.
 The short ID accepts zero to eight bytes in hexadecimal.
+
+Keep **Built-in TLS** enabled for Vision and REALITY. To use UDP with either
+profile or with both together, enable UDP and select `xudp` on both nodes. Use
+the server user flow `xtls-rprx-vision` for both Vision client flows. The client
+controls whether it sends datagrams to UDP port 443.
 
 To terminate TLS elsewhere, disable **Built-in TLS** and connect **listen** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted private link

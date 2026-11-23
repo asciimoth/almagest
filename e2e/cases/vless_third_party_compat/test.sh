@@ -33,6 +33,9 @@ encryption_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
 sing_pid=$!
 start_daemon
+wait_socks_listener() {
+ retry "$ALMAGEST_E2E_TIMEOUT" "SOCKS listener on $1" nc -z 127.0.0.1 "$1" || fail "SOCKS listener unavailable on $1"
+}
 get_target() {
  curl --fail --silent --show-error --max-time 4 --noproxy '' --socks5-hostname "127.0.0.1:$1" "$2"
 }
@@ -52,7 +55,7 @@ for mode in builtin external bare vision reality reality-vision ws ws-external g
  xhttp) base=12340;; xhttp-external) base=12350;; encrypted) base=12360;; encrypted-external) base=12370;; esac
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
- wait_log_contains almagest/LocalProxy "socks listening on 127.0.0.1:$((base+2))" || fail "SOCKS $mode did not bind"
+ wait_socks_listener "$((base+2))"
  [[ "$(get_target "$((base+3))" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
  [[ "$(get_target "$((base+2))" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
  if ((base >= 12300)); then
@@ -77,7 +80,7 @@ done
 for fault in flow publicKey shortId; do
  case "$fault" in flow) port=12200;; publicKey) port=12202;; shortId) port=12204;; esac
  wait_node_label "$(node_id_by_name "Invalid $fault")" "127.0.0.1:12061" || fail "invalid $fault client unavailable"
- wait_log_contains almagest/LocalProxy "socks listening on 127.0.0.1:$port" || fail "missing rejection fixture on $port"
+ wait_socks_listener "$port"
  expect_rejection "$port" http://target.xray.test:18091/
  expect_rejection "$((port+1))" http://target.almagest.test:18090/
 done
@@ -108,6 +111,18 @@ PYTHON
  cli graph click-menu-button --name "Ping $encoding" --block config --button send >/dev/null
  wait_node_label "$(node_id_by_name "Ping $encoding")" ok || fail "Almagest $encoding client"
 done
-wait_log_contains almagest/SocksServer 'socks listening on 127.0.0.1:12113' || fail 'XUDP association listener did not bind'
-python3 xudp_association.py
+wait_socks_listener 12113
+python3 xudp_association.py 12113 peer skip443
+base=12400
+for profile in vision-xudp reality-xudp reality-vision-xudp vision-udp443-xudp reality-vision-udp443-xudp; do
+ log "checking $profile with Xray 26.3.27"
+ wait_node_label "$(node_id_by_name "Server $profile")" "127.0.0.1:$base" || fail "server $profile did not bind"
+ wait_node_label "$(node_id_by_name "Client $profile")" "127.0.0.1:$((base+1))" || fail "client $profile unavailable"
+ wait_socks_listener "$((base+2))"
+ policy=allow443
+ if [[ $profile == *vision* && $profile != *udp443* ]]; then policy=block443; fi
+ python3 xudp_association.py "$((base+2))" peer "$policy"
+ python3 xudp_association.py "$((base+3))" graph "$policy"
+ base=$((base+10))
+done
 log 'case passed'

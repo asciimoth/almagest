@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/asciimoth/almagest/lib/nodekit"
 )
 
 const shareBase = "vless://00112233-4455-4677-8899-aabbccddeeff@[2001:db8::1]:8443?"
@@ -15,6 +17,7 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=grpc&authority=grpc.example&serviceName=Graph&mode=gun",
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
 		"type=tcp&security=tls&flow=xtls-rprx-vision",
+		"type=tcp&security=tls&flow=xtls-rprx-vision-udp443",
 		"type=tcp&security=reality&fp=hellochrome_120&sni=s.example&sid=07&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 		"encryption=" + encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 	} {
@@ -35,7 +38,7 @@ func TestShareProfileRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			next, err := parseShare(link)
-			if err != nil || !next.sameRuntime(p.config) || next.id != p.id || next.shareLabel != p.shareLabel {
+			if err != nil || !next.sameRuntime(p.config) || next.flow != p.flow || next.id != p.id || next.shareLabel != p.shareLabel {
 				t.Fatal("profile changed on export", err)
 			}
 		})
@@ -141,6 +144,39 @@ func TestShareEndpointOverridePreservesTLSIdentity(t *testing.T) {
 	imported, err := parseShare(link)
 	if err != nil || imported.address != "forwarder.example:9443" || imported.serverName != "2001:db8::1" {
 		t.Fatalf("endpoint = %q, server name = %q, err = %v", imported.address, imported.serverName, err)
+	}
+}
+
+func TestScopedIPv6EndpointIdentity(t *testing.T) {
+	const endpoint = "[fe80::1%eth0]:8443"
+	for _, tc := range []struct{ query, authority string }{
+		{"type=tcp", ""},
+		{"type=ws", "[fe80::1]"},
+		{"type=xhttp&mode=stream-one", "[fe80::1]"},
+		{"type=grpc&serviceName=Graph", "[fe80::1]:8443"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			link := strings.Replace(shareBase, "[2001:db8::1]", "[fe80::1%25eth0]", 1)
+			p, err := parseShare(link + tc.query + "&security=tls")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, _, err := p.tlsSettings(&nodekit.Base{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.address != endpoint || cfg.ServerName != "fe80::1" || p.stream.Host != tc.authority {
+				t.Fatalf("dial address = %q, certificate name = %q, HTTP authority = %q", p.address, cfg.ServerName, p.stream.Host)
+			}
+			exported, err := p.export(ShareOptions{Endpoint: "forwarder.example:9443"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			forwarded, err := parseShare(exported)
+			if err != nil || forwarded.serverName != cfg.ServerName || forwarded.stream.Host != tc.authority {
+				t.Fatalf("exported certificate name = %q, HTTP authority = %q, err = %v", forwarded.serverName, forwarded.stream.Host, err)
+			}
+		})
 	}
 }
 

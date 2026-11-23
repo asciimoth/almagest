@@ -18,6 +18,7 @@ import (
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
 	"github.com/sagernet/sing/common/bufio/deadline"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 const handshakeTimeout = 10 * time.Second
@@ -50,13 +51,9 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 		return nil, err
 	}
 	return n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
-		if n.flow == visionFlow {
-			protocol := wire.NewConn(response, n.credential, vmess.CommandTCP, dst, visionFlow)
-			v, err := newVisionStream(protocol, stream, n.credential)
+		if usesVision(n.flow) {
+			v, err := n.openVision(stream, response, vmess.CommandTCP, dst)
 			if err != nil {
-				return nil, err
-			}
-			if _, err = protocol.Write(nil); err != nil {
 				return nil, err
 			}
 			return &tcpStream{Conn: withReadDeadline(v), transport: v}, nil
@@ -67,6 +64,16 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 		}
 		return &tcpStream{Conn: conn, transport: stream}, nil
 	})
+}
+
+func (n *clientNetwork) openVision(stream net.Conn, response *responseConn, command byte, dst M.Socksaddr) (*visionStream, error) {
+	protocol := wire.NewConn(response, n.credential, command, dst, visionFlow)
+	v, err := newVisionStream(protocol, stream, n.credential)
+	if err != nil {
+		return nil, err
+	}
+	_, err = protocol.Write(nil)
+	return v, err
 }
 
 func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *responseConn) (net.Conn, error)) (net.Conn, error) {
@@ -309,31 +316,31 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 		req.Destination = req.Destination.Unwrap()
 	}
-	payload := conn
 	switch req.Command {
 	case vmess.CommandTCP:
-		if flow == visionFlow {
-			payload, err = newVisionStream(conn, conn, req.UUID)
-			if err != nil {
-				return
-			}
-		}
-	case vmess.CommandUDP, vmess.CommandMux:
-		if flow != "" || !s.udpEnabled {
+	case vmess.CommandUDP:
+		if !s.udpEnabled || s.packetEncoding != "native" || flow != "" {
 			return
 		}
-		if req.Command == vmess.CommandUDP && s.packetEncoding != "native" {
+	case vmess.CommandMux:
+		if !s.udpEnabled || s.packetEncoding != "xudp" {
 			return
 		}
-		if req.Command == vmess.CommandMux && s.packetEncoding != "xudp" {
+	default:
+		return
+	}
+	payload := conn
+	if flow == visionFlow {
+		payload, err = newVisionStream(conn, conn, req.UUID)
+		if err != nil {
 			return
 		}
+	}
+	if req.Command != vmess.CommandTCP {
 		if expire() {
 			cancel()
-			s.servePackets(ctx, conn, req)
+			s.servePackets(ctx, conn, payload, req)
 		}
-		return
-	default:
 		return
 	}
 	target, err := s.proxy.Dial(handshake, "tcp", req.Destination.String())

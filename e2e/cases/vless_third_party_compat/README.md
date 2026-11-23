@@ -34,6 +34,22 @@ A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The
 test sends replies in reverse order and checks each source address.
 
+The secure XUDP fixtures use Xray 26.3.27 as both client and server over raw
+TCP. Each Almagest node uses built-in security, `udpEnabled: true`, and
+`packetEncoding: xudp`. Each Vision server user has flow `xtls-rprx-vision`.
+
+| Fixture                      | Built-in security | Client flow               | UDP port 443 |
+| ---------------------------- | ----------------- | ------------------------- | ------------ |
+| `vision-xudp`                | TLS               | `xtls-rprx-vision`        | blocked      |
+| `reality-xudp`               | REALITY           | empty                     | allowed      |
+| `reality-vision-xudp`        | REALITY           | `xtls-rprx-vision`        | blocked      |
+| `vision-udp443-xudp`         | TLS               | `xtls-rprx-vision-udp443` | allowed      |
+| `reality-vision-udp443-xudp` | REALITY           | `xtls-rprx-vision-udp443` | allowed      |
+
+The Xray client sends packets to targets on the graph's MockNetwork. The
+Almagest client checks reply addresses from two sockets on the Xray side. The
+REALITY fixture with empty flow sets Xray's `xudpProxyUDP443` to `allow`.
+
 The HTTP transport fixtures run with Xray 25.3.6 in both roles. Each row has a
 built-in TLS case and an `-external` case with a graph TLS wrapper. The HTTP
 authority is `vless.test`. All use empty flow and TCP destinations.

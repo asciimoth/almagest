@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -38,7 +39,7 @@ func (c config) sameRuntime(next config) bool {
 	if c.stream.Active() != next.stream.Active() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
 		return false
 	}
-	if c.flow != next.flow || c.security != next.security {
+	if c.security != next.security || c.runtimeFlow() != next.runtimeFlow() {
 		return false
 	}
 	if c.security == "reality" {
@@ -66,6 +67,13 @@ func (c config) sameRuntime(next config) bool {
 		return false
 	}
 	return maps.Equal(c.userSelectors(), next.userSelectors())
+}
+
+func (c config) runtimeFlow() string {
+	if !c.udpEnabled && c.flow == visionUDP443 {
+		return visionFlow
+	}
+	return c.flow
 }
 
 func (c config) userSelectors() map[[2]string]int {
@@ -292,6 +300,14 @@ func validateAddress(address string, listen bool) error {
 	return nil
 }
 
+// Only the dial address needs the local IPv6 zone. TLS and HTTP use the address alone.
+func unscopedHost(host string) string {
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Zone() != "" {
+		return ip.WithZone("").String()
+	}
+	return host
+}
+
 func (c config) validate() error {
 	if err := validateAddress(c.address, c.server); err != nil {
 		return err
@@ -386,13 +402,14 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	peer := c.serverName
 	if peer == "" {
 		peer, _, _ = net.SplitHostPort(c.address)
+		peer = unscopedHost(peer)
 	}
 	result, err := nodekit.ResolveTLSClientConfigForServer(base, c.tlsConfig, peer)
 	if err != nil {
 		return nil, result.EffectiveName, err
 	}
 	cfg := result.Config
-	if c.flow == visionFlow {
+	if usesVision(c.flow) {
 		if cfg.MinVersion > tls.VersionTLS13 || (cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS13) {
 			return nil, result.EffectiveName, errors.New("the TLS policy must permit TLS 1.3 for Vision")
 		}

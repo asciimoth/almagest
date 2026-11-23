@@ -3,9 +3,12 @@ package vless
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"testing"
@@ -664,6 +667,93 @@ func TestPacketPartialWriteClosesCarrier(t *testing.T) {
 			_ = peer.SetReadDeadline(time.Now().Add(time.Second))
 			if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 				t.Fatalf("carrier after partial frame = %v", err)
+			}
+		})
+	}
+}
+
+func TestVisionUDP443BeforeDial(t *testing.T) {
+	n := clientNetwork{flow: visionFlow, udpEnabled: true, packetEncoding: "xudp"}
+	for _, address := range []string{"target.test:443", "192.0.2.1:443", "[2001:db8::1]:443"} {
+		if _, err := n.PacketDial(t.Context(), "udp", address); !errors.Is(err, errVisionUDP443) {
+			t.Fatalf("dial %s: %v", address, err)
+		}
+	}
+}
+
+func TestVisionXUDPDatagramAfterBlockedWrite(t *testing.T) {
+	site := httptest.NewTLSServer(nil)
+	defer site.Close()
+	proxy := gonnect.NewLoopbackNetwork()
+	defer proxy.Close() //nolint:errcheck
+	target := targetSocket(t, proxy, "udp4", "127.0.0.1:5353")
+	client, _, peer := packetPipe(t, "xudp")
+	client.credential = uuid.Must(uuid.NewV4())
+	client.flow = visionFlow
+	client.tls = site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	client.tls.ServerName = "example.com"
+	server := inbound{tls: site.TLS, users: map[uuid.UUID]string{client.credential: visionFlow},
+		proxy: proxy, udpEnabled: true, packetEncoding: "xudp"}
+	go server.serve(t.Context(), peer, handshakeTimeout)
+	c, err := client.ListenPacket(t.Context(), "udp4", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+
+	// Reject port 443 before and after the first allowed destination. A
+	// datagram that spans several Vision frames must still arrive in one read.
+	blocked := M.ParseSocksaddr("127.0.0.1:443")
+	buf := make([]byte, 32<<10)
+	for _, payload := range [][]byte{bytes.Repeat([]byte("large"), 5000), []byte("next")} {
+		if n, err := c.WriteTo([]byte("blocked"), blocked); n != 0 || !errors.Is(err, errVisionUDP443) {
+			t.Fatalf("write to UDP/443 = %d, %v", n, err)
+		}
+		if n, err := c.WriteTo(payload, target.LocalAddr()); err != nil || n != len(payload) {
+			t.Fatalf("write to target = %d, %v", n, err)
+		}
+		n, from, err := target.ReadFrom(buf)
+		if err != nil || !bytes.Equal(buf[:n], payload) {
+			t.Fatalf("target received %d bytes, want %d: %v", n, len(payload), err)
+		}
+		if _, err := target.WriteTo(payload, from); err != nil {
+			t.Fatal(err)
+		}
+		n, from, err = c.ReadFrom(buf)
+		if err != nil || from.String() != target.LocalAddr().String() || !bytes.Equal(buf[:n], payload) {
+			t.Fatalf("reply = %d bytes from %v, want %d from %v: %v", n, from, len(payload), target.LocalAddr(), err)
+		}
+	}
+}
+
+func TestSecurePacketWriteTimeoutReleasesSlot(t *testing.T) {
+	site := httptest.NewTLSServer(nil)
+	defer site.Close()
+	for _, flow := range []string{"", visionFlow} {
+		t.Run("flow="+flow, func(t *testing.T) {
+			client, _, peer := packetPipe(t, "xudp")
+			client.flow = flow
+			client.tls = site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			client.tls.ServerName = "example.com"
+			secure := tls.Server(peer, site.TLS)
+			go func() {
+				_, _ = wire.ReadRequest(secure)
+				_, _ = io.Copy(io.Discard, secure)
+			}()
+			socket, err := client.ListenPacket(t.Context(), "udp", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer socket.Close() //nolint:errcheck
+			if err := socket.SetWriteDeadline(time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := socket.WriteTo([]byte("packet"), M.ParseSocksaddr("target.test:53")); n != 0 || !isTimeout(err) {
+				t.Fatalf("expired write = %d, %v", n, err)
+			}
+			if got := client.packetCount.Load(); got != 0 {
+				t.Fatalf("failed TLS carrier still holds %d packet slots", got)
 			}
 		})
 	}
