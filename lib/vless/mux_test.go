@@ -24,17 +24,22 @@ func TestTCPMuxConfig(t *testing.T) {
 			t.Fatal("enabled by default")
 		}
 		for _, values := range []map[string]any{
-			{"muxProtocol": ""}, {"muxProtocol": "smux"}, {"muxProtocol": "h2mux"}, {"muxMaxStreams": 0}, {"muxMaxConnections": 257},
+			{"muxProtocol": ""}, {"muxProtocol": "invalid"}, {"muxPadding": "invalid"}, {"muxMaxStreams": 0}, {"muxMaxConnections": 257},
 			{"muxProtocol": "yamux", "flow": visionFlow}, {"muxProtocol": "xray", "network": "ws"},
 		} {
 			if _, err := c.withValues(values, true); err == nil {
 				t.Fatalf("accepted %v", values)
 			}
 		}
-		for _, protocol := range []string{streammux.Xray, streammux.Yamux} {
-			next, err := c.withValues(map[string]any{"muxProtocol": protocol, "muxMaxStreams": 3, "muxMaxConnections": 2}, false)
+		for _, protocol := range []string{streammux.Xray, streammux.Yamux, streammux.Smux, streammux.H2mux} {
+			next, err := c.withValues(map[string]any{"muxProtocol": protocol, "muxPadding": protocol != streammux.Xray, "muxMaxStreams": 3, "muxMaxConnections": 2}, false)
 			if err != nil || c.sameRuntime(next) {
 				t.Fatalf("enable %s: %v", protocol, err)
+			}
+			changed := next
+			changed.mux.Padding = !changed.mux.Padding
+			if next.sameRuntime(changed) == next.mux.Sing() {
+				t.Fatalf("incorrect runtime comparison for %s padding", protocol)
 			}
 			if uri, err := (shareProfile{config: next}).export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "muxProtocol") || uri != "" {
 				t.Fatalf("exported %s without its mux settings: %v", protocol, err)

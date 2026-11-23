@@ -16,7 +16,7 @@ func (n *clientNetwork) openMux(ctx context.Context) (net.Conn, error) {
 	return n.open(ctx, func(_ net.Conn, response *responseConn) (net.Conn, error) {
 		command := byte(vmess.CommandMux)
 		var dst M.Socksaddr
-		if n.mux.Protocol == streammux.Yamux {
+		if n.mux.Sing() {
 			command = vmess.CommandTCP
 			dst = M.ParseSocksaddr(streammux.SingEndpoint)
 		}

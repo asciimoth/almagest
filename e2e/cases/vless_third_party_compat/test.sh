@@ -209,7 +209,15 @@ for profile in vision-xudp reality-xudp reality-vision-xudp vision-udp443-xudp r
  python3 xudp_association.py "$((base+3))" graph "$policy"
  base=$((base+10))
 done
-for base in 14000 14010 14020 14030; do
+# A missing VLESS listener would also make the SOCKS request fail.
+wait_node_label "$(node_id_by_name 'Server mux-smux-reject-unpadded')" '127.0.0.1:14090' || fail 'padding-required listener unavailable'
+wait_node_label "$(node_id_by_name 'Client mux-smux-reject-unpadded')" '127.0.0.1:14091' || fail 'unpadded client unavailable'
+retry "$ALMAGEST_E2E_TIMEOUT" 'sing-box padding-required listener' nc -z 127.0.0.1 14091
+for port in 14092 14093; do
+ wait_socks_listener "$port"
+ expect_rejection "$port" http://127.0.0.1:18091/
+done
+for base in 14000 14010 14020 14030 14040 14050 14060 14070 14080; do
  log "checking TCP mux fixture on $base"
  for port in "$((base+2))" "$((base+3))"; do
    wait_socks_listener "$port"

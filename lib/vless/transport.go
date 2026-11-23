@@ -471,7 +471,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 	}
 	if req.Command == vmess.CommandTCP && req.Destination.String() == streammux.SingEndpoint {
-		if user.Reverse == "" && s.mux.Protocol == streammux.Yamux && finishHandshake() {
+		if user.Reverse == "" && s.mux.Sing() && finishHandshake() {
 			s.serveMux(ctx, conn)
 		}
 		return

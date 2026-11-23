@@ -13,10 +13,13 @@ import (
 
 	yamux "github.com/libp2p/go-yamux/v5"
 	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/smux"
 )
 
 const (
 	Xray         = "xray"
+	H2mux        = "h2mux"
+	Smux         = "smux"
 	Yamux        = "yamux"
 	SingEndpoint = "sp.mux.sing-box.arpa:444"
 	idleTimeout  = time.Minute
@@ -25,14 +28,17 @@ const (
 
 type Config struct {
 	Protocol             string
+	Padding              bool
 	Connections, Streams int
 }
 
 func (c Config) Enabled() bool { return c.Protocol != "" && c.Protocol != "none" }
 
+func (c Config) Sing() bool { return c.Protocol == Yamux || c.Protocol == Smux || c.Protocol == H2mux }
+
 func (c Config) Validate() error {
-	if c.Protocol != "none" && c.Protocol != Xray && c.Protocol != Yamux {
-		return errors.New("select none, xray, or yamux for muxProtocol")
+	if c.Protocol != "none" && c.Protocol != Xray && !c.Sing() {
+		return errors.New("select none, xray, h2mux, smux, or yamux for muxProtocol")
 	}
 	if c.Connections < 1 || c.Connections > 256 || c.Streams < 1 || c.Streams > 64 {
 		return errors.New("mux limits must be 1–256 connections and 1–64 streams per connection")
@@ -58,28 +64,15 @@ func (c Config) start(conn net.Conn, server bool) (session, error) {
 	if c.Protocol == Xray {
 		return (&xraySession{server: server}).start(conn, wireLimit), nil
 	}
-	if c.Protocol != Yamux {
-		return nil, errors.New("unsupported mux protocol")
-	}
-	// sing-mux version 0, protocol 1. Version 1 adds a padding flag.
-	if server {
-		var h [2]byte
-		if _, err := io.ReadFull(conn, h[:]); err != nil {
-			return nil, err
-		}
-		if h[0] > 1 || h[1] != 1 {
-			return nil, errors.New("unsupported sing mux protocol")
-		}
-		if h[0] == 1 {
-			if _, err := io.ReadFull(conn, h[:1]); err != nil {
-				return nil, err
-			}
-			if h[0] != 0 {
-				return nil, errors.New("unsupported sing mux padding")
-			}
-		}
-	} else if _, err := conn.Write([]byte{0, 1}); err != nil {
+	conn, err := c.singCarrier(conn, server)
+	if err != nil {
 		return nil, err
+	}
+	if c.Protocol == H2mux {
+		return newH2Session(conn, server, wireLimit)
+	}
+	if c.Protocol == Smux {
+		return newSmuxSession(conn, server)
 	}
 	cfg := yamux.DefaultConfig()
 	cfg.LogOutput = io.Discard
@@ -109,10 +102,14 @@ func (s *singSession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, erro
 	if err != nil {
 		return nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = c.Reset() })
+	return openSing(ctx, dst, c, c.Reset)
+}
+
+func openSing(ctx context.Context, dst M.Socksaddr, c net.Conn, reset func() error) (net.Conn, error) {
+	stop := context.AfterFunc(ctx, func() { _ = reset() })
 	var header bytes.Buffer
 	header.Write([]byte{0, 0}) // TCP flags
-	err = M.SocksaddrSerializer.WriteAddrPort(&header, dst)
+	err := M.SocksaddrSerializer.WriteAddrPort(&header, dst)
 	if err == nil {
 		_, err = c.Write(header.Bytes())
 	}
@@ -120,15 +117,15 @@ func (s *singSession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, erro
 		err = ctx.Err()
 	}
 	if err != nil {
-		_ = c.Reset()
+		_ = reset()
 		return nil, err
 	}
-	return &singStream{Stream: c}, nil
+	return &singStream{Conn: c}, nil
 }
 
 // A peer may wait for application data before it sends the stream status.
 type singStream struct {
-	*yamux.Stream
+	net.Conn
 	readMu  sync.Mutex
 	writeMu sync.Mutex
 	ready   bool
@@ -146,7 +143,7 @@ func (c *singStream) Read(p []byte) (int, error) {
 			return 0, c.err
 		}
 		var status [1]byte
-		if _, err := io.ReadFull(c.Stream, status[:]); err != nil {
+		if _, err := io.ReadFull(c.Conn, status[:]); err != nil {
 			return 0, streamError(err)
 		}
 		if status[0] != 0 {
@@ -155,7 +152,7 @@ func (c *singStream) Read(p []byte) (int, error) {
 		}
 		c.ready = true
 	}
-	n, err := c.Stream.Read(p)
+	n, err := c.Conn.Read(p)
 	return n, streamError(err)
 }
 
@@ -164,13 +161,26 @@ func (c *singStream) Write(p []byte) (int, error) {
 	// Serialize writers so two frames cannot consume the same credit.
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	n, err := c.Stream.Write(p)
+	n, err := c.Conn.Write(p)
 	return n, streamError(err)
 }
 
 func streamError(err error) error {
-	if errors.Is(err, yamux.ErrTimeout) {
+	if errors.Is(err, yamux.ErrTimeout) || errors.Is(err, smux.ErrTimeout) {
 		return os.ErrDeadlineExceeded
 	}
 	return err
+}
+
+func (c *singStream) CloseWrite() error {
+	if w, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return w.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+func (c *singStream) CloseRead() error {
+	if r, ok := c.Conn.(interface{ CloseRead() error }); ok {
+		return r.CloseRead()
+	}
+	return errors.ErrUnsupported
 }

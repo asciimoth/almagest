@@ -27,7 +27,9 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/quic-go/quic-go v0.60.0
 	github.com/sagernet/sing v0.7.8-0.20250909124511-ab3827767cea
+	github.com/sagernet/sing-mux v0.3.3
 	github.com/sagernet/sing-vmess v0.2.9-0.20260929152519-9b95ab8c9478
+	github.com/sagernet/smux v1.5.34-mod.1
 	github.com/shadowsocks/go-shadowsocks2 v0.1.5
 	gitlab.com/yawning/edwards25519-extra v0.0.0-20231005122941-2149dcafc266
 	golang.getoutline.org/sdk v0.0.23
@@ -51,6 +53,7 @@ require (
 	github.com/bits-and-blooms/bitset v1.26.0 // indirect
 	github.com/bits-and-blooms/bloom/v3 v3.7.1 // indirect
 	github.com/google/btree v1.1.3 // indirect
+	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/hjson/hjson-go/v4 v4.6.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/libp2p/go-buffer-pool v0.0.2 // indirect

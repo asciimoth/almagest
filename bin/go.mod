@@ -39,6 +39,7 @@ require (
 	github.com/bits-and-blooms/bloom/v3 v3.7.1 // indirect
 	github.com/dchest/siphash v1.2.3 // indirect
 	github.com/gofrs/uuid/v5 v5.4.0 // indirect
+	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/hjson/hjson-go/v4 v4.6.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/libp2p/go-buffer-pool v0.0.2 // indirect
@@ -58,7 +59,9 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.60.0 // indirect
 	github.com/sagernet/sing v0.7.8-0.20250909124511-ab3827767cea // indirect
+	github.com/sagernet/sing-mux v0.3.3 // indirect
 	github.com/sagernet/sing-vmess v0.2.9-0.20260929152519-9b95ab8c9478 // indirect
+	github.com/sagernet/smux v1.5.34-mod.1 // indirect
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/shadowsocks/go-shadowsocks2 v0.1.5 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect

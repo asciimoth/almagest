@@ -56,7 +56,9 @@ func (c config) sameRuntime(next config) bool {
 	if !maps.Equal(newFallbackTable(c.fallbacks), newFallbackTable(next.fallbacks)) {
 		return false
 	}
-	if c.mux.Protocol != next.mux.Protocol || (c.mux.Enabled() && c.mux != next.mux) {
+	if c.mux.Protocol != next.mux.Protocol ||
+		(c.mux.Enabled() && (c.mux.Connections != next.mux.Connections || c.mux.Streams != next.mux.Streams)) ||
+		(c.mux.Sing() && c.mux.Padding != next.mux.Padding) {
 		return false
 	}
 	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
@@ -300,6 +302,13 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		c.tlsConfig = ""
 	}
 	c.alpn = nodekit.NormalizeListText(c.alpn)
+	if raw, ok := values["muxPadding"]; ok {
+		v, valid := formular.BoolValue(raw)
+		if !valid {
+			return c, errors.New("invalid muxPadding")
+		}
+		c.mux.Padding = v
+	}
 	if raw, ok := values["reverseEnabled"]; ok {
 		v, ok := formular.BoolValue(raw)
 		if !ok {
@@ -432,6 +441,7 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 
 func (c config) values() map[string]any {
 	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "packetEncoding": c.packetEncoding, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
+	v["muxPadding"] = c.mux.Padding
 	v["muxProtocol"], v["muxMaxConnections"], v["muxMaxStreams"] = c.mux.Protocol, c.mux.Connections, c.mux.Streams
 	v["network"] = c.stream.Network
 	v["host"] = c.stream.Host

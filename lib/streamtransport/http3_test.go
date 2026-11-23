@@ -207,7 +207,10 @@ func TestHTTP3Limits(t *testing.T) {
 		close(release)
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("server shutdown: %v", err)
+			}
 		case <-time.After(3 * time.Second):
 			t.Error("server kept running after cancellation")
 		}

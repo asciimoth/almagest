@@ -19,9 +19,9 @@ import (
 )
 
 func TestMuxStreamLifecycle(t *testing.T) {
-	for _, protocol := range []string{Xray, Yamux} {
+	for _, protocol := range []string{Xray, Yamux, H2mux, Smux} {
 		t.Run(protocol, func(t *testing.T) {
-			cfg := Config{Protocol: protocol, Connections: 1, Streams: 2}
+			cfg := Config{Protocol: protocol, Connections: 1, Streams: 2, Padding: protocol != Xray}
 			type target struct {
 				net.Conn
 				dst string
@@ -35,7 +35,9 @@ func TestMuxStreamLifecycle(t *testing.T) {
 				raw <- a
 				go func() {
 					defer b.Close() //nolint:errcheck
-					cfg.Serve(t.Context(), b, func(_ context.Context, _, dst string) (net.Conn, error) {
+					server := cfg
+					server.Padding = false // Optional padding must follow the client preface.
+					server.Serve(t.Context(), b, func(_ context.Context, _, dst string) (net.Conn, error) {
 						x, y := net.Pipe()
 						targets <- target{y, dst}
 						return x, nil
@@ -78,7 +80,7 @@ func TestMuxStreamLifecycle(t *testing.T) {
 			// Leave the first destination unread while the second stream transfers data.
 			blocked := make(chan error, 1)
 			go func() {
-				_, err := io.CopyN(a, bytes.NewReader(make([]byte, 4<<20)), 4<<20)
+				_, err := io.CopyN(a, bytes.NewReader(make([]byte, 12<<20)), 12<<20)
 				blocked <- err
 			}()
 			data := []byte("independent response")
@@ -97,6 +99,10 @@ func TestMuxStreamLifecycle(t *testing.T) {
 				}
 			case <-time.After(time.Second):
 				t.Fatal("blocked writer survived close")
+			}
+			go func() { _, _ = second.Write([]byte("still open")) }()
+			if _, err := io.ReadFull(b, buf[:10]); err != nil || string(buf[:10]) != "still open" {
+				t.Fatalf("surviving stream: %q, %v", buf[:10], err)
 			}
 			carrier := <-raw
 			_ = carrier.Close()
@@ -128,7 +134,7 @@ func TestMuxStreamLifecycle(t *testing.T) {
 }
 
 func TestMuxHalfClose(t *testing.T) {
-	for _, protocol := range []string{Xray, Yamux} {
+	for _, protocol := range []string{Xray, Yamux, H2mux, Smux} {
 		t.Run(protocol, func(t *testing.T) {
 			target, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -152,7 +158,7 @@ func TestMuxHalfClose(t *testing.T) {
 			defer c.Close() //nolint:errcheck
 			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 			err = c.(interface{ CloseWrite() error }).CloseWrite()
-			if protocol == Xray {
+			if protocol != Yamux {
 				if !errors.Is(err, errors.ErrUnsupported) {
 					t.Fatalf("CloseWrite = %v", err)
 				}
@@ -209,21 +215,21 @@ func TestMuxCancelSetup(t *testing.T) {
 }
 
 func TestSingMuxRejectsUnsupportedPreface(t *testing.T) {
-	for _, header := range [][]byte{{0, 0}, {0, 2}, {1, 1, 1}, {2, 1}} {
+	for _, header := range [][]byte{{0, 0}, {0, 2}, {1, 1, 1, 0}, {2}} {
 		a, b := net.Pipe()
 		done := make(chan error, 1)
 		go func() { _, err := (Config{Protocol: Yamux, Streams: 1}).start(b, true); done <- err }()
 		_, _ = a.Write(header)
+		_ = a.Close()
 		if err := <-done; err == nil {
 			t.Errorf("accepted preface %x", header)
 		}
-		_ = a.Close()
 		_ = b.Close()
 	}
 }
 
 func TestMuxReusesSingleSlot(t *testing.T) {
-	for _, protocol := range []string{Xray, Yamux} {
+	for _, protocol := range []string{Xray, Yamux, H2mux, Smux} {
 		t.Run(protocol, func(t *testing.T) {
 			cfg := Config{Protocol: protocol, Connections: 1, Streams: 1}
 			pool := NewPool(cfg, func(context.Context) (net.Conn, error) {
@@ -629,4 +635,151 @@ func TestReverseBridgeHeartbeatTimeout(t *testing.T) {
 			t.Fatal("silent portal kept its carrier")
 		}
 	})
+}
+
+func TestSingMuxRequiresPadding(t *testing.T) {
+	for _, protocol := range []string{Yamux, H2mux, Smux} {
+		t.Run(protocol, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close() //nolint:errcheck
+			defer server.Close() //nolint:errcheck
+			done := make(chan error, 1)
+			go func() { _, err := (Config{Protocol: protocol, Padding: true}).singCarrier(server, true); done <- err }()
+			if _, err := (Config{Protocol: protocol}).singCarrier(client, false); err != nil {
+				t.Fatal(err)
+			}
+			if <-done == nil {
+				t.Fatal("accepted unpadded carrier")
+			}
+		})
+	}
+}
+
+func TestSmuxCancelBlockedOpen(t *testing.T) {
+	for _, stage := range []string{"open", "destination"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, peer := net.Pipe()
+				defer peer.Close() //nolint:errcheck
+				s, err := newSmuxSession(client, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close() //nolint:errcheck
+				ctx, cancel := context.WithCancel(t.Context())
+				result := make(chan error, 1)
+				go func() {
+					_, err := s.open(ctx, M.ParseSocksaddr("one.example:80"))
+					result <- err
+				}()
+				if stage == "destination" {
+					var syn [8]byte
+					if _, err := io.ReadFull(peer, syn[:]); err != nil {
+						t.Fatal(err)
+					}
+				}
+				synctest.Wait()
+				cancel()
+				synctest.Wait()
+				select {
+				case err := <-result:
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("open after cancellation: %v", err)
+					}
+				default:
+					t.Fatal("open still waits for an unread carrier")
+				}
+			})
+		})
+	}
+}
+
+func TestSingMuxPaddingPreface(t *testing.T) {
+	client, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	done := make(chan error, 1)
+	go func() {
+		defer client.Close() //nolint:errcheck
+		_, err := (Config{Protocol: Yamux, Padding: true}).singCarrier(client, false)
+		done <- err
+	}()
+	var header [5]byte
+	if _, err := io.ReadFull(peer, header[:]); err != nil {
+		t.Fatal(err)
+	}
+	size := int(binary.BigEndian.Uint16(header[3:]))
+	if header[0] != 1 || header[1] != 1 || header[2] != 1 || size < 256 || size > 767 {
+		t.Fatalf("unexpected padded preface %x", header)
+	}
+	padding := make([]byte, size)
+	if _, err := io.ReadFull(peer, padding); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(padding, make([]byte, size)) {
+		t.Fatal("carrier preface contains uninitialized padding")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestH2MuxCancelReleasesBlockedTarget(t *testing.T) {
+	testCancelReleasesBlockedTarget(t, H2mux)
+}
+
+func TestSmuxCancelReleasesBlockedTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { testCancelReleasesBlockedTarget(t, Smux) })
+}
+
+func testCancelReleasesBlockedTarget(t *testing.T, protocol string) {
+	t.Helper()
+	cfg := Config{Protocol: protocol, Connections: 1, Streams: 1}
+	client, server := net.Pipe()
+	target, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	next, reader := net.Pipe()
+	defer reader.Close() //nolint:errcheck
+	writing := make(chan struct{})
+	var dials atomic.Int32
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		cfg.Serve(t.Context(), server, func(context.Context, string, string) (net.Conn, error) {
+			if dials.Add(1) == 1 {
+				return blockedTarget{target, writing}, nil
+			}
+			return next, nil
+		})
+	}()
+	pool := NewPool(cfg, func(context.Context) (net.Conn, error) { return client, nil })
+	defer func() { pool.Close(); <-served }()
+	dst := M.ParseSocksaddr("blocked.test:80")
+	c, err := pool.Dial(t.Context(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	if _, err := c.Write([]byte("pending")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-writing:
+	case <-time.After(time.Second):
+		t.Fatal("destination write did not start")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the first destination unread. Its relay must release the only slot.
+	reused, err := pool.Dial(t.Context(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reused.Close() //nolint:errcheck
+	_ = reused.SetReadDeadline(time.Now().Add(setupTimeout))
+	go func() { _, _ = reader.Write([]byte("ok")) }()
+	var reply [2]byte
+	if _, err := io.ReadFull(reused, reply[:]); err != nil || string(reply[:]) != "ok" {
+		t.Fatalf("reply after cancellation: %q, %v", reply, err)
+	}
 }

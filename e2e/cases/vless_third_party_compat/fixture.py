@@ -512,18 +512,23 @@ for mode, base in packet_ports.items():
             new_xray_packet_tags.update([client, server, *sources])
 
 # Each pair shares one raw VLESS carrier for simultaneous TCP destinations.
-for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
-                            ("xray", 14020, True), ("yamux", 14030, True)):
-    client, server = "Client mux-" + protocol, "Server mux-" + protocol
-    if tls:
-        client += "-tls"
-        server += "-tls"
+for protocol, base, mode in (
+    ("xray", 14000, ""), ("yamux", 14010, ""),
+    ("xray", 14020, "-tls"), ("yamux", 14030, "-tls"),
+    ("h2mux", 14040, ""), ("smux", 14050, ""),
+    ("yamux", 14060, "-padded"), ("h2mux", 14070, "-padded"), ("smux", 14080, "-padded"),
+    ("smux", 14090, "-reject-unpadded"),
+):
+    tls = mode == "-tls"
+    padded = mode == "-padded"
+    require_padding = padded or mode == "-reject-unpadded"
+    client, server = "Client mux-" + protocol + mode, "Server mux-" + protocol + mode
     allowed.extend((client, server))
     settings = {"tlsEnabled": tls, "muxProtocol": protocol, "muxMaxConnections": 1, "muxMaxStreams": 8}
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
-         uuidSecret="peer", serverName="vless.test", **settings)
+         uuidSecret="peer", serverName="vless.test", muxPadding=padded, **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
-         address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
+         address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], muxPadding=require_padding, **settings)
     node("SOCKS " + client, "LocalProxy", [f"proxy -> [{client}] Network"],
          socksHost="127.0.0.1", socksPort=base+2, wsHost="", wsPort=0)
     if protocol == "xray":
@@ -541,11 +546,13 @@ for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
     else:
         sing["inbounds"].extend([
             {"type": "vless", "tag": server, "listen": "127.0.0.1", "listen_port": base+1,
-             "users": [{"uuid": identity}], "multiplex": {"enabled": True}},
+             "users": [{"uuid": identity}], "multiplex": {"enabled": True, "padding": require_padding}},
             {"type": "socks", "tag": client, "listen": "127.0.0.1", "listen_port": base+3}])
         sing["outbounds"].append({"type": "vless", "tag": client, "server": "127.0.0.1",
                                   "server_port": base, "uuid": identity,
-                                  "multiplex": {"enabled": True, "protocol": protocol, "max_connections": 1}})
+                                  "multiplex": {"enabled": True, "protocol": protocol, "padding": padded, "max_connections": 1}})
+        if protocol == "h2mux" and not padded:
+            del sing["outbounds"][-1]["multiplex"]["protocol"]
         if tls:
             sing["inbounds"][-2]["tls"] = sing_server_tls
             sing["outbounds"][-1]["tls"] = sing_client_tls

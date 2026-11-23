@@ -62,6 +62,7 @@ func (p *Pool) acquire(ctx context.Context) (*carrier, error) {
 		}
 		for c := range p.entries {
 			if c.IsClosed() {
+				_ = c.Close()
 				delete(p.entries, c)
 				continue
 			}

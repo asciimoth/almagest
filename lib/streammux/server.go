@@ -8,6 +8,7 @@ import (
 	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/smux"
 )
 
 // Finish a closed stream before the next stream times out waiting for a slot.
@@ -109,7 +110,7 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 	defer cancelRelay()
 	handshake, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()
-	if c.Protocol == Yamux {
+	if c.Sing() {
 		_ = stream.SetDeadline(time.Now().Add(setupTimeout))
 		var flags [2]byte
 		if _, err := io.ReadFull(stream, flags[:]); err != nil || flags != [2]byte{} {
@@ -134,7 +135,7 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 	defer target.Close() //nolint:errcheck
 	stop := context.AfterFunc(ctx, func() { _ = target.Close(); _ = stream.Close() })
 	defer stop()
-	if c.Protocol == Yamux {
+	if c.Sing() {
 		if _, err = stream.Write([]byte{0}); err != nil {
 			return
 		}
@@ -146,23 +147,49 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 	<-done
 }
 
-// RelayContext cancels a relay when its parent ends or its Xray carrier or
-// stream fails. An orderly End gives the relay time to deliver buffered data.
+// RelayContext cancels a relay when its parent ends or the peer closes the stream.
+// An orderly Xray End gives the relay time to deliver buffered data.
 // Call cancel when the relay returns to release the watcher.
 func RelayContext(parent context.Context, stream net.Conn) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
-	if x, ok := stream.(*xrayConn); ok {
+	switch s := stream.(type) {
+	case *smux.Stream:
+		// Smux v1 reports a received FIN on Write, including a zero-byte
+		// write that sends no frame. A relay blocked on its destination
+		// cannot observe FIN through Read until the destination resumes.
+		go func() {
+			ticker := time.NewTicker(drainTimeout)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if _, err := s.Write(nil); err != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	case *h2ServerStream:
+		stop := context.AfterFunc(s.request, cancel)
+		return ctx, func() {
+			stop()
+			cancel()
+		}
+	case *xrayConn:
 		go func() {
 			select {
-			case <-x.stream.peerEnd:
+			case <-s.stream.peerEnd:
 				select {
 				case <-time.After(drainTimeout):
-				case <-x.carrierDone:
-				case <-x.stream.reset.Done():
+				case <-s.carrierDone:
+				case <-s.stream.reset.Done():
 				case <-ctx.Done():
 				}
-			case <-x.carrierDone:
-			case <-x.stream.reset.Done():
+			case <-s.carrierDone:
+			case <-s.stream.reset.Done():
 			case <-ctx.Done():
 			}
 			cancel()
