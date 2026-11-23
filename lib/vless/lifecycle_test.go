@@ -2,6 +2,7 @@ package vless_test
 
 import (
 	"crypto/ecdh"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -638,7 +639,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 }
 
 func TestStreamProfileReplacement(t *testing.T) {
-	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "encrypted"} {
+	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "encrypted", "encrypted-resumed"} {
 		t.Run(profile, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
@@ -673,6 +674,14 @@ func TestStreamProfileReplacement(t *testing.T) {
 			clientConfig := map[string]any{"address": addr, "tlsEnabled": false, "uuidSecret": "credential"}
 			serverConfig := map[string]any{"address": addr, "tlsEnabled": false, "users": []formular.ArrayElementValue{{ID: "one", Template: "user", Values: map[string]any{"uuidSecret": "credential"}}}}
 			rotate := func() string {
+				if profile == "encrypted-resumed" {
+					k, err := mlkem.GenerateKey768()
+					if err != nil {
+						t.Fatal(err)
+					}
+					secrets.SetSecret("private", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(k.Bytes())}, "server")
+					return "mlkem768x25519plus.random.0rtt." + base64.RawURLEncoding.EncodeToString(k.EncapsulationKey().Bytes())
+				}
 				k, err := ecdh.X25519().GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
@@ -680,9 +689,12 @@ func TestStreamProfileReplacement(t *testing.T) {
 				secrets.SetSecret("private", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(k.Bytes())}, "server")
 				return "mlkem768x25519plus.native.1rtt." + base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())
 			}
-			if profile == "encrypted" {
+			if profile == "encrypted" || profile == "encrypted-resumed" {
 				clientConfig["encryption"] = rotate()
 				serverConfig["decryption"] = "mlkem768x25519plus.native.0s"
+				if profile == "encrypted-resumed" {
+					serverConfig["decryption"] = "mlkem768x25519plus.random.60s"
+				}
 				serverConfig["decryptionSecret"] = "private"
 			} else {
 				for _, c := range []map[string]any{clientConfig, serverConfig} {
@@ -749,21 +761,43 @@ func TestStreamProfileReplacement(t *testing.T) {
 			attach(client, "out")
 			out = networktest.ReceivePayload(t, rc.receiver.Events)
 			a = connect()
-			if profile == "encrypted" {
+			if profile == "encrypted" || profile == "encrypted-resumed" {
 				next := rotate()
 				if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "private", SecretNameNew: "private"}}}) {
 					t.Fatal("missing secret change")
 				}
 				requireClosedConnection(t, a)
 				e.WaitNodeLabel(server, addr)
-				c, err := dial()
-				if err == nil {
-					_ = c.Close()
-					t.Fatal("old key accepted")
+				requireRejected := func() {
+					t.Helper()
+					c, err := dial()
+					if err == nil {
+						defer c.Close() //nolint:errcheck
+						if profile != "encrypted-resumed" {
+							t.Fatal("full handshake accepted the old key")
+						}
+						// A resumed dial can send its request before the
+						// server rejects the ticket. Read the response.
+						_ = c.SetReadDeadline(time.Now().Add(time.Second))
+						_, err = c.Read(reply[:])
+					}
+					if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Fatal("expected the server to reject the connection", err)
+					}
 				}
+				requireRejected()
 				applyConfig(e, client, map[string]any{"encryption": next})
 				out = networktest.ReceivePayload(t, rc.receiver.Events)
-				connect()
+				c := connect()
+				if profile == "encrypted-resumed" {
+					// Keep the key and disable tickets on the server. It closes
+					// the next resumed request without a rejection record.
+					applyConfig(e, server, map[string]any{"decryption": "mlkem768x25519plus.random.0s"})
+					requireClosedConnection(t, c)
+					e.WaitNodeLabel(server, addr)
+					requireRejected()
+					connect()
+				}
 			}
 		})
 	}

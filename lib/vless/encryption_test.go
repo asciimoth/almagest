@@ -1,15 +1,23 @@
 package vless
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
+	wire "github.com/sagernet/sing-vmess/vless"
+	M "github.com/sagernet/sing/common/metadata"
 )
+
+const encPrefix = encMethod + ".native.1rtt."
 
 func TestEncryptedReadResumesPartialRecord(t *testing.T) {
 	client, relay := net.Pipe()
@@ -74,4 +82,306 @@ func TestEncryptedWriteCountsCompleteRecords(t *testing.T) {
 	if got := <-received; err == nil || n != got || n == 0 || n >= len(data) {
 		t.Fatalf("write = %d, %v; peer received %d bytes", n, err, got)
 	}
+}
+
+// Only the upload is used in this test, so closing the pipe models its FIN.
+type uploadPipe struct{ net.Conn }
+
+func (p uploadPipe) CloseWrite() error { return p.Close() }
+
+func TestEncryptedHalfCloseFinishesPendingWrite(t *testing.T) {
+	raw, peer := net.Pipe()
+	defer raw.Close()  //nolint:errcheck
+	defer peer.Close() //nolint:errcheck
+	_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+	key := make([]byte, 32)
+	stream := &encryptedStream{CommonConn: &encryption.CommonConn{
+		Conn: uploadPipe{raw}, AEAD: encryption.NewAEAD(nil, key, false),
+	}}
+	written := make(chan error, 1)
+	go func() { _, err := stream.Write(make([]byte, 8193)); written <- err }()
+	// Reading only the first header keeps the multi-record write in progress.
+	var header [5]byte
+	if _, err := io.ReadFull(peer, header[:]); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- stream.CloseWrite() }()
+	remaining, err := io.ReadAll(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-written; err != nil {
+		t.Fatal("half-close interrupted the upload", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	// Each record adds a five-byte header and a 16-byte authentication tag.
+	if len(header)+len(remaining) != 8193+2*(5+16) {
+		t.Fatal("incomplete encrypted records before EOF")
+	}
+}
+
+func TestFailedResumedWritePreservesNewerTicket(t *testing.T) {
+	for _, current := range []bool{true, false} {
+		raw, peer := net.Pipe()
+		_ = peer.Close()
+		key := make([]byte, 32)
+		client := &encryption.ClientInstance{PfsKey: key, Expire: time.Now().Add(time.Hour)}
+		stream := &encryptedStream{CommonConn: &encryption.CommonConn{
+			Conn: raw, UnitedKey: append([]byte(nil), key...), AEAD: encryption.NewAEAD(nil, key, false),
+		}}
+		stream.pendingTicket.Store(client)
+		if !current {
+			// Another connection finished a full handshake before this write.
+			client.PfsKey = []byte("replacement")
+		}
+		if _, err := stream.Write([]byte("request")); err == nil {
+			t.Fatal("write to closed peer succeeded")
+		}
+		if client.Expire.IsZero() != current {
+			t.Fatalf("ticket invalidation did not match the failed connection (current=%t)", current)
+		}
+	}
+}
+
+func TestClosingResumedStreamKeepsTicket(t *testing.T) {
+	raw, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	client := &encryption.ClientInstance{PfsKey: make([]byte, 64), Expire: time.Now().Add(time.Minute)}
+	stream := &encryptedStream{CommonConn: &encryption.CommonConn{Conn: raw, UnitedKey: client.PfsKey}}
+	stream.pendingTicket.Store(client)
+	read := make(chan error, 1)
+	go func() {
+		var reply [1]byte
+		_, err := stream.Read(reply[:])
+		read <- err
+	}()
+	// Deliver one byte of the peer confirmation so the read is in progress.
+	if _, err := peer.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-read; err == nil {
+		t.Fatal("read succeeded after local close")
+	}
+	if client.Expire.IsZero() {
+		t.Fatal("closing a local stream discarded the shared ticket")
+	}
+}
+
+func TestEncryptionBounds(t *testing.T) {
+	for _, profile := range []string{
+		"native.65536s", "native.4-3s", "native.-1s", "native.10", "native.0rtt",
+		"native.0s.99-35-40", "native.0s.100-34-35", "native.0s.100-36-35",
+		"native.0s.101-35-35", "native.0s.100-35-65554", "native.0s.100-35-65553.0-0-1.1-0-1",
+		"native.0s.100-35-35.100-0-1", "native.0s.100-35-35.100-0-1001.0-0-0",
+		"native.0s.100-35-35-35", "native.0s.", "unknown.10s",
+	} {
+		c := defaults(true)
+		c.decryption = encMethod + "." + profile
+		if err := c.validateProfile(); err == nil {
+			t.Errorf("accepted server profile %q", profile)
+		}
+	}
+	c := defaults(true)
+	c.decryption = encMethod + ".random.1-65535s.100-35-65553.100-0-1000.100-0-0"
+	if err := c.validateProfile(); err != nil {
+		t.Fatal(err)
+	}
+	seed, public, _, err := encryption.GenMLKEM768("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.decryption = encMethod + ".native.0s." + seed
+	if err := c.validateProfile(); err == nil || strings.Contains(err.Error(), seed) {
+		t.Fatal("inline server key accepted or disclosed")
+	}
+	c = defaults(false)
+	for _, invalid := range []string{encPrefix + seed, encPrefix + public + "." + public, encPrefix + "100-35-35", encMethod + ".xorpub.0s." + public} {
+		c.encryption = invalid
+		if err := c.validateProfile(); err == nil {
+			t.Fatal("accepted invalid client key or session mode")
+		}
+	}
+}
+
+// A resumed handshake buffers its ticket until the first application write.
+// Check that the backend actually uses this path and returns to a full exchange
+// when the ticket expires.
+func TestEncryptionTicketLifecycle(t *testing.T) {
+	seed, public, _, err := encryption.GenMLKEM768("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := encMethod + ".random.60-90s.100-35-35"
+	peer, err := peerEncryption(profile, seed)
+	if err != nil || peer != encMethod+".random.0rtt."+public {
+		t.Fatal("incorrect client profile", err)
+	}
+	c := defaults(false)
+	c.encryption = peer
+	client, err := c.encryptionClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := encryption.NewServer(profile + "." + seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close() //nolint:errcheck
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close() //nolint:errcheck
+	exchange := func(resumed, rejected bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		result := make(chan error, 1)
+		go func() {
+			conn, err := listener.Accept()
+			if err == nil {
+				defer conn.Close() //nolint:errcheck
+				_ = conn.SetDeadline(deadline)
+				var stream *encryption.CommonConn
+				stream, err = server.Handshake(conn, nil)
+				if err == nil {
+					var data [1]byte
+					_, err = io.ReadFull(stream, data[:])
+					if err == nil {
+						_, err = stream.Write(data[:])
+					}
+				}
+			}
+			result <- err
+		}()
+		conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close() //nolint:errcheck
+		_ = conn.SetDeadline(deadline)
+		stream, err := client.Handshake(conn)
+		if err == nil {
+			if (stream.PreWrite != nil) != resumed {
+				t.Fatalf("expected resumed=%t", resumed)
+			}
+			_, err = stream.Write([]byte{42})
+			var response [1]byte
+			if err == nil {
+				_, err = io.ReadFull(stream, response[:])
+			}
+			if err == nil && response[0] != 42 {
+				t.Fatal("invalid echo")
+			}
+		}
+		if serverErr := <-result; (err != nil) != rejected || (serverErr != nil) != rejected {
+			t.Fatalf("client %v, server %v, expected rejection=%t", err, serverErr, rejected)
+		}
+	}
+	beforeHandshake := time.Now()
+	exchange(false, false)
+	if client.Expire.Before(beforeHandshake.Add(60*time.Second)) || client.Expire.After(time.Now().Add(90*time.Second)) {
+		t.Fatal("ticket expiration outside the configured 60-90 second range")
+	}
+	exchange(true, false)
+	client.Expire = time.Now().Add(-time.Second)
+	exchange(false, false)
+	server.RWLock.Lock()
+	clear(server.Sessions)
+	server.RWLock.Unlock()
+	exchange(true, true)
+	exchange(false, false)
+	c.encryption = strings.Replace(peer, ".random.", ".native.", 1)
+	client, err = c.encryptionClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange(false, true)
+}
+
+// Both endpoints write their padded hello before reading all of the peer's
+// hello. Exercise each Almagest role against an unbuffered peer separately.
+func TestEncryptionHandshakeOnUnbufferedCarrier(t *testing.T) {
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV4())
+	const padding = ".100-35-35.100-1-1.100-65518-65518."
+	client, err := encryption.NewClient(encMethod + ".random.1rtt" + padding + public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := encryption.NewServer(encMethod + ".random.0s" + padding + private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close() //nolint:errcheck
+	protocol, _ := wire.NewClient(id.String(), "", nil)
+	// Exceed the full hello size to check the handoff to direct carrier reads.
+	payload := bytes.Repeat([]byte("unbuffered carrier"), 8192)
+	pipe := func(t *testing.T) (net.Conn, net.Conn) {
+		t.Helper()
+		a, b := net.Pipe()
+		t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
+		_ = b.SetDeadline(time.Now().Add(3 * time.Second))
+		return a, b
+	}
+	checkReply := func(t *testing.T, c net.Conn) {
+		t.Helper()
+		reply := make([]byte, len(payload))
+		if _, err := io.ReadFull(c, reply); err != nil || !bytes.Equal(reply, payload) {
+			t.Fatal("incomplete reply", err)
+		}
+	}
+
+	t.Run("client", func(t *testing.T) {
+		raw, peer := pipe(t)
+		done := make(chan error, 1)
+		go func() {
+			stream, err := server.Handshake(peer, nil)
+			if err == nil {
+				_, err = wire.ReadRequest(stream)
+			}
+			if err == nil {
+				_, err = stream.Write(append([]byte{wire.Version, 0}, payload...))
+			}
+			done <- err
+		}()
+		n := clientNetwork{client: protocol, encryption: client, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil }}}
+		c, err := n.Dial(t.Context(), "tcp", "echo.test:80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close() //nolint:errcheck
+		checkReply(t, c)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("server", func(t *testing.T) {
+		raw, peer := pipe(t)
+		target, origin := pipe(t)
+		s := inbound{decryption: server, users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return target, nil }}}
+		done := make(chan struct{})
+		go func() { defer close(done); s.serve(t.Context(), raw, 3*time.Second) }()
+		go func() { _, _ = origin.Write(payload); _ = origin.Close() }()
+		stream, err := client.Handshake(peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := protocol.DialConn(stream, M.ParseSocksaddr("echo.test:80"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkReply(t, c)
+		_ = c.Close()
+		<-done
+	})
 }

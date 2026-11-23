@@ -60,11 +60,9 @@ expect_rejection() {
    *) fail "unexpected curl status $status on rejection fixture $1" ;;
  esac
 }
-for mode in builtin external bare vision reality reality-vision ws ws-external grpc grpc-external xhttp xhttp-external encrypted encrypted-external stream-up stream-up-external packet-up packet-up-external; do
- case "$mode" in builtin) base=12000;; external) base=12010;; bare) base=12020;; vision) base=12040;; reality) base=12050;; reality-vision) base=12060;;
- ws) base=12300;; ws-external) base=12310;; grpc) base=12320;; grpc-external) base=12330;;
- xhttp) base=12340;; xhttp-external) base=12350;; encrypted) base=12360;; encrypted-external) base=12370;;
- stream-up) base=12500;; stream-up-external) base=12510;; packet-up) base=12520;; packet-up-external) base=12530;; esac
+mapfile -t stream_cases < stream-cases
+for stream_case in "${stream_cases[@]}"; do
+ read -r mode base <<< "$stream_case"
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_socks_listener "$((base+2))"
@@ -81,7 +79,7 @@ for mode in builtin external bare vision reality reality-vision ws ws-external g
    done
  fi
  if ((base >= 12300)); then
-   # Two requests on the same client can share a peer HTTP/2 carrier.
+   # Concurrent connections exercise HTTP carriers and encryption ticket reuse.
    for port in "$((base+2))" "$((base+3))"; do
      if ((port == base+2)); then url=http://target.xray.test:18091/; body='Xray target'; else url=http://target.almagest.test:18090/; body='Almagest target'; fi
      get_target "$port" "$url" >"$E2E_RUNTIME/parallel-body" &

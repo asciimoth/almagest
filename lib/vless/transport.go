@@ -105,9 +105,13 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 		}
 	} else if n.encryption != nil {
 		var encrypted *encryption.CommonConn
-		encrypted, err = n.encryption.Handshake(stream)
+		hello := newEncryptionHelloConn(stream)
+		encrypted, err = n.encryption.Handshake(hello)
 		if err == nil {
-			stream = withReadDeadline(&encryptedStream{CommonConn: encrypted})
+			hello.finish(len(encrypted.PeerPadding))
+			c := &encryptedStream{CommonConn: encrypted}
+			c.pendingTicket.Store(encrypted.Client)
+			stream = withReadDeadline(c)
 		}
 	}
 	if err != nil {
@@ -315,10 +319,12 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		conn = secure
 	}
 	if s.decryption != nil {
-		decrypted, err := s.decryption.Handshake(conn, nil)
+		hello := newEncryptionHelloConn(conn)
+		decrypted, err := s.decryption.Handshake(hello, nil)
 		if err != nil {
 			return
 		}
+		hello.finish(0)
 		conn = &encryptedStream{CommonConn: decrypted}
 	}
 	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux

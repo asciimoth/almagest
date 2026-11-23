@@ -30,10 +30,41 @@ def keypair():
     return private, public
 
 
+def kem_pair():
+    lines = subprocess.check_output(["xray-encryption", "mlkem768"], text=True).splitlines()
+    fields = dict(line.split(":", 1) for line in lines)
+    return fields["Seed"].strip(), fields["Client"].strip()
+
+
 graph_private, graph_public = keypair()
 peer_private, peer_public = keypair()
 graph_decryption, graph_encryption = keypair()
 peer_decryption, peer_encryption = keypair()
+graph_seed, graph_kem = kem_pair()
+peer_seed, peer_kem = kem_pair()
+# Keep the original profiles at their existing ports.
+encryption_profiles = {
+    "encrypted": ("native", "1rtt", "0s", "", False),
+    "encrypted-tickets": ("native", "0rtt", "30-60s", "", False),
+    "encrypted-xorpub": ("xorpub", "1rtt", "0s", "", False),
+    "encrypted-random": ("random", "1rtt", "0s", "", False),
+    "encrypted-padding": ("native", "1rtt", "0s", ".100-35-35.100-1-1.100-50-50", False),
+    "encrypted-mlkem": ("native", "1rtt", "0s", "", True),
+    "encrypted-combined": ("random", "0rtt", "60s", ".100-64-128", True),
+}
+# Exercise both ticket negotiation outcomes for each mode and authentication
+# key. Reuse the individual fixtures where they already cover a combination.
+covered = {(mode, rtt, lifetime != "0s", kem) for mode, rtt, lifetime, _, kem in encryption_profiles.values()}
+for appearance in ("native", "xorpub", "random"):
+    for kem in (False, True):
+        for rtt in ("1rtt", "0rtt"):
+            for tickets in (False, True):
+                if (appearance, rtt, tickets, kem) in covered:
+                    continue
+                lifetime = "60s" if tickets else "0s"
+                key_type = "mlkem" if kem else "x25519"
+                name = f"encrypted-{appearance}-{key_type}-{rtt}-{lifetime}"
+                encryption_profiles[name] = (appearance, rtt, lifetime, ".100-64-128", kem)
 short_id = "9a1104"
 Path("tls-target").mkdir(exist_ok=True)
 Path("tls-target/large.bin").write_bytes(os.urandom(512 * 1024))
@@ -91,23 +122,31 @@ def stream(server, mode, wrong_ca=False, download_port=None):
     return {"network": "tcp", "security": "tls", "tlsSettings": tls, **transport}
 
 
-stream_modes = ["builtin", "external", "bare", "vision", "reality", "reality-vision"]
-for profile in ("ws", "grpc", "xhttp", "encrypted"):
-    stream_modes.extend((profile, profile + "-external"))
 packet_modes = [
     "vision-xudp", "reality-xudp", "reality-vision-xudp",
     "vision-udp443-xudp", "reality-vision-udp443-xudp",
 ]
-stream_modes.extend(packet_modes + split_modes)
-for index, mode in enumerate(stream_modes):
-    base = 12000 + 10 * index + (10 if index >= 3 else 0)
-    if index >= 6:
-        base = 12300 + 10 * (index - 6)
-    if mode in split_modes:
-        base = 12500 + 10 * split_modes.index(mode)
+
+
+def tls_modes(profiles):
+    return [name + suffix for name in profiles for suffix in ("", "-external")]
+
+
+# Keep the existing listener ports stable for the forwarding and rejection tests.
+groups = [
+    (12000, ["builtin", "external", "bare"]),
+    (12040, ["vision", "reality", "reality-vision"]),
+    (12300, tls_modes(["ws", "grpc", "xhttp", "encrypted"])),
+    (12400, packet_modes),
+    (12500, split_modes),
+    (12600, tls_modes(name for name in encryption_profiles if name != "encrypted")),
+]
+mode_ports = {mode: start + 10 * i for start, modes in groups for i, mode in enumerate(modes)}
+Path("stream-cases").write_text("".join(
+    f"{mode} {port}\n" for mode, port in mode_ports.items() if mode not in packet_modes
+))
+for mode, base in mode_ports.items():
     packets = mode in packet_modes
-    if packets:
-        base = 12400 + 10 * packet_modes.index(mode)
     profile = transport_profile(mode)
     flow = "xtls-rprx-vision" if "vision" in mode else ""
     client_flow = flow + "-udp443" if "udp443" in mode else flow
@@ -134,9 +173,12 @@ for index, mode in enumerate(stream_modes):
     if packets:
         client_security.update(udpEnabled=True, packetEncoding="xudp")
         server_security.update(udpEnabled=True, packetEncoding="xudp")
-    if profile == "encrypted":
-        client_security["encryption"] = "mlkem768x25519plus.native.1rtt." + peer_encryption
-        server_security.update(decryption="mlkem768x25519plus.native.0s", decryptionSecret="decrypt-key")
+    if profile in encryption_profiles:
+        appearance, rtt, lifetime, padding, kem = encryption_profiles[profile]
+        enc = f"mlkem768x25519plus.{appearance}.{rtt}{padding}."
+        dec = f"mlkem768x25519plus.{appearance}.{lifetime}{padding}"
+        client_security["encryption"] = enc + (peer_kem if kem else peer_encryption)
+        server_security.update(decryption=dec, decryptionSecret="decrypt-seed" if kem else "decrypt-key")
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
     for role, name in (("Client", client), ("Server", server)):
@@ -163,8 +205,8 @@ for index, mode in enumerate(stream_modes):
     inbounds.append({"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
                      "settings": {"decryption": "none", "clients": [{"id": identity, "flow": flow}]},
                      "streamSettings": stream(True, mode)})
-    if profile == "encrypted":
-        inbounds[-1]["settings"]["decryption"] = "mlkem768x25519plus.native.0s." + peer_decryption
+    if profile in encryption_profiles:
+        inbounds[-1]["settings"]["decryption"] = dec + "." + (peer_seed if kem else peer_decryption)
     for wrong in ([False, True] if mode == "builtin" else [False]):
         tag = "wrong-ca" if wrong else client
         inbounds.append({"tag": tag, "listen": "127.0.0.1", "port": base+(4 if wrong else 3),
@@ -174,8 +216,8 @@ for index, mode in enumerate(stream_modes):
                           "streamSettings": stream(False, mode, wrong, download_port=base + 5)})
         if packets and not flow:
             outbounds[-1]["mux"] = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1, "xudpProxyUDP443": "allow"}
-        if profile == "encrypted":
-            outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = "mlkem768x25519plus.native.1rtt." + graph_encryption
+        if profile in encryption_profiles:
+            outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = enc + (graph_kem if kem else graph_encryption)
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
 # Both servers also receive clients with a single incorrect profile field.
@@ -261,9 +303,10 @@ protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {
     "Value": graph_private,
-    "Nodes": ["Server " + m for m in stream_modes if m.startswith("reality")],
+    "Nodes": ["Server " + m for m in mode_ports if m.startswith("reality")],
 }
-config["Secrets"]["decrypt-key"] = {"Value": graph_decryption, "Nodes": ["Server encrypted", "Server encrypted-external"]}
+for selector, key in (("decrypt-key", graph_decryption), ("decrypt-seed", graph_seed)):
+    config["Secrets"][selector] = {"Value": key, "Nodes": [name for name, cfg in nodes.items() if cfg.get("decryptionSecret") == selector]}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
 protected.write_text(json.dumps(config))

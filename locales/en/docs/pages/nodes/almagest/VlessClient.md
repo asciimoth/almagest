@@ -87,7 +87,22 @@ manual configuration.
 With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or `h2` for HTTP/2.
 
-For VLESS Encryption, select `raw` and set **VLESS encryption** to
-`mlkem768x25519plus.native.1rtt.PUBLIC_KEY`. Replace `PUBLIC_KEY` with the
-server's X25519 public key in unpadded base64url. The encryption handshake runs
-after TLS and before UUID authentication. Keep `none` for ordinary VLESS.
+For VLESS Encryption, select `raw`, use TCP destinations, and leave the flow
+empty. Set **VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`.
+Match the server's mode (`native`, `xorpub`, or `random`). Use its X25519 public
+key or ML-KEM-768 encapsulation key in unpadded base64url. The encryption
+handshake runs after TLS and before UUID authentication.
+
+Use `1rtt` for a full handshake on every connection. Use `0rtt` to resume after
+the first connection if the server issues a ticket. The client uses a full
+handshake when the ticket expires. If the server discards a ticket or disables
+tickets, the resumed request can fail. The next connection uses a full
+handshake. Set encryption to `none` for ordinary VLESS.
+
+To set client padding, insert blocks before the public key. For example,
+`mlkem768x25519plus.xorpub.0rtt.100-64-128.50-0-10.100-35-64.PUBLIC_KEY` sends
+64 to 128 bytes, can wait up to 10 ms, then sends 35 to 64 bytes. Each block
+gives the probability in percent, minimum, and maximum. Alternate length and
+delay blocks. Start and end with a length. The first block requires 100 percent
+and a minimum of 35 bytes. Total maximum padding is 65553 bytes. Total maximum
+delay is 1000 ms. Omit all blocks for default padding.

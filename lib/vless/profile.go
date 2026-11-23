@@ -59,8 +59,10 @@ func (c config) validateProfile() error {
 	if _, err := c.encryptionClient(); err != nil {
 		return err
 	}
-	if c.decryption != "none" && c.decryption != decryptionProfile {
-		return errors.New("select native VLESS decryption")
+	if c.decryption != "none" {
+		if err := validateEncryptionProfile(strings.Split(c.decryption, "."), true); err != nil {
+			return err
+		}
 	}
 	encrypted := c.encryption != "none" || c.decryption != "none"
 	if encrypted && c.stream.HTTP() {

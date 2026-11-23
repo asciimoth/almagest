@@ -2,10 +2,12 @@ package vless
 
 import (
 	"crypto/ecdh"
+	"crypto/mlkem"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/pasta/pasta"
@@ -159,12 +161,8 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 		if _, issues := p.credentials(&n.Base); issues[o.Row] != "" {
 			return p, errors.New(issues[o.Row])
 		}
-		if p.security == "reality" || p.decryption != "none" {
-			selector := p.privateKeySecret
-			if p.decryption != "none" {
-				selector = p.decryptionSecret
-			}
-			secret, ok := nodeSecret(&n.Base, selector)
+		if p.security == "reality" {
+			secret, ok := nodeSecret(&n.Base, p.privateKeySecret)
 			raw, err := decodeKey(secret)
 			if err != nil || !ok {
 				return p, errors.New("private key secret unavailable")
@@ -173,11 +171,16 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 			if err != nil {
 				return p, errors.New("invalid private key")
 			}
-			public := base64.RawURLEncoding.EncodeToString(private.PublicKey().Bytes())
-			if p.security == "reality" {
-				p.publicKey = public
-			} else {
-				p.encryption = encPrefix + public
+			p.publicKey = base64.RawURLEncoding.EncodeToString(private.PublicKey().Bytes())
+		}
+		if p.decryption != "none" {
+			secret, err := p.decryptionKey(&n.Base)
+			if err != nil {
+				return p, err
+			}
+			p.encryption, err = peerEncryption(p.decryption, secret)
+			if err != nil {
+				return p, err
 			}
 		}
 		p.stream.MaxBufferedPosts = 0 // Server-only queue limit.
@@ -186,4 +189,35 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 	var err error
 	p.id, err = resolveUUID(&n.Base, key)
 	return p, err
+}
+
+func peerEncryption(profile, secret string) (string, error) {
+	fields := strings.Split(profile, ".")
+	if err := validateEncryptionProfile(fields, true); err != nil {
+		return "", err
+	}
+	raw, err := encryptionKey(secret, mlkem.SeedSize)
+	if err != nil {
+		return "", err
+	}
+	var public []byte
+	if len(raw) == mlkem.SeedSize {
+		private, err := mlkem.NewDecapsulationKey768(raw)
+		if err != nil {
+			return "", errors.New("invalid ML-KEM seed")
+		}
+		public = private.EncapsulationKey().Bytes()
+	} else {
+		private, err := ecdh.X25519().NewPrivateKey(raw)
+		if err != nil {
+			return "", errors.New("invalid X25519 key")
+		}
+		public = private.PublicKey().Bytes()
+	}
+	rtt := "1rtt"
+	if seconds, _ := ticketLifetime(fields[2]); seconds > 0 {
+		rtt = "0rtt"
+	}
+	// Each sender chooses its own padding. Export the default client padding.
+	return strings.Join([]string{encMethod, fields[1], rtt, base64.RawURLEncoding.EncodeToString(public)}, "."), nil
 }

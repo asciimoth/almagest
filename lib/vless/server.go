@@ -313,6 +313,9 @@ func (n *serverNode) start() {
 	}
 	service := inbound{stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
+		if dec != nil {
+			defer dec.Close() //nolint:errcheck
+		}
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() {
@@ -339,6 +342,9 @@ func (n *serverNode) start() {
 		}
 	})
 	if err != nil {
+		if dec != nil {
+			_ = dec.Close()
+		}
 		n.runtimeError = err.Error()
 		return
 	}

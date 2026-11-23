@@ -14,8 +14,8 @@ graph's MockNetwork. The Almagest REALITY client uses `chrome120` for empty flow
 and `firefox120` for Vision. Both endpoints reject incorrect public keys, short
 IDs, and flows.
 
-Setup generates a UUID, four X25519 key pairs, a CA, and a server certificate
-for each run.
+Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, a CA,
+and a server certificate for each run.
 
 The packet fixtures use separate bare TCP listeners inside the test container.
 Each row runs in both directions. A peer client sends two datagrams to a UDP
@@ -79,3 +79,26 @@ private key in a node-scoped secret. TLS completes before the encryption
 handshake, then VLESS authenticates the UUID. The node uses the Xray-derived
 encryption package in the existing Mihomo dependency. The upstream Xray 26.3.27
 encryption package also compiles with the project's Go 1.26.11.
+
+The following encryption fixtures also run Xray 26.3.27 in both roles. Each runs
+over built-in TLS and over a separate TLS wrapper (the `-external` suffix).
+After the first request, both clients open two more connections concurrently. A
+ticket-enabled client can reuse the ticket from its first connection.
+
+| Fixture              | Mode   | Client | Server | Key        | Padding                     |
+| -------------------- | ------ | ------ | ------ | ---------- | --------------------------- |
+| `encrypted-tickets`  | native | 0rtt   | 30-60s | X25519     | default                     |
+| `encrypted-xorpub`   | xorpub | 1rtt   | 0s     | X25519     | default                     |
+| `encrypted-random`   | random | 1rtt   | 0s     | X25519     | default                     |
+| `encrypted-padding`  | native | 1rtt   | 0s     | X25519     | 100-35-35.100-1-1.100-50-50 |
+| `encrypted-mlkem`    | native | 1rtt   | 0s     | ML-KEM-768 | default                     |
+| `encrypted-combined` | random | 0rtt   | 60s    | ML-KEM-768 | 100-64-128                  |
+
+The case fills the remaining combinations of mode, key type, client RTT, and
+server ticket support with fixtures named `encrypted-MODE-KEY-RTT-LIFETIME`.
+These use padding `100-64-128`, with both built-in and external TLS. A `0rtt`
+client can connect when the server disables tickets. A `1rtt` client can connect
+when the server offers tickets.
+
+The Go ticket lifecycle test checks which connections used a full handshake,
+resumed with a ticket, or failed because the server discarded the ticket.

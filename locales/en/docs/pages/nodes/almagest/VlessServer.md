@@ -78,8 +78,20 @@ requests (default 30). The listener accepts up to 256 carriers and 256 active
 HTTP requests. With external TLS, set the wrapper's server ALPN to `http/1.1`
 for WebSocket or `h2` for gRPC and XHTTP.
 
-For VLESS Encryption, select `raw` and set **VLESS decryption** to
-`mlkem768x25519plus.native.0s`. Store the X25519 private key in Secrets as
-unpadded base64url. Grant the node access and select that secret in **VLESS
-decryption key secret**. Give the public key to the client. A key change closes
-existing connections. Set decryption to `none` for ordinary VLESS.
+For VLESS Encryption, select `raw`, use TCP destinations, and leave each user's
+flow empty. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both
+endpoints must use the same mode (`native`, `xorpub`, or `random`). Store one
+X25519 private key or one ML-KEM-768 seed in Secrets as unpadded base64url.
+Grant the node access and select the secret in **VLESS decryption key secret**.
+Give the corresponding public key to the client. A key change closes existing
+connections and clears server tickets.
+
+Use `0s` to disable tickets. Set a lifetime range in seconds, for example
+`30-60s`, to allow session resumption. The maximum is 65535 seconds. A single
+positive value such as `60s` selects a lifetime between half that value and the
+specified limit. Use `60-60s` for exactly 60 seconds.
+
+To set server padding, append padding blocks to the lifetime, for example
+`mlkem768x25519plus.random.60s.100-64-128`. Use the same padding syntax and
+bounds as the [client](@docs/node/almagest/VlessClient). Each endpoint selects
+its own padding. Set decryption to `none` for ordinary VLESS.

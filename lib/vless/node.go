@@ -138,7 +138,7 @@ func (n *settings) form(msg any, rebuild func()) error {
 		case "decryptionSecret":
 			candidate := n.config
 			candidate.decryptionSecret, _ = formular.StringValue(m.Value)
-			_, _, err = candidate.decryptionServer(&n.Base)
+			_, err = candidate.decryptionKey(&n.Base)
 		case "privateKeySecret":
 			if n.config.security == "reality" {
 				candidate := n.config
@@ -195,7 +195,7 @@ func (n *settings) validateEdit(next config) error {
 	} else if _, err := resolveUUID(&n.Base, next.uuidSecret); err != nil {
 		return err
 	}
-	if _, _, err := next.decryptionServer(&n.Base); err != nil {
+	if _, err := next.decryptionKey(&n.Base); err != nil {
 		return err
 	}
 	if _, err := next.realitySettings(&n.Base); err != nil {
@@ -368,5 +368,5 @@ func streamFields(c config) []formular.Item {
 	items = append(items, formular.IntField("scMaxBufferedPosts", "Maximum pending POSTs per session", c.stream.MaxBufferedPosts, packetOnly))
 	key := nodekit.ConfigSecretNameField("decryptionSecret", "VLESS decryption key secret", c.decryptionSecret, false, "")
 	formular.ReadonlyWhen(formular.FieldEquals("decryption", "none"))(&key)
-	return append(items, formular.TextField("decryption", "VLESS decryption", c.decryption, formular.AllowedValues("none", decryptionProfile)), key)
+	return append(items, formular.TextField("decryption", "VLESS decryption", c.decryption), key)
 }

@@ -20,6 +20,7 @@ type visionStream struct {
 	reader, writer *vision.Conn
 	secure, raw    net.Conn
 	writeMu        sync.Mutex
+	writeClosed    bool
 }
 
 func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, error) {
@@ -117,6 +118,9 @@ func (c *visionStream) Write(p []byte) (int, error) {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if c.writeClosed {
+		return 0, net.ErrClosed
+	}
 	written := 0
 	for written < len(p) && c.writer.WriterPossiblyReplaceable() {
 		// Keep each padded frame below the backend's 8 KiB split threshold.
@@ -144,10 +148,15 @@ func (c *visionStream) Write(p []byte) (int, error) {
 func (c *visionStream) CloseWrite() error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	carrier := c.secure
 	if c.writer.WriterReplaceable() {
-		return closeWrite(c.raw)
+		carrier = c.raw
 	}
-	return closeWrite(c.secure)
+	if err := closeWrite(carrier); err != nil {
+		return err
+	}
+	c.writeClosed = true
+	return nil
 }
 
 func (c *visionStream) Close() error { return c.raw.Close() }

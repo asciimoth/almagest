@@ -3,6 +3,7 @@ package vless_test
 import (
 	"context"
 	"crypto/ecdh"
+	"crypto/mlkem"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -32,13 +33,20 @@ func TestServerKeyShareAndClipboard(t *testing.T) {
 	}
 	privateText := base64.RawURLEncoding.EncodeToString(private.Bytes())
 	publicText := base64.RawURLEncoding.EncodeToString(private.PublicKey().Bytes())
-	for _, tc := range []struct{ setting, mode, selector, query, want string }{
-		{"security", "reality", "privateKeySecret", "pbk", publicText},
-		{"decryption", "mlkem768x25519plus.native.0s", "decryptionSecret", "encryption", "mlkem768x25519plus.native.1rtt." + publicText},
+	kem, err := mlkem.GenerateKey768()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := base64.RawURLEncoding.EncodeToString(kem.Bytes())
+	kemPublic := base64.RawURLEncoding.EncodeToString(kem.EncapsulationKey().Bytes())
+	for _, tc := range []struct{ setting, mode, selector, query, secret, want string }{
+		{"security", "reality", "privateKeySecret", "pbk", privateText, publicText},
+		{"decryption", "mlkem768x25519plus.native.0s", "decryptionSecret", "encryption", privateText, "mlkem768x25519plus.native.1rtt." + publicText},
+		{"decryption", "mlkem768x25519plus.xorpub.30-60s.100-64-128", "decryptionSecret", "encryption", seed, "mlkem768x25519plus.xorpub.0rtt." + kemPublic},
 	} {
-		t.Run(tc.setting, func(t *testing.T) {
+		t.Run(tc.mode, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
-			secrets.SetSecret("server-identity", storage.Secret{Value: privateText}, "server")
+			secrets.SetSecret("server-identity", storage.Secret{Value: tc.secret}, "server")
 			secrets.SetSecret("user-uuid", storage.Secret{Value: id}, "server")
 			settings := map[string]any{
 				"Class": vless.NodeTypeVlessServer, tc.setting: tc.mode, tc.selector: "server-identity",
@@ -53,7 +61,7 @@ func TestServerKeyShareAndClipboard(t *testing.T) {
 				t.Fatal(err)
 			}
 			u, err := url.Parse(link)
-			if err != nil || u.User.Username() != id || u.Query().Get(tc.query) != tc.want || strings.Contains(link, privateText) {
+			if err != nil || u.User.Username() != id || u.Query().Get(tc.query) != tc.want || strings.Contains(link, tc.secret) {
 				t.Fatal("export did not contain the user's UUID and public key only")
 			}
 			clipboard := e.Engine.Copy("main", []uint64{node})

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/gofrs/uuid/v5"
+	"github.com/metacubex/mihomo/transport/vless/encryption"
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
@@ -180,22 +183,32 @@ func TestServerChecksBeforeDial(t *testing.T) {
 }
 
 func TestHandshakeCancellationAndTimeout(t *testing.T) {
-	for _, secure := range []bool{true, false} {
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"tls", "bare", "encrypted"} {
 		a, b := net.Pipe()
 		ctx, cancel := context.WithCancel(t.Context())
 		client, _ := wire.NewClient(uuid.Must(uuid.NewV4()).String(), "", nil)
 		n := clientNetwork{client: client, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }}}
-		if secure {
+		switch mode {
+		case "tls":
 			n.tls = &tls.Config{ServerName: "test", MinVersion: tls.VersionTLS12}
+		case "encrypted":
+			n.encryption, err = encryption.NewClient(encMethod + ".random.0rtt." + public)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		done := make(chan error, 1)
 		go func() { _, err := n.Dial(ctx, "tcp", "target.test:443"); done <- err }()
 		var first [1]byte
-		_, err := io.ReadFull(b, first[:])
+		_, err = io.ReadFull(b, first[:])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if secure && first[0] != 22 {
+		if mode == "tls" && first[0] != 22 {
 			t.Fatal("expected TLS ClientHello before credentials")
 		}
 		cancel()
@@ -212,8 +225,15 @@ func TestHandshakeCancellationAndTimeout(t *testing.T) {
 			a, b = net.Pipe()
 			ctx, cancel = context.WithCancel(t.Context())
 			s := inbound{}
-			if secure {
+			switch mode {
+			case "tls":
 				s.tls = &tls.Config{MinVersion: tls.VersionTLS12}
+			case "encrypted":
+				s.decryption, err = encryption.NewServer(encMethod + ".random.60s." + private)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = s.decryption.Close() })
 			}
 			go func() { s.serve(ctx, b, 30*time.Millisecond); done <- nil }()
 			if endEarly {
@@ -368,6 +388,12 @@ func TestRelayWriteErrorUnblocksReverseWrite(t *testing.T) {
 }
 
 func TestTCPHalfClose(t *testing.T) {
+	for _, profile := range []string{"plain", "random", "vision"} {
+		t.Run(profile, func(t *testing.T) { testTCPHalfClose(t, profile) })
+	}
+}
+
+func testTCPHalfClose(t *testing.T, profile string) {
 	// Use TCP to exercise FIN in each direction. The target replies only after
 	// it has received the client's complete upload and EOF.
 	listen := func() net.Listener {
@@ -383,12 +409,37 @@ func TestTCPHalfClose(t *testing.T) {
 	client, _ := wire.NewClient(id.String(), "", nil)
 	direct := &dialNetwork{dial: (&net.Dialer{}).DialContext}
 	s := inbound{proxy: direct, users: map[uuid.UUID]string{id: ""}}
+	n := clientNetwork{address: proxy.Addr().String(), client: client, upstream: direct}
+	switch profile {
+	case "vision":
+		site := httptest.NewTLSServer(nil)
+		t.Cleanup(site.Close)
+		s.tls, s.users[id] = site.TLS, visionFlow
+		n.tls = site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		n.tls.ServerName = "example.com"
+		n.flow, n.credential = visionFlow, id
+	case "random":
+		private, public, _, err := encryption.GenX25519("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.encryption, err = encryption.NewClient(encMethod + ".random.1rtt." + public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.decryption, err = encryption.NewServer(encMethod + ".random.0s." + private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.decryption.Close() })
+	}
 	go func() {
 		c, err := proxy.Accept()
 		if err == nil {
 			s.serve(t.Context(), c, time.Second)
 		}
 	}()
+	allowReply := make(chan struct{})
 	go func() {
 		c, err := origin.Accept()
 		if err != nil {
@@ -396,9 +447,13 @@ func TestTCPHalfClose(t *testing.T) {
 		}
 		defer c.Close() //nolint:errcheck
 		data, _ := io.ReadAll(c)
+		select {
+		case <-allowReply:
+		case <-t.Context().Done():
+			return
+		}
 		_, _ = c.Write(append([]byte("reply "), data...))
 	}()
-	n := clientNetwork{address: proxy.Addr().String(), client: client, upstream: direct}
 	c, err := n.DialTCP(t.Context(), "tcp", "", origin.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -411,6 +466,10 @@ func TestTCPHalfClose(t *testing.T) {
 	if err = c.CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
+	if n, err := c.Write([]byte("late")); n != 0 || err == nil {
+		t.Fatalf("write after CloseWrite = %d, %v", n, err)
+	}
+	close(allowReply)
 	data, err := io.ReadAll(c)
 	if err != nil || string(data) != "reply upload" {
 		t.Fatalf("reply = %q, %v", data, err)
