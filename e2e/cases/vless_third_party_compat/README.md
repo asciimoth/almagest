@@ -50,11 +50,11 @@ mode.
 
 ## Packet and stream profiles
 
-Each packet fixture runs in both directions over bare TCP inside the test
-container. The `packetaddr-tls` fixture repeats the `packetaddr` checks with
-built-in TLS and certificate verification. A peer client sends two datagrams to
-a UDP target on the graph. An Almagest client sends a ping to a target on the
-peer network and checks the reply.
+The raw `native`, `xudp`, and `packetaddr` fixtures run in both directions over
+bare TCP inside the test container. The `packetaddr-tls` fixture repeats the
+`packetaddr` checks with built-in TLS and certificate verification. A peer
+client sends two datagrams to a UDP target on the graph. An Almagest client
+sends a ping to a target on the peer network and checks the reply.
 
 | Almagest packet encoding | Reference peer  | Peer outbound settings                                          |
 | ------------------------ | --------------- | --------------------------------------------------------------- |
@@ -72,6 +72,20 @@ A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The
 test sends replies in reverse order and checks each source address.
 
+The HTTP packet fixtures use the peers in the next table as both client and
+server. The Xray cases use built-in TLS. The sing-box HTTP cases use cleartext
+inside the isolated container.
+
+| Transport                              | Native datagrams | XUDP         | packetaddr          |
+| -------------------------------------- | ---------------- | ------------ | ------------------- |
+| WebSocket and gRPC                     | sing-box 1.12.0  | Xray 26.3.27 | sing-box 1.12.0     |
+| XHTTP stream-one, stream-up, packet-up | Xray 26.3.27     | Xray 26.3.27 | Almagest peers only |
+
+The Xray native XHTTP fixture sends to graph UDP port 443 with empty flow so
+Xray uses the native VLESS UDP command. The Go tests cover packetaddr over
+XHTTP. The pinned sing-box peer lacks XHTTP and the pinned Xray peer lacks
+packetaddr.
+
 The secure XUDP fixtures use Xray 26.3.27 as both client and server over raw
 TCP. Each Almagest node uses built-in security, `udpEnabled: true`, and
 `packetEncoding: xudp`. Each Vision server user has flow `xtls-rprx-vision`.
@@ -88,9 +102,9 @@ The Xray client sends packets to targets on the graph's MockNetwork. The
 Almagest client checks reply addresses from two sockets on the Xray side. The
 REALITY fixture with empty flow sets Xray's `xudpProxyUDP443` to `allow`.
 
-The HTTP transport fixtures run with Xray 25.3.6 in both roles. Each row has a
-built-in TLS case and an `-external` case with a graph TLS wrapper. The HTTP
-authority is `vless.test`. All use empty flow and TCP destinations.
+The following TCP destination fixtures run with Xray 25.3.6 in both roles. Each
+row has a built-in TLS case and an `-external` case with a graph TLS wrapper.
+The HTTP authority is `vless.test`. All use empty flow and TCP destinations.
 
 | Fixture | Xray stream settings                                                                   | ALPN       |
 | ------- | -------------------------------------------------------------------------------------- | ---------- |

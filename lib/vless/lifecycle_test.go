@@ -703,6 +703,7 @@ func TestStreamProfileReplacement(t *testing.T) {
 				serverConfig["muxProtocol"] = profile
 			default:
 				for _, c := range []map[string]any{clientConfig, serverConfig} {
+					c["udpEnabled"] = true
 					c["network"] = profile
 					if profile == "stream-up" || profile == "packet-up" {
 						c["network"] = "xhttp"
@@ -760,7 +761,40 @@ func TestStreamProfileReplacement(t *testing.T) {
 			if _, err := io.ReadFull(a, reply[:]); err != nil || string(reply[:]) != "go" {
 				t.Fatalf("reply after read deadline = %q, %v", reply, err)
 			}
+			var pending chan error
+			if clientConfig["udpEnabled"] == true {
+				udp, err := sys.OutNetwork.ListenUDP(t.Context(), "udp4", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer udp.Close() //nolint:errcheck
+				packets, err := out.Network.PacketDial(t.Context(), "udp4", udp.LocalAddr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer packets.Close() //nolint:errcheck
+				if _, err = packets.Write([]byte("active")); err != nil {
+					t.Fatal(err)
+				}
+				_ = udp.SetReadDeadline(time.Now().Add(3 * time.Second))
+				var buf [16]byte
+				if n, _, err := udp.ReadFrom(buf[:]); err != nil || string(buf[:n]) != "active" {
+					t.Fatal("UDP relay", err)
+				}
+				pending = make(chan error, 1)
+				go func() { _, err := packets.Read(make([]byte, 1)); pending <- err }()
+			}
 			e.Engine.RemoveLink("main", link)
+			if pending != nil {
+				select {
+				case err := <-pending:
+					if err == nil {
+						t.Fatal("packet read succeeded after out link removal")
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("packet read blocked after out link removal")
+				}
+			}
 			requireClosedConnection(t, a)
 			requireClosedConnection(t, b)
 			attach(client, "out")

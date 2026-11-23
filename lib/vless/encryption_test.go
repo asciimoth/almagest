@@ -196,6 +196,17 @@ func TestEncryptionBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client := defaults(false)
+	client.encryption = encPrefix + public
+	for _, encrypted := range []config{client, c} {
+		if err := encrypted.validateProfile(); err != nil {
+			t.Fatal(err)
+		}
+		encrypted.udpEnabled = true
+		if err := encrypted.validateProfile(); err == nil {
+			t.Errorf("accepted UDP with VLESS Encryption (server=%v)", encrypted.server)
+		}
+	}
 	c.decryption = encMethod + ".native.0s." + seed
 	if err := c.validateProfile(); err == nil || strings.Contains(err.Error(), seed) {
 		t.Fatal("inline server key accepted or disclosed")

@@ -595,7 +595,7 @@ func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 	for _, server := range []bool{true, false} {
 		for _, network := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up"} {
 			for _, builtin := range []bool{true, false} {
-				fields := map[string]any{"network": network, "host": "relay.test", "path": "/relay", "serviceName": "Graph", "xhttpMode": "stream-one", "tlsEnabled": builtin}
+				fields := map[string]any{"udpEnabled": true, "network": network, "host": "relay.test", "path": "/relay", "serviceName": "Graph", "xhttpMode": "stream-one", "tlsEnabled": builtin}
 				if network == "packet-up" || network == "stream-up" {
 					fields["network"] = "xhttp"
 					fields["xhttpMode"] = network
@@ -624,7 +624,7 @@ func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 				if err != nil || !cfg.sameRuntime(restored) {
 					t.Fatal("lost transport on restore", err)
 				}
-				for _, bad := range []map[string]any{{"network": ""}, {"security": "reality"}, {"udpEnabled": true}, {"flow": visionFlow}} {
+				for _, bad := range []map[string]any{{"network": ""}, {"security": "reality"}, {"flow": visionFlow}} {
 					if _, err := cfg.withValues(bad, false); err == nil {
 						t.Fatal("accepted incompatible profile edit", bad)
 					}

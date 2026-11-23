@@ -80,9 +80,12 @@ func (c config) validateProfile() error {
 	if encrypted && c.stream.HTTP() {
 		return errors.New("VLESS Encryption requires raw transport")
 	}
+	if encrypted && c.udpEnabled {
+		return errors.New("VLESS Encryption requires TCP destinations")
+	}
 	if c.stream.HTTP() || encrypted {
-		if c.security != "" || c.udpEnabled || c.flow != "" {
-			return errors.New("this profile requires TCP, ordinary TLS or external TLS, and empty flow")
+		if c.security != "" || c.flow != "" {
+			return errors.New("this profile requires ordinary TLS or external TLS, and empty flow")
 		}
 		for _, u := range c.users {
 			if u.Flow != "" {

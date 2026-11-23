@@ -136,7 +136,7 @@ def stream(server, mode, wrong_ca=False, download_port=None):
                 transport["xhttpSettings"]["mode"] = mode.removesuffix("-external") if mode in split_modes else "stream-one"
                 if mode.startswith("packet-up"):
                     transport["xhttpSettings"]["scMaxEachPostBytes"] = 8192
-                if mode in split_modes and not server:
+                if mode in split_modes and not server and download_port is not None:
                     transport["xhttpSettings"]["downloadSettings"] = {
                         "address": "127.0.0.1", "port": download_port, "network": "xhttp",
                         "security": "tls", "tlsSettings": tls,
@@ -310,13 +310,25 @@ sing_server_tls = {"enabled": True, "certificate_path": str(directory / "server.
                    "key_path": str(directory / "server.key")}
 sing_client_tls = {"enabled": True, "server_name": "vless.test", "certificate_path": str(directory / "ca.pem")}
 packet_ports = {"native": 12100, "xudp": 12110, "packetaddr": 12120, "packetaddr-tls": 12130}
+for index, transport in enumerate(("ws", "grpc", "xhttp", "stream-up", "packet-up")):
+    for offset, encoding in enumerate(("native", "xudp", "packetaddr")):
+        if encoding == "packetaddr" and transport not in ("ws", "grpc"):
+            continue  # Neither pinned peer implements packetaddr over XHTTP.
+        packet_ports[f"{encoding}-{transport}"] = 15000 + 30 * index + 10 * offset
 Path("packet-cases").write_text("".join(f"{mode} {base}\n" for mode, base in packet_ports.items()))
+new_xray_packet_tags = set()
 for mode, base in packet_ports.items():
-    encoding = mode.removesuffix("-tls")
-    tls = mode.endswith("-tls")
+    encoding, _, transport = mode.partition("-")
+    http = transport not in ("", "tls")
+    use_sing = encoding == "packetaddr" or encoding == "native" and transport in ("", "ws", "grpc")
+    tls = transport == "tls" or http and not use_sing
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
     settings = {"udpEnabled": True, "packetEncoding": encoding, "tlsEnabled": tls}
+    if http:
+        settings.update(network=transport_profile(transport), host="vless.test", path="/graph", serviceName="GraphTunnel")
+        if settings["network"] == "xhttp":
+            settings["xhttpMode"] = "stream-one" if transport == "xhttp" else transport
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
          uuidSecret="peer", serverName="vless.test", **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
@@ -328,12 +340,20 @@ for mode, base in packet_ports.items():
         node("SOCKS " + client, "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{client}] Network"],
              socksHost="127.0.0.1", socksPort=base+3, wsHost="", wsPort=0,
              commands={"cmdUDPAssoc": True})
-    if encoding in ("native", "packetaddr"):
+    if use_sing:
         forward = "forward-" + mode
         inbound = {"type": "vless", "tag": server, "listen": "127.0.0.1", "listen_port": base+1,
                    "users": [{"uuid": identity}]}
         outbound = {"type": "vless", "tag": client, "server": "127.0.0.1", "server_port": base,
                     "uuid": identity, "packet_encoding": "" if encoding == "native" else encoding}
+        if http:
+            sing_transport = {"type": transport}
+            if transport == "grpc":
+                sing_transport["service_name"] = "GraphTunnel"
+                nodes[server]["host"] = f"127.0.0.1:{base}"
+            else:
+                sing_transport.update(path="/graph", headers={"Host": "vless.test"})
+            inbound["transport"] = outbound["transport"] = sing_transport
         if tls:
             inbound["tls"] = sing_server_tls
             outbound["tls"] = sing_client_tls
@@ -350,16 +370,31 @@ for mode, base in packet_ports.items():
             sources.append(socks)
         sing["route"]["rules"].append({"inbound": sources, "action": "route", "outbound": client})
     else:
-        inbounds.extend([
-            {"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
-             "settings": {"decryption": "none", "clients": [{"id": identity}]}},
-            {"tag": "udp-forward", "listen": "127.0.0.1", "port": base+2, "protocol": "dokodemo-door",
-             "settings": {"address": "127.0.0.1", "port": 18100, "network": "udp"}}])
-        outbounds.append({"tag": client, "protocol": "vless",
-                          "mux": {"enabled": True, "concurrency": -1, "xudpConcurrency": 1},
-                          "settings": {"vnext": [{"address": "127.0.0.1", "port": base,
-                                                  "users": [{"id": identity, "encryption": "none"}]}]}})
-        rules.append({"type": "field", "inboundTag": ["udp-forward"], "outboundTag": client})
+        forward = "forward-" + mode
+        inbound = {"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
+                   "settings": {"decryption": "none", "clients": [{"id": identity}]}}
+        outbound = {"tag": client, "protocol": "vless",
+                    "settings": {"vnext": [{"address": "127.0.0.1", "port": base,
+                                            "users": [{"id": identity, "encryption": "none"}]}]}}
+        if http:
+            inbound["streamSettings"] = stream(True, transport)
+            outbound["streamSettings"] = stream(False, transport)
+        # Xray uses native UDP for port 443 with empty flow.
+        target_port = 443 if encoding == "native" else 18100
+        udp_forward = {"tag": forward, "listen": "127.0.0.1", "port": base+2, "protocol": "dokodemo-door",
+                       "settings": {"address": "127.0.0.1", "port": target_port, "network": "udp"}}
+        inbounds.extend([inbound, udp_forward])
+        outbounds.append(outbound)
+        sources = [forward]
+        if encoding == "xudp":
+            outbound["mux"] = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1}
+            socks = "socks-" + mode
+            inbounds.append({"tag": socks, "listen": "127.0.0.1", "port": base+4,
+                             "protocol": "socks", "settings": {"auth": "noauth", "udp": True}})
+            sources.append(socks)
+        rules.append({"type": "field", "inboundTag": sources, "outboundTag": client})
+        if http:
+            new_xray_packet_tags.update([client, server, *sources])
 
 # Each pair shares one raw VLESS carrier for simultaneous TCP destinations.
 for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
@@ -520,7 +555,8 @@ peer_config = {
 
 
 def uses_new_peer(tag):
-    return "encrypted" in tag or any(tag.endswith(" " + mode) for mode in packet_modes + split_modes)
+    return ("encrypted" in tag or tag in new_xray_packet_tags
+            or any(tag.endswith(" " + mode) for mode in packet_modes + split_modes))
 
 
 for newer, name in ((False, "xray.json"), (True, "encryption.json")):

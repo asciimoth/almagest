@@ -15,8 +15,8 @@ reply. Xray supports a full stream close. If an Xray reader falls behind and
 fills its receive queue, that stream closes. Other streams can continue.
 
 To send datagrams, select **Enable UDP** and match **Packet encoding** to the
-server. The default encoding, `native`, sends packets to one destination per TCP
-connection. Select `xudp` for a packet socket that can send to several
+server. The default encoding, `native`, sends packets to one destination per
+VLESS stream. Select `xudp` for a packet socket that can send to several
 destinations and report the source of each reply. Select `packetaddr` for
 sing-box peers that use addressed packets with IPv4 or IPv6 destinations. Supply
 an IP address without a zone for each destination. A `packetaddr` frame can
@@ -75,10 +75,11 @@ from **HTTP Client**. Each example includes a demo UUID in its database. Only
 
 ## HTTP transports and VLESS Encryption
 
-Select the same **Stream transport** on both nodes. Use TCP destinations and an
-empty flow. The client first connects through **out**, completes TLS, then opens
-the HTTP stream and sends the VLESS request. The HTTP host can differ from the
-dial address and certificate name.
+Select the same **Stream transport** on both nodes. Use an empty flow. For UDP
+destinations, enable UDP on both peers and select the same packet encoding. For
+XHTTP with `packetaddr`, use Almagest at both ends. The client first connects
+through **out**, completes TLS, then opens the HTTP stream and sends the VLESS
+request. The HTTP host can differ from the dial address and certificate name.
 
 | Transport | Peer settings                                                                        |
 | --------- | ------------------------------------------------------------------------------------ |

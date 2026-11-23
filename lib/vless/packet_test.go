@@ -80,7 +80,7 @@ func targetSocket(t *testing.T, proxy gonnect.Network, family, address string) g
 
 func receive(t *testing.T, c net.PacketConn, want string) net.Addr {
 	t.Helper()
-	data := make([]byte, 100)
+	data := make([]byte, len(want)+1)
 	n, from, err := c.ReadFrom(data)
 	if err != nil || string(data[:n]) != want {
 		t.Fatalf("received %q from %v, want %q: %v", data[:n], from, want, err)

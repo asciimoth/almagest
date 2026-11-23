@@ -173,7 +173,9 @@ PYTHON
      python3 xudp_association.py "$((base+3))" peer skip443 --family "$family"
      python3 xudp_association.py "$((base+4))" graph skip443 --family "$family"
    done
- elif [[ $mode == xudp ]]; then
+ elif [[ $mode == xudp* ]]; then
+   wait_socks_listener "$((base+4))"
+   python3 xudp_association.py "$((base+4))" graph skip443
    wait_socks_listener "$((base+3))"
    python3 xudp_association.py "$((base+3))" peer skip443
  fi
