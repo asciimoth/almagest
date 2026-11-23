@@ -303,6 +303,12 @@ func (n *settings) block() formular.Block {
 		)
 	}
 	items = append(items, streamFields(c)...)
+	muxOff := formular.ReadonlyWhen(formular.FieldEquals("muxProtocol", "none"))
+	items = append(items,
+		formular.TextField("muxProtocol", "TCP mux protocol", c.mux.Protocol, formular.AllowedValues("none", "xray", "yamux")),
+		formular.IntField("muxMaxConnections", "Maximum mux connections", c.mux.Connections, muxOff),
+		formular.IntField("muxMaxStreams", "Maximum streams per mux connection", c.mux.Streams, muxOff),
+	)
 	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp"))
 	formular.ReadonlyWhen(formular.FieldEquals("udpEnabled", false))(&encoding)
 	items = append(items, formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled), encoding)

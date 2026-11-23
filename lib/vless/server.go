@@ -311,7 +311,7 @@ func (n *serverNode) start() {
 		n.runtimeError = err.Error()
 		return
 	}
-	service := inbound{stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	service := inbound{mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		if dec != nil {
 			defer dec.Close() //nolint:errcheck

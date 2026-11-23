@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
@@ -21,6 +22,7 @@ import (
 type user struct{ ID, Name, Secret, Flow string }
 
 type config struct {
+	mux                                      streammux.Config
 	stream                                   streamtransport.Profile
 	downloadAddress                          string
 	encryption, decryption, decryptionSecret string
@@ -34,6 +36,9 @@ type config struct {
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
+	if c.mux.Protocol != next.mux.Protocol || (c.mux.Enabled() && c.mux != next.mux) {
+		return false
+	}
 	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
 		return false
 	}
@@ -102,6 +107,7 @@ func (c config) userSelectors() map[[2]string]int {
 
 func defaults(server bool) config {
 	c := config{
+		mux:        streammux.Config{Protocol: "none", Connections: 4, Streams: 8},
 		profile:    profile{fingerprint: "chrome120"},
 		stream:     streamtransport.Profile{Network: "raw", Path: "/", Mode: "stream-one"},
 		encryption: "none", decryption: "none",
@@ -128,7 +134,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		id  string
 		ptr *string
 	}{
-		{"address", &c.address},
+		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
 		{"network", &c.stream.Network}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
 		{"downloadAddress", &c.downloadAddress}, {"downloadHost", &c.stream.DownloadHost}, {"downloadPath", &c.stream.DownloadPath},
 		{"encryption", &c.encryption}, {"decryption", &c.decryption}, {"decryptionSecret", &c.decryptionSecret},
@@ -149,7 +155,13 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			*field.ptr = strings.TrimSpace(value)
 		}
 	}
-	for key, field := range map[string]*int{"scMaxEachPostBytes": &c.stream.MaxPostBytes, "scMinPostsIntervalMs": &c.stream.MinPostIntervalMS, "scMaxBufferedPosts": &c.stream.MaxBufferedPosts} {
+	for key, field := range map[string]*int{
+		"muxMaxConnections":    &c.mux.Connections,
+		"muxMaxStreams":        &c.mux.Streams,
+		"scMaxEachPostBytes":   &c.stream.MaxPostBytes,
+		"scMinPostsIntervalMs": &c.stream.MinPostIntervalMS,
+		"scMaxBufferedPosts":   &c.stream.MaxBufferedPosts,
+	} {
 		if raw, ok := values[key]; ok {
 			value, ok := formular.IntValue(raw)
 			if !ok {
@@ -283,6 +295,7 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 
 func (c config) values() map[string]any {
 	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "packetEncoding": c.packetEncoding, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
+	v["muxProtocol"], v["muxMaxConnections"], v["muxMaxStreams"] = c.mux.Protocol, c.mux.Connections, c.mux.Streams
 	v["network"] = c.stream.Network
 	v["host"] = c.stream.Host
 	v["path"] = c.stream.Path

@@ -1847,6 +1847,15 @@
           "address": {
             "label": "Server address"
           },
+          "muxProtocol": {
+            "label": "TCP mux protocol"
+          },
+          "muxMaxConnections": {
+            "label": "Maximum mux connections"
+          },
+          "muxMaxStreams": {
+            "label": "Maximum streams per mux connection"
+          },
           "udpEnabled": {
             "label": "Enable UDP"
           },
@@ -1935,6 +1944,15 @@
           },
           "address": {
             "label": "Listen address"
+          },
+          "muxProtocol": {
+            "label": "TCP mux protocol"
+          },
+          "muxMaxConnections": {
+            "label": "Maximum mux connections"
+          },
+          "muxMaxStreams": {
+            "label": "Maximum streams per mux connection"
           },
           "udpEnabled": {
             "label": "Enable UDP"

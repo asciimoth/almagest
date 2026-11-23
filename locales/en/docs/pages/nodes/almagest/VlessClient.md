@@ -5,6 +5,15 @@ Connect applications to [Network](@port/left/Network). Connect
 sends the requested destination hostname to the server for resolution. The
 default profile uses VLESS version 0 over raw TCP with encryption `none`.
 
+To share TCP connections, select **TCP mux protocol** on both peers. Select
+`xray` for Xray Mux.Cool or `yamux` for sing-box with multiplex padding off. Use
+raw transport, empty flow, and encryption `none`. The default protocol is
+`none`. Set the maximum number of mux connections (1 to 256, default 4) and
+streams per connection (1 to 64, default 8). An empty carrier closes after one
+minute. Yamux supports closing the write side of a stream while reading the
+reply. Xray supports a full stream close. If an Xray reader falls behind and
+fills its receive queue, that stream closes. Other streams can continue.
+
 To send datagrams, select **Enable UDP** and match **Packet encoding** to the
 server. The default encoding, `native`, sends packets to one destination per TCP
 connection. Select `xudp` for a packet socket that can send to several

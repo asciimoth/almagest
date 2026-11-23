@@ -21,6 +21,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/dchest/siphash v1.2.3
 	github.com/gofrs/uuid/v5 v5.4.0
+	github.com/libp2p/go-yamux/v5 v5.1.0
 	github.com/metacubex/mihomo v1.19.34
 	github.com/metacubex/utls v1.9.0-alpha.1
 	github.com/miekg/dns v1.1.72
@@ -51,6 +52,7 @@ require (
 	github.com/google/btree v1.1.3 // indirect
 	github.com/hjson/hjson-go/v4 v4.6.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
+	github.com/libp2p/go-buffer-pool v0.0.2 // indirect
 	github.com/metacubex/blake3 v0.1.0 // indirect
 	github.com/metacubex/cpu v0.1.2 // indirect
 	github.com/metacubex/hkdf v0.1.0 // indirect

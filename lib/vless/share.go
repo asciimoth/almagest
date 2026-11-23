@@ -280,6 +280,9 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 	if !p.tlsEnabled && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
 		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
 	}
+	if p.mux.Enabled() {
+		return "", errors.New("muxProtocol: TCP mux settings cannot be represented")
+	}
 	if p.udpEnabled {
 		return "", errors.New("udpEnabled: packet settings cannot be represented")
 	}

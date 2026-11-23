@@ -1,0 +1,513 @@
+package streammux
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	vmess "github.com/sagernet/sing-vmess"
+	M "github.com/sagernet/sing/common/metadata"
+)
+
+func TestMuxStreamLifecycle(t *testing.T) {
+	for _, protocol := range []string{Xray, Yamux} {
+		t.Run(protocol, func(t *testing.T) {
+			cfg := Config{Protocol: protocol, Connections: 1, Streams: 2}
+			type target struct {
+				net.Conn
+				dst string
+			}
+			targets := make(chan target, 4)
+			raw := make(chan net.Conn, 2)
+			var dials atomic.Int32
+			pool := NewPool(cfg, func(ctx context.Context) (net.Conn, error) {
+				a, b := net.Pipe()
+				dials.Add(1)
+				raw <- a
+				go func() {
+					defer b.Close() //nolint:errcheck
+					cfg.Serve(t.Context(), b, func(_ context.Context, _, dst string) (net.Conn, error) {
+						x, y := net.Pipe()
+						targets <- target{y, dst}
+						return x, nil
+					})
+				}()
+				return a, nil
+			})
+			defer pool.Close()
+			pool.idle = 20 * time.Millisecond
+			open := func(dst string) (net.Conn, net.Conn) {
+				t.Helper()
+				c, err := pool.Dial(t.Context(), M.ParseSocksaddr(dst))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+				select {
+				case target := <-targets:
+					if target.dst != dst {
+						t.Fatalf("got destination %s", target.dst)
+					}
+					_ = target.SetDeadline(time.Now().Add(5 * time.Second))
+					return c, target
+				case <-time.After(time.Second):
+					t.Fatal("missing destination")
+					return nil, nil
+				}
+			}
+			a, first := open("one.example:443")
+			defer first.Close() //nolint:errcheck
+			b, second := open("two.example:80")
+			defer second.Close() //nolint:errcheck
+			if _, err := pool.Dial(t.Context(), M.ParseSocksaddr("full.test:1")); !errors.Is(err, errLimit) {
+				t.Fatalf("capacity: %v", err)
+			}
+			if dials.Load() != 1 {
+				t.Fatal("streams used separate carriers")
+			}
+
+			// Leave the first destination unread while the second stream transfers data.
+			blocked := make(chan error, 1)
+			go func() {
+				_, err := io.CopyN(a, bytes.NewReader(make([]byte, 4<<20)), 4<<20)
+				blocked <- err
+			}()
+			data := []byte("independent response")
+			go func() { _, _ = second.Write(data) }()
+			buf := make([]byte, len(data))
+			if _, err := io.ReadFull(b, buf); err != nil || !bytes.Equal(data, buf) {
+				t.Fatalf("second stream: %q, %v", buf, err)
+			}
+			if err := a.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-blocked:
+				if err == nil {
+					t.Fatal("blocked write completed before the destination read")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("blocked writer survived close")
+			}
+			carrier := <-raw
+			_ = carrier.Close()
+			if _, err := b.Read(buf); err == nil {
+				t.Fatal("read survived carrier failure")
+			}
+			_ = b.Close()
+			c, third := open("after-failure.example:80")
+			_ = third.Close()
+			_ = c.Close()
+			if dials.Load() != 2 {
+				t.Fatal("failed carrier reused")
+			}
+			deadline := time.Now().Add(time.Second)
+			for {
+				pool.mu.Lock()
+				empty := len(pool.entries) == 0
+				pool.mu.Unlock()
+				if empty {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("idle carrier stayed open")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestMuxHalfClose(t *testing.T) {
+	for _, protocol := range []string{Xray, Yamux} {
+		t.Run(protocol, func(t *testing.T) {
+			target, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer target.Close() //nolint:errcheck
+			cfg := Config{Protocol: protocol, Connections: 1, Streams: 2}
+			pool := NewPool(cfg, func(context.Context) (net.Conn, error) {
+				a, b := net.Pipe()
+				go func() {
+					defer b.Close() //nolint:errcheck
+					cfg.Serve(t.Context(), b, (&net.Dialer{}).DialContext)
+				}()
+				return a, nil
+			})
+			defer pool.Close()
+			c, err := pool.Dial(t.Context(), M.ParseSocksaddr(target.Addr().String()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+			err = c.(interface{ CloseWrite() error }).CloseWrite()
+			if protocol == Xray {
+				if !errors.Is(err, errors.ErrUnsupported) {
+					t.Fatalf("CloseWrite = %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := target.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close() //nolint:errcheck
+			_ = peer.SetDeadline(time.Now().Add(time.Second))
+			var b [1]byte
+			if _, err = peer.Read(b[:]); err != io.EOF {
+				t.Fatalf("target EOF: %v", err)
+			}
+			if _, err = peer.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
+				t.Fatalf("reply after FIN: %v", err)
+			}
+		})
+	}
+}
+
+func TestMuxCancelSetup(t *testing.T) {
+	cfg := Config{Protocol: Xray, Connections: 1, Streams: 1}
+	started := make(chan struct{})
+	p := NewPool(cfg, func(ctx context.Context) (net.Conn, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	done := make(chan error, 1)
+	go func() { _, err := p.Dial(t.Context(), M.ParseSocksaddr("one.test:80")); done <- err }()
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := p.Dial(ctx, M.ParseSocksaddr("two.test:80")); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	p.Close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("setup survived pool close")
+	}
+}
+
+func TestSingMuxRejectsUnsupportedPreface(t *testing.T) {
+	for _, header := range [][]byte{{0, 0}, {0, 2}, {1, 1, 1}, {2, 1}} {
+		a, b := net.Pipe()
+		done := make(chan error, 1)
+		go func() { _, err := (Config{Protocol: Yamux, Streams: 1}).start(b, true); done <- err }()
+		_, _ = a.Write(header)
+		if err := <-done; err == nil {
+			t.Errorf("accepted preface %x", header)
+		}
+		_ = a.Close()
+		_ = b.Close()
+	}
+}
+
+func TestMuxReusesSingleSlot(t *testing.T) {
+	for _, protocol := range []string{Xray, Yamux} {
+		t.Run(protocol, func(t *testing.T) {
+			cfg := Config{Protocol: protocol, Connections: 1, Streams: 1}
+			pool := NewPool(cfg, func(context.Context) (net.Conn, error) {
+				a, b := net.Pipe()
+				go func() {
+					defer b.Close() //nolint:errcheck
+					cfg.Serve(t.Context(), b, func(context.Context, string, string) (net.Conn, error) {
+						x, y := net.Pipe()
+						go func() { defer y.Close(); _, _ = io.Copy(y, y) }() //nolint:errcheck
+						return x, nil
+					})
+				}()
+				return a, nil
+			})
+			defer pool.Close()
+			for i := 0; i < 30; i++ {
+				c, err := pool.Dial(t.Context(), M.ParseSocksaddr("repeat.test:80"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = c.SetDeadline(time.Now().Add(time.Second))
+				value := []byte{byte(i)}
+				if _, err = c.Write(value); err != nil {
+					t.Fatal(i, err)
+				}
+				if _, err = io.ReadFull(c, value); err != nil || value[0] != byte(i) {
+					t.Fatal(i, err)
+				}
+				if err = c.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+type blockedTarget struct {
+	net.Conn
+	writing chan struct{}
+}
+
+func (c blockedTarget) Write(b []byte) (int, error) {
+	close(c.writing)
+	return c.Conn.Write(b)
+}
+
+func TestXrayResetReleasesBlockedTarget(t *testing.T) {
+	cfg := Config{Protocol: Xray, Connections: 1, Streams: 1}
+	carrier, remote := net.Pipe()
+	target, blocked := net.Pipe()
+	writing := make(chan struct{})
+	defer blocked.Close() //nolint:errcheck
+	recovered, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	var dials atomic.Int32
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		defer remote.Close() //nolint:errcheck
+		cfg.Serve(t.Context(), remote, func(context.Context, string, string) (net.Conn, error) {
+			if dials.Add(1) == 1 {
+				return blockedTarget{target, writing}, nil
+			}
+			return recovered, nil
+		})
+	}()
+	pool := NewPool(cfg, func(context.Context) (net.Conn, error) { return carrier, nil })
+	defer func() { pool.Close(); <-served }()
+	dst := M.ParseSocksaddr("blocked.example:443")
+	c, err := pool.Dial(t.Context(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-writing:
+	case <-time.After(time.Second):
+		t.Fatal("relay did not start the destination write")
+	}
+	// The destination never reads. Filling the stream queue resets this
+	// stream while its relay is blocked in the destination's Write.
+	if _, err := c.Write(make([]byte, 1<<20)); err == nil {
+		t.Fatal("expected the saturated stream to reset")
+	}
+	_ = c.Close()
+	next, err := pool.Dial(t.Context(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close() //nolint:errcheck
+	_ = next.SetReadDeadline(time.Now().Add(time.Second))
+	_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Write([]byte("ok")); err != nil {
+		t.Fatalf("second destination: %v", err)
+	}
+	var reply [2]byte
+	if _, err := io.ReadFull(next, reply[:]); err != nil || string(reply[:]) != "ok" {
+		t.Fatalf("second stream: %q, %v", reply, err)
+	}
+}
+
+func TestYamuxCancelDuringPreface(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, server := net.Pipe()
+	defer client.Close() //nolint:errcheck
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer server.Close() //nolint:errcheck
+		Config{Protocol: Yamux, Connections: 1, Streams: 1}.Serve(ctx, server, nil)
+	}()
+	if _, err := client.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("server still waiting for an incomplete yamux preface")
+	}
+}
+
+type observedWriteConn struct {
+	net.Conn
+	started chan struct{}
+	once    sync.Once
+}
+
+func (c *observedWriteConn) Write(b []byte) (int, error) {
+	c.once.Do(func() { close(c.started) })
+	return c.Conn.Write(b)
+}
+
+func TestXrayCancelStreamOpen(t *testing.T) {
+	cfg := Config{Protocol: Xray, Connections: 1, Streams: 2}
+	client, server := net.Pipe()
+	defer server.Close() //nolint:errcheck
+	carrier := &observedWriteConn{Conn: client, started: make(chan struct{})}
+	pool := NewPool(cfg, func(context.Context) (net.Conn, error) { return carrier, nil })
+	defer pool.Close()
+	dst := M.ParseSocksaddr("open.test:80")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := pool.Dial(ctx, dst)
+		done <- err
+	}()
+	select {
+	case <-carrier.started:
+	case <-time.After(time.Second):
+		t.Fatal("open frame was never written")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled open returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("open ignored cancellation")
+	}
+
+	// The pending write may finish after cancellation. Read its New and
+	// End frames, then check that another destination can use the carrier.
+	_ = server.SetReadDeadline(time.Now().Add(time.Second))
+	var size [2]byte
+	for _, status := range []byte{vmess.StatusNew, vmess.StatusEnd} {
+		if _, err := io.ReadFull(server, size[:]); err != nil {
+			t.Fatal(err)
+		}
+		meta := make([]byte, binary.BigEndian.Uint16(size[:]))
+		if _, err := io.ReadFull(server, meta); err != nil || len(meta) < 4 || meta[2] != status {
+			t.Fatalf("expected frame %d, got %x, %v", status, meta, err)
+		}
+	}
+	target, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	go cfg.Serve(t.Context(), server, func(context.Context, string, string) (net.Conn, error) {
+		return target, nil
+	})
+	c, err := pool.Dial(t.Context(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	go func() { _, _ = peer.Write([]byte("ok")) }()
+	var reply [2]byte
+	if _, err := io.ReadFull(c, reply[:]); err != nil || string(reply[:]) != "ok" {
+		t.Fatalf("reply after cancelled open: %q, %v", reply, err)
+	}
+}
+
+func TestYamuxConcurrentWritesRespectWindow(t *testing.T) {
+	cfg := Config{Protocol: Yamux, Connections: 1, Streams: 1}
+	client, server := net.Pipe()
+	target, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	go cfg.Serve(t.Context(), server, func(context.Context, string, string) (net.Conn, error) {
+		return target, nil
+	})
+	pool := NewPool(cfg, func(context.Context) (net.Conn, error) { return client, nil })
+	defer pool.Close()
+	c, err := pool.Dial(t.Context(), M.ParseSocksaddr("receiver.test:80"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	// Keep the destination unread until all writers hit the same deadline.
+	_ = c.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+	const writers = 12
+	data := make([]byte, 1<<20)
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for range writers {
+		go func() {
+			<-start
+			_, err := c.Write(data)
+			results <- err
+		}()
+	}
+	close(start)
+	for range writers {
+		if err := <-results; !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("blocked write returned %v", err)
+		}
+	}
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	// The carrier must still deliver a response on the same stream.
+	go func() { _, _ = peer.Write([]byte("ok")) }()
+	var reply [2]byte
+	if _, err := io.ReadFull(c, reply[:]); err != nil || string(reply[:]) != "ok" {
+		t.Fatalf("reply after concurrent writes: %q, %v", reply, err)
+	}
+}
+
+func TestXrayEndReleasesBlockedTarget(t *testing.T) {
+	for _, destination := range []string{"stalled", "resumed"} {
+		t.Run(destination, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := Config{Protocol: Xray, Connections: 1, Streams: 1}
+				client, server := net.Pipe()
+				target, peer := net.Pipe()
+				defer peer.Close() //nolint:errcheck
+				writing := make(chan struct{})
+				go cfg.Serve(t.Context(), server, func(context.Context, string, string) (net.Conn, error) {
+					return blockedTarget{target, writing}, nil
+				})
+				pool := NewPool(cfg, func(context.Context) (net.Conn, error) { return client, nil })
+				defer pool.Close()
+				c, err := pool.Dial(t.Context(), M.ParseSocksaddr("blocked.test:80"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := c.Write([]byte("pending")); err != nil {
+					t.Fatal(err)
+				}
+				<-writing
+				if err := c.Close(); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if destination == "resumed" {
+					time.Sleep(drainTimeout / 2)
+					_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+					var data [7]byte
+					if _, err := io.ReadFull(peer, data[:]); err != nil || string(data[:]) != "pending" {
+						t.Fatalf("pending payload: %q, %v", data, err)
+					}
+				} else {
+					time.Sleep(drainTimeout)
+				}
+				synctest.Wait()
+				_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+				if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+					t.Fatalf("target survived stream close: %v", err)
+				}
+			})
+		})
+	}
+}

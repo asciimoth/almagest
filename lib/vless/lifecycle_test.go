@@ -639,7 +639,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 }
 
 func TestStreamProfileReplacement(t *testing.T) {
-	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "encrypted", "encrypted-resumed"} {
+	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "encrypted", "encrypted-resumed", "xray", "yamux"} {
 		t.Run(profile, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
@@ -689,14 +689,18 @@ func TestStreamProfileReplacement(t *testing.T) {
 				secrets.SetSecret("private", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(k.Bytes())}, "server")
 				return "mlkem768x25519plus.native.1rtt." + base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())
 			}
-			if profile == "encrypted" || profile == "encrypted-resumed" {
+			switch profile {
+			case "encrypted", "encrypted-resumed":
 				clientConfig["encryption"] = rotate()
 				serverConfig["decryption"] = "mlkem768x25519plus.native.0s"
 				if profile == "encrypted-resumed" {
 					serverConfig["decryption"] = "mlkem768x25519plus.random.60s"
 				}
 				serverConfig["decryptionSecret"] = "private"
-			} else {
+			case "xray", "yamux":
+				clientConfig["muxProtocol"] = profile
+				serverConfig["muxProtocol"] = profile
+			default:
 				for _, c := range []map[string]any{clientConfig, serverConfig} {
 					c["network"] = profile
 					if profile == "stream-up" || profile == "packet-up" {

@@ -5,6 +5,17 @@ Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
 node publishes its bound address after the listener opens. By default, it
 accepts VLESS version 0 TCP connections with decryption `none`.
 
+To share TCP connections, select **TCP mux protocol** on both peers. Select
+`xray` for Xray Mux.Cool or `yamux` for sing-box with multiplex padding off. Use
+raw transport, empty flow, and encryption `none`. The default protocol is
+`none`. Set the maximum number of mux connections (1 to 256, default 4) and
+streams per connection (1 to 64, default 8). An empty carrier closes after one
+minute. Yamux supports closing the write side of a stream while reading the
+reply. Xray supports a full stream close. If an Xray reader falls behind and
+fills its receive queue, that stream closes. Other streams can continue. After a
+clean Xray stream close, the server gives the destination up to five seconds to
+accept pending data.
+
 To accept datagrams, select **Enable UDP** and match **Packet encoding** to the
 client. Choose `native` for one destination per stream or `xudp` for addressed
 datagrams. **listen** accepts TCP for both. All UDP sockets and destination

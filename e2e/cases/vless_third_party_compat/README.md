@@ -102,3 +102,18 @@ when the server offers tickets.
 
 The Go ticket lifecycle test checks which connections used a full handshake,
 resumed with a ticket, or failed because the server discarded the ticket.
+
+## TCP multiplexing
+
+Each fixture runs Almagest as both client and server with raw TCP, empty flow,
+encryption `none`, one mux connection, and eight streams per connection.
+
+| Fixtures                     | Peer            | Peer outbound settings                                            |
+| ---------------------------- | --------------- | ----------------------------------------------------------------- |
+| `mux-xray`, `mux-xray-tls`   | Xray 25.3.6     | mux enabled, concurrency 8                                        |
+| `mux-yamux`, `mux-yamux-tls` | sing-box 1.12.0 | multiplex enabled, protocol yamux, max_connections 1, padding off |
+
+The `-tls` fixtures use built-in TLS and verify the test CA. The others use a
+bare TCP carrier. Each client sends data to two TCP listeners at the same time.
+The probe counts established connections to the VLESS listener and checks the
+replies in reverse order.

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
@@ -24,6 +25,8 @@ import (
 const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
+	mux  streammux.Config
+	pool *streammux.Pool
 	gonnect.RejectNetwork
 	stream                   streamtransport.Profile
 	encryption               *encryption.ClientInstance
@@ -49,6 +52,13 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 	dst, err := parseDestination(network, address)
 	if err != nil {
 		return nil, err
+	}
+	if n.pool != nil {
+		c, err := n.pool.Dial(ctx, dst)
+		if err != nil {
+			return nil, err
+		}
+		return &tcpStream{Conn: c, transport: c}, nil
 	}
 	return n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
 		if usesVision(n.flow) {
@@ -286,6 +296,8 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
+	mux            streammux.Config
+	muxSlots       chan struct{}
 	stream         streamtransport.Profile
 	decryption     *encryption.ServerInstance
 	reality        *realityProfile
@@ -353,7 +365,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			return
 		}
 	case vmess.CommandMux:
-		if !s.udpEnabled || s.packetEncoding != "xudp" {
+		if s.mux.Protocol != streammux.Xray && (!s.udpEnabled || s.packetEncoding != "xudp") {
 			return
 		}
 	default:
@@ -366,10 +378,29 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			return
 		}
 	}
+	if req.Command == vmess.CommandTCP && req.Destination.String() == streammux.SingEndpoint {
+		if s.mux.Protocol == streammux.Yamux && expire() {
+			cancel()
+			s.serveMux(ctx, conn)
+		}
+		return
+	}
 	if req.Command != vmess.CommandTCP {
+		useTCPMux := req.Command == vmess.CommandMux && s.mux.Protocol == streammux.Xray
+		if useTCPMux && s.udpEnabled && s.packetEncoding == "xudp" {
+			conn, useTCPMux, err = muxCarrier(conn)
+			if err != nil {
+				return
+			}
+			payload = conn
+		}
 		if expire() {
 			cancel()
-			s.servePackets(ctx, conn, payload, req)
+			if useTCPMux {
+				s.serveMux(ctx, conn)
+			} else {
+				s.servePackets(ctx, conn, payload, req)
+			}
 		}
 		return
 	}

@@ -299,6 +299,50 @@ for index, encoding in enumerate(("native", "xudp")):
                                                   "users": [{"id": identity, "encryption": "none"}]}]}})
         rules.append({"type": "field", "inboundTag": ["udp-forward"], "outboundTag": client})
 
+# Each pair shares one raw VLESS carrier for simultaneous TCP destinations.
+sing = json.loads(Path("sing.json").read_text())
+for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
+                            ("xray", 14020, True), ("yamux", 14030, True)):
+    client, server = "Client mux-" + protocol, "Server mux-" + protocol
+    if tls:
+        client += "-tls"
+        server += "-tls"
+    allowed.extend((client, server))
+    settings = dict(tlsEnabled=tls, muxProtocol=protocol, muxMaxConnections=1, muxMaxStreams=8)
+    node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
+         uuidSecret="peer", serverName="vless.test", **settings)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+         address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
+    node("SOCKS " + client, "LocalProxy", [f"proxy -> [{client}] Network"],
+         socksHost="127.0.0.1", socksPort=base+2, wsHost="", wsPort=0)
+    if protocol == "xray":
+        inbounds.extend([
+            {"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
+             "settings": {"decryption": "none", "clients": [{"id": identity}]}},
+            {"tag": client, "listen": "127.0.0.1", "port": base+3, "protocol": "socks"}])
+        outbounds.append({"tag": client, "protocol": "vless", "mux": {"enabled": True, "concurrency": 8},
+                          "settings": {"vnext": [{"address": "127.0.0.1", "port": base,
+                                                  "users": [{"id": identity, "encryption": "none"}]}]}})
+        if tls:
+            inbounds[-2]["streamSettings"] = stream(True, "builtin")
+            outbounds[-1]["streamSettings"] = stream(False, "builtin")
+        rules.append({"type": "field", "inboundTag": [client], "outboundTag": client})
+    else:
+        sing["inbounds"].extend([
+            {"type": "vless", "tag": server, "listen": "127.0.0.1", "listen_port": base+1,
+             "users": [{"uuid": identity}], "multiplex": {"enabled": True}},
+            {"type": "socks", "tag": client, "listen": "127.0.0.1", "listen_port": base+3}])
+        sing["outbounds"].append({"type": "vless", "tag": client, "server": "127.0.0.1",
+                                  "server_port": base, "uuid": identity,
+                                  "multiplex": {"enabled": True, "protocol": protocol, "max_connections": 1}})
+        if tls:
+            sing["inbounds"][-2]["tls"] = {"enabled": True, "certificate_path": str(directory / "server.pem"),
+                                           "key_path": str(directory / "server.key")}
+            sing["outbounds"][-1]["tls"] = {"enabled": True, "server_name": "vless.test",
+                                            "certificate_path": str(directory / "ca.pem")}
+        sing["route"]["rules"].append({"inbound": [client], "action": "route", "outbound": client})
+Path("sing.json").write_text(json.dumps(sing))
+
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {

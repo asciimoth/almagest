@@ -4,6 +4,7 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 	wire "github.com/sagernet/sing-vmess/vless"
@@ -39,8 +40,7 @@ func (n *clientNode) OnReady() error {
 
 func (n *clientNode) OnStop() {
 	n.stopSave()
-	n.outputs.InvalidateAllLocked(n.W, n.ID)
-	n.network = nil
+	n.closeNetwork()
 	_ = links.CloseNetwork(n.upstream)
 	n.upstream = nil
 }
@@ -142,9 +142,16 @@ func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
 
 func (n *clientNode) OnFormularMsg(m any) error { return n.form(m, n.rebuild) }
 
-func (n *clientNode) rebuild() {
+func (n *clientNode) closeNetwork() {
+	if n.network != nil && n.network.pool != nil {
+		n.network.pool.Close()
+	}
 	n.outputs.InvalidateAllLocked(n.W, n.ID)
 	n.network = nil
+}
+
+func (n *clientNode) rebuild() {
+	n.closeNetwork()
 	n.runtimeError = ""
 	n.issues = nil
 	if err := n.config.validate(); err != nil {
@@ -188,6 +195,10 @@ func (n *clientNode) rebuild() {
 		return
 	}
 	n.network = &clientNetwork{stream: n.config.stream, downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	if n.config.mux.Enabled() {
+		n.network.mux = n.config.mux
+		n.network.pool = streammux.NewPool(n.config.mux, n.network.openMux)
+	}
 	_ = n.SetLabel(n.config.address)
 	n.sendAll()
 }

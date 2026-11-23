@@ -145,4 +145,13 @@ for profile in vision-xudp reality-xudp reality-vision-xudp vision-udp443-xudp r
  python3 xudp_association.py "$((base+3))" graph "$policy"
  base=$((base+10))
 done
+for base in 14000 14010 14020 14030; do
+ log "checking TCP mux fixture on $base"
+ for port in "$((base+2))" "$((base+3))"; do
+   wait_socks_listener "$port"
+   carrier=$base
+   if ((port == base+2)); then carrier=$((base+1)); fi
+   python3 mux_streams.py "$port" "$carrier"
+ done
+done
 log 'case passed'

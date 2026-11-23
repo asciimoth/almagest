@@ -39,6 +39,12 @@ type profile struct {
 }
 
 func (c config) validateProfile() error {
+	if err := c.mux.Validate(); err != nil {
+		return err
+	}
+	if c.mux.Enabled() && (c.stream.HTTP() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
+		return errors.New("TCP mux requires raw transport with ordinary TLS or external TLS")
+	}
 	if err := c.stream.Validate(); err != nil {
 		return err
 	}
@@ -88,6 +94,9 @@ func (c config) validateProfile() error {
 		return errors.New("unsupported VLESS flow: select flow on each server user")
 	}
 	checkFlow := func(flow string) error {
+		if c.mux.Enabled() && flow != "" {
+			return errors.New("TCP mux requires empty flow")
+		}
 		if flow != "" && (!usesVision(flow) || !c.tlsEnabled || c.server && flow == visionUDP443) {
 			return errors.New("unsupported VLESS flow for this endpoint or TLS mode")
 		}
