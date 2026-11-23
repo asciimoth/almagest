@@ -23,7 +23,10 @@ an IP address without a zone for each destination. A `packetaddr` frame can
 carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The client uses
 TCP on **out** for all three encodings.
 
-Select a secret that contains a UUID in the standard 36-character form. Grant
+Select a secret that contains a UUID in the standard 36-character form or a
+custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with
+the zero namespace. The custom ID and its mapped UUID authenticate as the same
+user. Case, spaces, and UTF-8 bytes in a custom ID must match exactly. Grant
 this node access in Secrets. Revoking the secret closes its connections.
 
 Select **Import share link** to preview a `vless://` URI. Check the endpoint,
@@ -33,8 +36,10 @@ empty to use the TLS settings from the link on this node. If a configured TLS
 wrapper or forwarder handles TLS, enter its dial address and check that it
 provides the settings in the preview.
 
-Select **Export share link** to show the URI with its UUID. For external TLS,
-enter the public endpoint, its server name, and any required ALPN.
+Share-link import accepts either ID form. Export uses the mapped UUID, as
+specified by the Xray share-link standard. Select **Export share link** to show
+the URI with its UUID. For external TLS, enter the public endpoint, its server
+name, and any required ALPN.
 
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.

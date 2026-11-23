@@ -15,7 +15,31 @@ and `firefox120` for Vision. Both endpoints reject incorrect public keys, short
 IDs, and flows.
 
 Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, a CA,
-and a server certificate for each run.
+and a server certificate for each run. Custom ID fixtures generate separate
+credentials.
+
+## Custom string user IDs
+
+The six `custom-id-LABEL-FORM` fixtures use pinned Xray 25.3.6 in both endpoint
+roles. Each uses raw TCP, built-in TLS with certificate verification, empty
+flow, and encryption `none`. `LABEL` is `ascii`, `unicode`, or `limit` (30 ASCII
+bytes). For `FORM=text`, Almagest uses the custom ID and Xray uses its mapped
+UUID. For `FORM=uuid`, Almagest uses the UUID and Xray uses the custom ID. Each
+direction checks the first HTTP response and concurrent requests. These fixtures
+use ports 14300 through 14353.
+
+Setup checks the published `example` and `我爱🍉老师1314` mapping vectors with both
+Xray 25.3.6 and 26.3.27. Go tests check byte limits, exact byte preservation,
+duplicate rows after mapping, credential rotation and revocation, and share
+import and export. Share links export the mapped UUID, as specified by the
+[Xray mapping standard](https://github.com/XTLS/Xray-core/issues/158).
+
+Validation passed on 2026-11-23 with a selected `just check` run. It included
+the custom ID, credential lifecycle, and share-link Go tests with race
+detection, all static checks, and `e2e:vless_third_party_compat` in isolated
+mode.
+
+## Packet and stream profiles
 
 Each packet fixture runs in both directions over bare TCP inside the test
 container. The `packetaddr-tls` fixture repeats the `packetaddr` checks with

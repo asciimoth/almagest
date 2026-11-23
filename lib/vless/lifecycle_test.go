@@ -146,10 +146,10 @@ func TestUserRevocationAndListenerLifecycle(t *testing.T) {
 	server := e.AddNode(vless.NodeTypeVlessServer, "server")
 	transport := e.AddNode("almagest/OutNetwork", "transport")
 	e.SubscribeMenus(server)
-	id1, id2 := uuid.Must(uuid.NewV4()).String(), uuid.Must(uuid.NewV4()).String()
+	id1, id2 := uuid.Must(uuid.NewV4()).String(), "5783a3e7-e373-51cd-8642-c83782b807c5"
 	set := func(k, id, owner string) { e.Secrets.SetSecret(k, storage.Secret{Value: id}, owner) }
 	set("one", id1, "server")
-	set("two", id2, "server")
+	set("two", "我爱🍉老师1314", "server")
 	apply := func(values map[string]any) {
 		applyConfig(e, server, values)
 	}
@@ -284,7 +284,8 @@ func TestUserRevocationAndListenerLifecycle(t *testing.T) {
 	issue("first", "")
 	validateFirst("one")
 	issue("first", "duplicate")
-	set("one", "invalid-secret-value", "server")
+	const invalidID = "invalid-secret-value-over-30-bytes"
+	set("one", invalidID, "server")
 	notify("one", "one")
 	issue("first", "canonical")
 	e.WaitNodeLabel(server, address)
@@ -343,7 +344,7 @@ func TestUserRevocationAndListenerLifecycle(t *testing.T) {
 	}
 	menu, _ := json.Marshal(e.Menu(server))
 	all := string(raw) + string(menu) + fmt.Sprint(e.LogFactory.Drain())
-	for _, secret := range []string{id1, id2, rotated, "invalid-secret-value"} {
+	for _, secret := range []string{id1, id2, rotated, "我爱🍉老师1314", invalidID} {
 		if strings.Contains(all, secret) {
 			t.Fatal("credential exposed")
 		}
@@ -383,8 +384,8 @@ func (s clientTLSStore) GetClientConfig(name, node string) (tls.Config, error) {
 
 func TestClientWithdrawsLiveOutput(t *testing.T) {
 	secrets := e2etest.NewSecretsStorage()
-	id := uuid.Must(uuid.NewV4())
-	secrets.SetSecret("credential", storage.Secret{Value: id.String()}, "client")
+	id := uuid.Must(uuid.FromString("feb54431-301b-52bb-a6dd-e1e93e81bb9e"))
+	secrets.SetSecret("credential", storage.Secret{Value: "example"}, "client")
 	sys := e2etest.NewDebugSystem()
 	logs := logging.NewDebugLogFactory(128)
 	rc := receiverClass{&receiver{Receiver: networktest.NewReceiver(32)}}
@@ -470,8 +471,8 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	if !links.NetworkIsReady(output.Network) {
 		t.Fatal("renaming the credential withdrew the active network")
 	}
-	rotated := uuid.Must(uuid.NewV4())
-	secrets.SetSecret("renamed", storage.Secret{Value: rotated.String()}, "client")
+	rotated := uuid.Must(uuid.FromString("5783a3e7-e373-51cd-8642-c83782b807c5"))
+	secrets.SetSecret("renamed", storage.Secret{Value: "我爱🍉老师1314"}, "client")
 	notify("renamed", "renamed")
 	requireClosedConnection(t, peer)
 	output = networktest.ReceivePayload(t, rc.receiver.Events)

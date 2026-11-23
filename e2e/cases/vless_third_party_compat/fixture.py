@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 identity = str(uuid4())
 nodes = {}
@@ -12,6 +12,29 @@ outbounds = [{"tag": "target", "protocol": "freedom", "settings": {"domainStrate
 rules = []
 allowed = []
 directory = Path.cwd()
+
+# Check both published vectors with each pinned Xray binary.
+for text, mapped in (("example", "feb54431-301b-52bb-a6dd-e1e93e81bb9e"),
+                     ("我爱🍉老师1314", "5783a3e7-e373-51cd-8642-c83782b807c5")):
+    for binary in ("xray", "xray-encryption"):
+        actual = subprocess.check_output([binary, "uuid", "-i", text], text=True).strip()
+        assert actual == mapped, (binary, "custom ID mapping changed")
+
+# Generate independent ASCII, Unicode, and 30-byte credentials. Each form is
+# tested on both native nodes against the other form on the peer.
+custom_ids = {
+    "ascii": "custom-" + uuid4().hex[:20],
+    "unicode": "我爱🍉老师" + uuid4().hex[:12],
+    "limit": uuid4().hex[:30],
+}
+custom_profiles = {}
+custom_secrets = {}
+for label, text in custom_ids.items():
+    mapped = str(uuid5(UUID(int=0), text))
+    for form, native, peer in (("text", text, mapped), ("uuid", mapped, text)):
+        mode = f"custom-id-{label}-{form}"
+        custom_profiles[mode] = (mode, peer)
+        custom_secrets[mode] = {"Value": native, "Nodes": ["Client " + mode, "Server " + mode]}
 
 
 def node(name, kind, links=(), **settings):
@@ -140,12 +163,14 @@ groups = [
     (12400, packet_modes),
     (12500, split_modes),
     (12600, tls_modes(name for name in encryption_profiles if name != "encrypted")),
+    (14300, list(custom_profiles)),
 ]
 mode_ports = {mode: start + 10 * i for start, modes in groups for i, mode in enumerate(modes)}
 Path("stream-cases").write_text("".join(
     f"{mode} {port}\n" for mode, port in mode_ports.items() if mode not in packet_modes
 ))
 for mode, base in mode_ports.items():
+    selector, peer_id = custom_profiles.get(mode, ("peer", identity))
     packets = mode in packet_modes
     profile = transport_profile(mode)
     flow = "xtls-rprx-vision" if "vision" in mode else ""
@@ -190,12 +215,12 @@ for mode, base in mode_ports.items():
                  clientAlpn=alpn, serverAlpn=alpn)
         if role == "Client":
             node(name, "VlessClient", [f"out -> [{network}] Network"], address=f"127.0.0.1:{base+1}",
-                 tlsEnabled=builtin, serverName="vless.test", uuidSecret="peer", flow=client_flow, **client_security)
+                 tlsEnabled=builtin, serverName="vless.test", uuidSecret=selector, flow=client_flow, **client_security)
         else:
             egress = "Profile egress" if (flow or reality) and not packets else "Backend"
             node(name, "VlessServer", [f"listen -> [{network}] Network", f"proxy -> [{egress}] Network"],
                  address=f"127.0.0.1:{base}", tlsEnabled=builtin, **server_security,
-                 users=[{"id": "test", "name": "Peer", "uuidSecret": "peer", "flow": flow}])
+                 users=[{"id": "test", "name": "Peer", "uuidSecret": selector, "flow": flow}])
     if packets:
         node("SOCKS " + mode, "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{client}] Network"],
              socksHost="127.0.0.1", socksPort=base+2, defaultListenHost="0.0.0.0", commands={"cmdUDPAssoc": True})
@@ -203,7 +228,7 @@ for mode, base in mode_ports.items():
         node("SOCKS " + mode, "LocalProxy", [f"proxy -> [{client}] Network"],
              socksHost="127.0.0.1", socksPort=base+2, wsHost="", wsPort=0)
     inbounds.append({"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
-                     "settings": {"decryption": "none", "clients": [{"id": identity, "flow": flow}]},
+                     "settings": {"decryption": "none", "clients": [{"id": peer_id, "flow": flow}]},
                      "streamSettings": stream(True, mode)})
     if profile in encryption_profiles:
         inbounds[-1]["settings"]["decryption"] = dec + "." + (peer_seed if kem else peer_decryption)
@@ -212,7 +237,7 @@ for mode, base in mode_ports.items():
         inbounds.append({"tag": tag, "listen": "127.0.0.1", "port": base+(4 if wrong else 3),
                          "protocol": "socks", "settings": {"auth": "noauth", "udp": packets}})
         outbounds.append({"tag": tag, "protocol": "vless", "settings": {"vnext": [{
-            "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none", "flow": client_flow}]}]},
+            "address": "127.0.0.1", "port": base, "users": [{"id": peer_id, "encryption": "none", "flow": client_flow}]}]},
                           "streamSettings": stream(False, mode, wrong, download_port=base + 5)})
         if packets and not flow:
             outbounds[-1]["mux"] = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1, "xudpProxyUDP443": "allow"}
@@ -466,6 +491,7 @@ for selector, key in (("decrypt-key", graph_decryption), ("decrypt-seed", graph_
     config["Secrets"][selector] = {"Value": key, "Nodes": [name for name, cfg in nodes.items() if cfg.get("decryptionSecret") == selector]}
 config["Secrets"]["access"] = {"Value": access_id, "Nodes": reverse_portals}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
+config["Secrets"].update(custom_secrets)
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
 protected.write_text(json.dumps(config))
 Path("alm.hujson").write_text(json.dumps({"nodes": nodes}))

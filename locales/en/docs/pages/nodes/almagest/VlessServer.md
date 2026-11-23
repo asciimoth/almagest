@@ -28,10 +28,13 @@ packet associations after one minute. It accepts up to 256 carrier connections,
 with up to 16 XUDP associations per carrier.
 
 Add one row per user. Enter a display name and select a secret containing a
-canonical UUID. Grant this node access to each secret. Unavailable, invalid, or
-duplicate UUIDs disable the affected rows. The listener stops when no valid
-users remain. Credential changes close current sessions before the new user
-table takes effect.
+canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's
+UUIDv5 mapping with the zero namespace. Case, spaces, and UTF-8 bytes must match
+exactly. Grant this node access to each secret. Unavailable, invalid, or
+duplicate IDs disable the affected rows. Duplicate checks use the mapped UUID: a
+custom ID and its mapped UUID cannot occupy separate rows. The listener stops
+when no valid users remain. Credential changes close current sessions before the
+new user table takes effect.
 
 To generate a credential, apply a user row with an empty UUID selector, then
 select **Generate UUID** on that row. If a save is interrupted, use the same
@@ -40,7 +43,8 @@ and apply the change first.
 
 Select **Export share link** on a saved row to share that user's profile. Enter
 the public server address and port that the client can reach. For external TLS,
-supply the settings from the external endpoint.
+supply the settings from the external endpoint. The share link uses the mapped
+UUID for a custom ID and preserves the user's authentication identity.
 
 When you copy a server, the copy keeps its user rows and security mode. Select
 UUID secrets and any required private key on the pasted server.

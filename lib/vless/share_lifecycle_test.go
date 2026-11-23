@@ -354,23 +354,24 @@ func TestImportRollbackPreservesReplacedSecret(t *testing.T) {
 func TestShareImportRetryKeepsRecoveredSecret(t *testing.T) {
 	secrets := e2etest.NewSecretsStorage()
 	nodes := map[string]any{"client": map[string]any{"Class": vless.NodeTypeVlessClient}}
-	start := func(t *testing.T, e *e2etest.NodeE2E) <-chan error {
+	start := func(t *testing.T, e *e2etest.NodeE2E, id string) <-chan error {
 		t.Helper()
 		node := testkit.NodeIDByName(t, e.Engine, "main", "client")
-		req := vless.ShareAction{Node: node, URI: "vless://00112233-4455-4677-8899-aabbccddeeff@peer.example:443"}
+		req := vless.ShareAction{Node: node, URI: "vless://" + id + "@peer.example:443"}
 		return startImport(e.Engine, req)
 	}
 	var key string
 	t.Run("interrupted", func(t *testing.T) {
 		e, saves := shareEngine(t, nodes, secrets)
-		start(t, e)
+		start(t, e, "example")
 		nextSave(t, saves)
 		key = savedShareNode(t, e.Engine, "client")["uuidSecret"].(string)
 	})
 	t.Run("retry", func(t *testing.T) {
 		e, saves := shareEngine(t, nodes, secrets)
 		for _, saveErr := range []error{errors.New("write failed"), nil} {
-			done := start(t, e)
+			// Retry with the mapped form after importing the custom ID.
+			done := start(t, e, "feb54431-301b-52bb-a6dd-e1e93e81bb9e")
 			ack := nextSave(t, saves)
 			if got := savedShareNode(t, e.Engine, "client")["uuidSecret"]; got != key {
 				t.Fatal("retry replaced the recovered selector")
@@ -384,6 +385,78 @@ func TestShareImportRetryKeepsRecoveredSecret(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCustomIDShareImport(t *testing.T) {
+	const custom = "我爱🍉老师1314"
+	const mapped = "5783a3e7-e373-51cd-8642-c83782b807c5"
+	for _, existing := range []string{"", custom, mapped} {
+		t.Run("existing="+existing, func(t *testing.T) {
+			secrets := e2etest.NewSecretsStorage()
+			selector := ""
+			if existing != "" {
+				selector = "credential"
+				secrets.SetSecret(selector, storage.Secret{Value: existing}, "client")
+			}
+			e, saves := shareEngine(t, map[string]any{"client": map[string]any{
+				"Class": vless.NodeTypeVlessClient, "uuidSecret": selector,
+			}}, secrets)
+			node := testkit.NodeIDByName(t, e.Engine, "main", "client")
+			e.SubscribeMenus(node)
+			for _, text := range []string{custom, mapped} {
+				u := url.URL{Scheme: "vless", User: url.User(text), Host: "peer.example:443", RawQuery: "security=tls"}
+				req := vless.ShareAction{Node: node, URI: u.String()}
+				preview, err := vless.RunShareAction(e.Engine, "vless_preview", req)
+				if err != nil || strings.Contains(preview, custom) || strings.Contains(preview, mapped) {
+					t.Fatal("preview exposed the identity", err)
+				}
+				done := startImport(e.Engine, req)
+				nextSave(t, saves) <- nil
+				if err := importResult(t, done); err != nil {
+					t.Fatal(err)
+				}
+				key := savedShareNode(t, e.Engine, "client")["uuidSecret"].(string)
+				if selector == "" {
+					selector = key
+				}
+				if key != selector || secrets.SecretCount() != 1 {
+					t.Fatal("equivalent identity created a replacement secret")
+				}
+				want := existing
+				if want == "" {
+					want = mapped
+				}
+				if value, ok := secrets.SecretValue(key); !ok || value != want {
+					t.Fatal("import changed existing secret material")
+				}
+				link, err := vless.RunShareAction(e.Engine, "vless_export", vless.ShareAction{Node: node})
+				if err != nil || !strings.HasPrefix(link, "vless://"+mapped+"@peer.example:443?") {
+					t.Fatal("export changed the mapped identity", err)
+				}
+			}
+			menu, _ := json.Marshal(e.Menu(node))
+			saved := fmt.Sprint(savedShareNode(t, e.Engine, "client"))
+			all := string(menu) + saved + fmt.Sprint(e.LogFactory.Drain())
+			if strings.Contains(all, custom) || strings.Contains(all, mapped) {
+				t.Fatal("credential exposed in ordinary node state")
+			}
+		})
+	}
+}
+
+func TestCustomIDServerShareExport(t *testing.T) {
+	secrets := e2etest.NewSecretsStorage()
+	secrets.SetSecret("credential", storage.Secret{Value: "example"}, "server")
+	e, _ := shareEngine(t, map[string]any{"server": map[string]any{
+		"Class": vless.NodeTypeVlessServer,
+		"users": []any{map[string]any{"id": "phone", "uuidSecret": "credential"}},
+	}}, secrets)
+	node := testkit.NodeIDByName(t, e.Engine, "main", "server")
+	link, err := vless.RunShareAction(e.Engine, "vless_export", vless.ShareAction{Node: node,
+		ShareOptions: vless.ShareOptions{Endpoint: "peer.example:443", Row: "phone"}})
+	if err != nil || !strings.HasPrefix(link, "vless://feb54431-301b-52bb-a6dd-e1e93e81bb9e@peer.example:443?") {
+		t.Fatal("server export changed the mapped identity", err)
+	}
 }
 
 func TestImportWaitsForRenamedSelectorToBeSaved(t *testing.T) {

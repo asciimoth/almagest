@@ -41,9 +41,12 @@ func parseShare(raw string) (shareProfile, error) {
 		return p, errors.New("label: invalid text")
 	}
 	id := u.User.Username()
-	p.id, err = uuid.FromString(id)
-	if _, password := u.User.Password(); err != nil || password || !strings.EqualFold(id, p.id.String()) {
-		return p, errors.New("UUID: enter a canonical UUID")
+	p.id, err = normalizeUserID(id)
+	if _, password := u.User.Password(); password {
+		return p, errors.New("UUID: user information must contain only an ID")
+	}
+	if err != nil {
+		return p, fmt.Errorf("UUID: %w", err)
 	}
 	p.address, p.shareLabel = u.Host, u.Fragment
 	if err := validateShareEndpoint(p.address); err != nil {

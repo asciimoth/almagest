@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/streammux"
@@ -426,11 +427,20 @@ func resolveUUID(base *nodekit.Base, selector string) (uuid.UUID, error) {
 	if !ok {
 		return uuid.Nil, errors.New("UUID secret unavailable")
 	}
-	id, err := uuid.FromString(value)
-	if err != nil || !strings.EqualFold(value, id.String()) {
-		return uuid.Nil, errors.New("secret must contain a canonical UUID")
+	return normalizeUserID(value)
+}
+
+// Xray maps 1–30 UTF-8 bytes to UUIDv5 with the zero namespace.
+// Preserve the exact bytes, including case and spaces. Pass only the mapped
+// UUID to protocol backends, which can use different string mappings.
+func normalizeUserID(value string) (uuid.UUID, error) {
+	if id, err := uuid.FromString(value); err == nil && strings.EqualFold(value, id.String()) {
+		return id, nil
 	}
-	return id, nil
+	if len(value) >= 1 && len(value) <= 30 && utf8.ValidString(value) {
+		return uuid.NewV5(uuid.Nil, value), nil
+	}
+	return uuid.Nil, errors.New("enter a canonical UUID or a custom ID of 1 to 30 UTF-8 bytes")
 }
 
 // Each worker owns an immutable table. If two rows resolve to the same UUID,
