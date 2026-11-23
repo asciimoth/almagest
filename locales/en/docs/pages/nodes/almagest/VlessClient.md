@@ -62,11 +62,27 @@ empty flow. The client first connects through **out**, completes TLS, then opens
 the HTTP stream and sends the VLESS request. The HTTP host can differ from the
 dial address and certificate name.
 
-| Transport | Peer settings                                                                               |
-| --------- | ------------------------------------------------------------------------------------------- |
-| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.                       |
-| `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and the single-hunk `Tun` RPC.        |
-| `xhttp`   | Match the host and path. Select `stream-one` over HTTP/2. One POST carries both directions. |
+| Transport | Peer settings                                                                        |
+| --------- | ------------------------------------------------------------------------------------ |
+| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.                |
+| `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and the single-hunk `Tun` RPC. |
+| `xhttp`   | Match the host, path, and mode. Use HTTP/2.                                          |
+
+For XHTTP, `stream-one` uses one POST for both directions. In `stream-up`, one
+POST carries the upload and a GET carries the download. In `packet-up`, numbered
+POSTs carry the upload. Packet-up has no upload half-close signal. It sends one
+POST at a time. **Maximum bytes per POST** and **Minimum POST interval (ms)**
+map to Xray's `scMaxEachPostBytes` and `scMinPostsIntervalMs`. Zero selects the
+defaults of 1,000,000 bytes and 30 ms. The client can send smaller POSTs.
+
+Both split modes use one graph connection per session by default. Set **Download
+address** to a host and port to dial a second connection through the same graph
+network. **Download HTTP host** and **Download HTTP path** override the GET
+route. Setting either also selects a separate connection. Both connections use
+the same TLS policy, certificate name, and ALPN. Route both endpoints to the
+same server. Share links can carry the split settings in the XHTTP `extra`
+parameter. An external TLS forwarder with a separate download address requires
+manual configuration.
 
 With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or `h2` for HTTP/2.

@@ -351,15 +351,21 @@ func streamFields(c config) []formular.Item {
 	formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "grpc")))(&path)
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
-	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("stream-one"))
+	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("stream-one", "stream-up", "packet-up"))
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	items := []formular.Item{
 		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "xhttp")),
 		host, path, service, mode,
 	}
+	splitOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one")))
+	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldNotEquals("xhttpMode", "packet-up")))
+	items = append(items, formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly), formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),
+		formular.IntField("scMaxEachPostBytes", "Maximum bytes per POST", c.stream.MaxPostBytes, packetOnly))
 	if !c.server {
+		items = append(items, formular.TextField("downloadAddress", "Download address", c.downloadAddress, splitOnly), formular.IntField("scMinPostsIntervalMs", "Minimum POST interval (ms)", c.stream.MinPostIntervalMS, packetOnly))
 		return append(items, formular.TextField("encryption", "VLESS encryption", c.encryption))
 	}
+	items = append(items, formular.IntField("scMaxBufferedPosts", "Maximum pending POSTs per session", c.stream.MaxBufferedPosts, packetOnly))
 	key := nodekit.ConfigSecretNameField("decryptionSecret", "VLESS decryption key secret", c.decryptionSecret, false, "")
 	formular.ReadonlyWhen(formular.FieldEquals("decryption", "none"))(&key)
 	return append(items, formular.TextField("decryption", "VLESS decryption", c.decryption, formular.AllowedValues("none", decryptionProfile)), key)

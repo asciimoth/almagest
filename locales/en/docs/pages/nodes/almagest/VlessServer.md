@@ -64,12 +64,19 @@ features that need direct TLS access, such as Vision and REALITY. See the
 ## HTTP transports and VLESS Encryption
 
 Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
-the request path. For gRPC, set the service name. For XHTTP, select `stream-one`
-and set the path. Use TCP destinations and empty user flows. The server
-completes TLS, checks the HTTP request, then authenticates VLESS on that stream.
-The HTTP listener accepts up to 256 carriers and 256 active streams. With
-external TLS, set the wrapper's server ALPN to `http/1.1` for WebSocket or `h2`
-for gRPC and XHTTP.
+the request path. For gRPC, set the service name. For XHTTP, match the client
+mode and path. Use TCP destinations and empty user flows. The server completes
+TLS, checks the HTTP request, then authenticates VLESS on that stream. For XHTTP
+`stream-up` or `packet-up`, route the POST and GET requests to the same node.
+Set **Download HTTP host** and **Download HTTP path** when the GET uses a
+different route. Each GET and each POST occupies an HTTP request slot. Numbered
+packet uploads wait for earlier POSTs. Set **Maximum bytes per POST** to the
+peer's packet size limit (up to 1,000,000 bytes, also the default). Unpaired
+POSTs and POSTs waiting for a missing sequence number expire after 30 seconds.
+Set **Maximum pending POSTs per session** to bound the queue for out-of-order
+requests (default 30). The listener accepts up to 256 carriers and 256 active
+HTTP requests. With external TLS, set the wrapper's server ALPN to `http/1.1`
+for WebSocket or `h2` for gRPC and XHTTP.
 
 For VLESS Encryption, select `raw` and set **VLESS decryption** to
 `mlkem768x25519plus.native.0s`. Store the X25519 private key in Secrets as

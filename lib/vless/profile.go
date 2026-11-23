@@ -42,6 +42,17 @@ func (c config) validateProfile() error {
 	if err := c.stream.Validate(); err != nil {
 		return err
 	}
+	if c.stream.Mode == "packet-up" && c.stream.Split() && (c.server && c.stream.MinPostIntervalMS != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
+		return errors.New("XHTTP POST control belongs to the other endpoint")
+	}
+	if c.stream.Split() && c.downloadAddress != "" {
+		if c.server {
+			return errors.New("downloadAddress is a client setting")
+		}
+		if err := validateShareEndpoint(c.downloadAddress); err != nil {
+			return errors.New("invalid XHTTP download address")
+		}
+	}
 	if c.server && c.encryption != "none" || !c.server && (c.decryption != "none" || c.decryptionSecret != "") {
 		return errors.New("VLESS encryption setting belongs to the other endpoint")
 	}

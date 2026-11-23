@@ -10,7 +10,9 @@ import (
 )
 
 type Profile struct {
-	Network, Host, Path, ServiceName, Mode string
+	Network, Host, Path, ServiceName, Mode            string
+	DownloadHost, DownloadPath                        string
+	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
 }
 
 func (p Profile) HTTP() bool { return p.Network == "ws" || p.Network == "grpc" || p.Network == "xhttp" }
@@ -45,8 +47,28 @@ func (p Profile) Validate() error {
 	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, "?#%\r\n") {
 		return errors.New("enter an absolute HTTP path without a query or fragment")
 	}
-	if p.Network == "xhttp" && p.Mode != "stream-one" {
-		return errors.New("select XHTTP mode stream-one")
+	if p.Network == "xhttp" && p.Mode != "stream-one" && !p.Split() {
+		return errors.New("select XHTTP mode stream-one, stream-up or packet-up")
+	}
+	if p.Split() {
+		down := p.downloadProfile()
+		if _, err := down.endpoint(); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(down.Path, "/") || strings.ContainsAny(down.Path, "?#%\r\n") {
+			return errors.New("enter an absolute download path without a query or fragment")
+		}
+	}
+	if p.Network == "xhttp" && p.Mode == "packet-up" {
+		if p.MaxBufferedPosts < 0 || p.MaxBufferedPosts > 256 {
+			return errors.New("maximum buffered POST count must be between 1 and 256, or zero for the default")
+		}
+		if p.MinPostIntervalMS < 0 || p.MinPostIntervalMS > 60000 {
+			return errors.New("POST interval must be between 0 and 60000 milliseconds")
+		}
+		if p.MaxPostBytes < 0 || p.MaxPostBytes > 1000000 {
+			return errors.New("maximum POST size must be between 1 and 1000000 bytes, or zero for the default")
+		}
 	}
 	return nil
 }
@@ -86,6 +108,21 @@ func (p Profile) Active() Profile {
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
 	}
+	if !p.Split() {
+		p.DownloadHost, p.DownloadPath = "", ""
+	} else {
+		down := p.downloadProfile()
+		if u, err := down.endpoint(); err == nil {
+			p.DownloadHost, p.DownloadPath = strings.ToLower(u.Host), u.Path
+		}
+	}
+	if p.Network == "xhttp" && p.Mode == "packet-up" {
+		p.MaxPostBytes = p.postSize()
+		p.MaxBufferedPosts = p.bufferedPosts()
+		p.MinPostIntervalMS = p.postIntervalMS()
+	} else {
+		p.MaxPostBytes, p.MinPostIntervalMS, p.MaxBufferedPosts = 0, 0, 0
+	}
 	if p.Network == "grpc" {
 		p.Mode = ""
 		p.Path = ""
@@ -97,4 +134,39 @@ func (p Profile) Active() Profile {
 		}
 	}
 	return p
+}
+
+func (p Profile) Split() bool {
+	return p.Network == "xhttp" && (p.Mode == "stream-up" || p.Mode == "packet-up")
+}
+
+func (p Profile) downloadProfile() Profile {
+	if p.DownloadHost != "" {
+		p.Host = p.DownloadHost
+	}
+	if p.DownloadPath != "" {
+		p.Path = p.DownloadPath
+	}
+	return p
+}
+
+func (p Profile) postSize() int {
+	if p.MaxPostBytes > 0 {
+		return p.MaxPostBytes
+	}
+	return 1000000
+}
+
+func (p Profile) postIntervalMS() int {
+	if p.MinPostIntervalMS == 0 {
+		return 30
+	}
+	return p.MinPostIntervalMS
+}
+
+func (p Profile) bufferedPosts() int {
+	if p.MaxBufferedPosts == 0 {
+		return 30
+	}
+	return p.MaxBufferedPosts
 }

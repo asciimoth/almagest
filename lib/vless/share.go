@@ -124,6 +124,7 @@ func parseShare(raw string) (shareProfile, error) {
 		case key == "serviceName" && p.stream.Network == "grpc":
 			p.stream.ServiceName = v
 		case key == "mode" && p.stream.Network == "grpc" && v == "gun":
+		case key == "extra" && p.stream.Network == "xhttp": // Parse after the outer TLS identity and mode.
 		case key == "mode" && p.stream.Network == "xhttp":
 			p.stream.Mode = v
 		default:
@@ -131,10 +132,15 @@ func parseShare(raw string) (shareProfile, error) {
 		}
 	}
 	if p.stream.Network == "xhttp" && !q.Has("mode") {
-		return p, errors.New("mode: specify stream-one for XHTTP")
+		return p, errors.New("mode: specify an XHTTP mode")
 	}
 	if p.stream.HTTP() && p.stream.Host == "" {
 		p.stream.Host = p.defaultHTTPHost(u)
+	}
+	if q.Has("extra") {
+		if err = p.parseXHTTPExtra(q.Get("extra")); err != nil {
+			return p, err
+		}
 	}
 	if err = p.validateProfile(); err != nil {
 		return p, err
@@ -201,6 +207,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		summary += "\nTLS is handled by this node."
 	}
 	if local != "" {
+		if c.downloadAddress != "" && c.downloadAddress != c.address {
+			return c, "", errors.New("localEndpoint: separate download address requires its own TLS forwarder")
+		}
 		if !c.tlsEnabled || c.security == "reality" || c.flow != "" {
 			return c, "", errors.New("localEndpoint: external TLS requires ordinary TLS and empty flow")
 		}
@@ -208,7 +217,8 @@ func (p shareProfile) preview(local string) (config, string, error) {
 			return c, "", fmt.Errorf("localEndpoint: %w", err)
 		}
 		summary += "\nExternal TLS: the configured wrapper or forwarder at " + local + " must provide the TLS settings above."
-		c.address, c.tlsEnabled, c.serverName, c.alpn = local, false, "", ""
+		c.replaceShareEndpoint(local)
+		c.tlsEnabled, c.serverName, c.alpn = false, "", ""
 	}
 	return c, summary, nil
 }
@@ -250,12 +260,26 @@ func (c config) shareQuery() url.Values {
 		set("path", c.stream.Path)
 		if network == "xhttp" {
 			set("mode", c.stream.Mode)
+			if c.stream.Split() {
+				set("extra", c.shareXHTTPExtra())
+			}
 		}
 	}
 	return q
 }
 
+// Move both carriers when the download uses the upload endpoint.
+func (c *config) replaceShareEndpoint(address string) {
+	if c.stream.Split() && c.downloadAddress == c.address {
+		c.downloadAddress = address
+	}
+	c.address = address
+}
+
 func (p shareProfile) export(o ShareOptions) (string, error) {
+	if !p.tlsEnabled && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
+		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
+	}
 	if p.udpEnabled {
 		return "", errors.New("udpEnabled: packet settings cannot be represented")
 	}
@@ -275,7 +299,7 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 				p.serverName = original
 			}
 		}
-		p.address = o.Endpoint
+		p.replaceShareEndpoint(o.Endpoint)
 	}
 	if !p.tlsEnabled {
 		p.serverName, p.alpn = "", ""

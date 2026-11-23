@@ -16,6 +16,8 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=ws&security=tls&path=%2Fwith%20space&host=ws.example",
 		"type=grpc&authority=grpc.example&serviceName=Graph&mode=gun",
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
+		"type=xhttp&mode=stream-up",
+		"type=xhttp&mode=packet-up&security=tls&sni=peer.example&extra=" + url.QueryEscape(`{"scMaxEachPostBytes":8192,"scMinPostsIntervalMs":5,"downloadSettings":{"network":"xhttp","address":"download.example","port":8443,"security":"tls","tlsSettings":{"serverName":"peer.example","alpn":["h2"]},"xhttpSettings":{"host":"down.example","path":"/read"}}}`),
 		"type=tcp&security=tls&flow=xtls-rprx-vision",
 		"type=tcp&security=tls&flow=xtls-rprx-vision-udp443",
 		"type=tcp&security=reality&fp=hellochrome_120&sni=s.example&sid=07&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -47,6 +49,11 @@ func TestShareProfileRoundTrip(t *testing.T) {
 
 func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 	for _, tc := range []struct{ query, field string }{
+		{"type=xhttp&mode=stream-one&extra=%7B%7D", "extra"},
+		{"type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":8}}`), "extra"},
+		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"other.example","port":443,"security":"tls"}}`), "extra"},
+		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.1"]}}}`), "extra"},
+		{"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"security":"none","xhttpSettings":{"path":"/trimmed "}}}`), "path"},
 		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
@@ -129,6 +136,51 @@ func TestShareHTTPAuthorityWithSNI(t *testing.T) {
 				t.Errorf("%s: HTTP authority = %q, want %q, err = %v", tc.transport, p.stream.Host, want, err)
 			}
 		}
+	}
+}
+
+func TestShareSplitDownloadDefaults(t *testing.T) {
+	for _, tc := range []struct{ security, download, address, host string }{
+		{"tls", `{"network":"xhttp","address":"2001:db8::1","port":8443,"security":"tls"}`, "[2001:db8::1]:8443", "[2001:db8::1]"},
+		{"none", `{"network":"xhttp","address":"fe80::1%eth0","port":8443}`, "[fe80::1%eth0]:8443", "[fe80::1]"},
+	} {
+		extra := url.QueryEscape(`{"downloadSettings":` + tc.download + `}`)
+		p, err := parseShare(shareBase + "type=xhttp&mode=stream-up&security=" + tc.security + "&extra=" + extra)
+		if err != nil || p.downloadAddress != tc.address || p.stream.DownloadHost != tc.host || p.stream.DownloadPath != "/" {
+			t.Fatalf("download defaults for %s: address=%q host=%q path=%q err=%v", tc.security, p.downloadAddress, p.stream.DownloadHost, p.stream.DownloadPath, err)
+		}
+	}
+}
+
+func TestShareSplitEndpointOverride(t *testing.T) {
+	const local = "127.0.0.1:9443"
+	const public = "public.example:443"
+	p, err := parseShare(shareBase + "type=xhttp&security=tls&mode=stream-up&sni=tls.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.downloadAddress = p.address
+	p.stream.DownloadPath = "/download"
+	c, _, err := p.preview(local)
+	if err != nil || c.tlsEnabled || c.address != local || c.downloadAddress != local {
+		t.Fatalf("import with a shared TLS forwarder: %v", err)
+	}
+	link, err := (shareProfile{config: c, id: p.id}).export(ShareOptions{Endpoint: public, Security: "tls", SNI: "tls.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := parseShare(link)
+	if err != nil || next.address != public || next.downloadAddress != public || next.stream.DownloadPath != "/download" {
+		t.Fatalf("export with a shared TLS forwarder: %v", err)
+	}
+
+	p.downloadAddress = "other.example:443"
+	if _, _, err := p.preview(local); err == nil {
+		t.Fatal("accepted one forwarder for two remote endpoints")
+	}
+	c.downloadAddress = "127.0.0.1:9444"
+	if _, err := (shareProfile{config: c, id: p.id}).export(ShareOptions{Endpoint: public, Security: "tls", SNI: "tls.example"}); err == nil {
+		t.Fatal("exported a local download address as a public TLS endpoint")
 	}
 }
 

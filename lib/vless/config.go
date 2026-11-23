@@ -22,6 +22,7 @@ type user struct{ ID, Name, Secret, Flow string }
 
 type config struct {
 	stream                                   streamtransport.Profile
+	downloadAddress                          string
 	encryption, decryption, decryptionSecret string
 	profile
 	server, udpEnabled                                           bool
@@ -34,6 +35,9 @@ type config struct {
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
 	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
+		return false
+	}
+	if c.effectiveDownloadAddress() != next.effectiveDownloadAddress() {
 		return false
 	}
 	if c.stream.Active() != next.stream.Active() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
@@ -67,6 +71,16 @@ func (c config) sameRuntime(next config) bool {
 		return false
 	}
 	return maps.Equal(c.userSelectors(), next.userSelectors())
+}
+
+func (c config) effectiveDownloadAddress() string {
+	if c.server || !c.stream.Split() {
+		return ""
+	}
+	if c.downloadAddress == "" && (c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
+		return c.address
+	}
+	return c.downloadAddress
 }
 
 func (c config) runtimeFlow() string {
@@ -116,6 +130,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 	}{
 		{"address", &c.address},
 		{"network", &c.stream.Network}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
+		{"downloadAddress", &c.downloadAddress}, {"downloadHost", &c.stream.DownloadHost}, {"downloadPath", &c.stream.DownloadPath},
 		{"encryption", &c.encryption}, {"decryption", &c.decryption}, {"decryptionSecret", &c.decryptionSecret},
 		{"flow", &c.flow}, {"security", &c.security},
 		{"publicKey", &c.publicKey}, {"shortId", &c.shortID},
@@ -132,6 +147,15 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 				return c, fmt.Errorf("invalid %s", field.id)
 			}
 			*field.ptr = strings.TrimSpace(value)
+		}
+	}
+	for key, field := range map[string]*int{"scMaxEachPostBytes": &c.stream.MaxPostBytes, "scMinPostsIntervalMs": &c.stream.MinPostIntervalMS, "scMaxBufferedPosts": &c.stream.MaxBufferedPosts} {
+		if raw, ok := values[key]; ok {
+			value, ok := formular.IntValue(raw)
+			if !ok {
+				return c, fmt.Errorf("invalid %s", key)
+			}
+			*field = value
 		}
 	}
 	if raw, ok := values["shareLabel"]; ok {
@@ -264,6 +288,14 @@ func (c config) values() map[string]any {
 	v["path"] = c.stream.Path
 	v["serviceName"] = c.stream.ServiceName
 	v["xhttpMode"] = c.stream.Mode
+	v["downloadHost"], v["downloadPath"] = c.stream.DownloadHost, c.stream.DownloadPath
+	v["scMaxEachPostBytes"] = c.stream.MaxPostBytes
+	if !c.server {
+		v["downloadAddress"] = c.downloadAddress
+		v["scMinPostsIntervalMs"] = c.stream.MinPostIntervalMS
+	} else {
+		v["scMaxBufferedPosts"] = c.stream.MaxBufferedPosts
+	}
 	if c.server {
 		v["decryption"] = c.decryption
 		v["decryptionSecret"] = c.decryptionSecret

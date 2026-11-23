@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
@@ -485,11 +486,63 @@ func TestStreamTLSVerification(t *testing.T) {
 	}
 }
 
+func TestSplitDownloadFailureAfterUploadTLS(t *testing.T) {
+	peer := httptest.NewUnstartedServer(nil)
+	peer.EnableHTTP2 = true
+	peer.StartTLS()
+	defer peer.Close()
+	clientTLS := peer.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	clientTLS.ServerName = "example.com"
+	clientTLS.NextProtos = []string{"h2"}
+	synctest.Test(t, func(t *testing.T) {
+		up, remote := net.Pipe()
+		defer remote.Close() //nolint:errcheck
+		// After TLS, the peer waits for the first HTTP request.
+		handshake := make(chan error, 1)
+		go func() { handshake <- tls.Server(remote, peer.TLS).HandshakeContext(t.Context()) }()
+		refused := errors.New("download connection refused")
+		var failedAt time.Time
+		n := clientNetwork{
+			tls: clientTLS, address: "up.test:443", downloadAddress: "down.test:443",
+			stream: streamtransport.Profile{Network: "xhttp", Mode: "stream-up", Host: "relay.test", Path: "/"},
+			upstream: &dialNetwork{dial: func(_ context.Context, _, address string) (net.Conn, error) {
+				if address == "up.test:443" {
+					return up, nil
+				}
+				failedAt = time.Now()
+				return nil, refused
+			}},
+		}
+		_, err := n.Dial(t.Context(), "tcp", "target.test:443")
+		if !errors.Is(err, refused) || time.Since(failedAt) != 0 {
+			t.Fatalf("failed split dial returned %v after %v", err, time.Since(failedAt))
+		}
+		if err := <-handshake; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := remote.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("upload carrier remained open after download failure: %v", err)
+		}
+	})
+}
+
 func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 	for _, server := range []bool{true, false} {
-		for _, network := range []string{"ws", "grpc", "xhttp"} {
+		for _, network := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up"} {
 			for _, builtin := range []bool{true, false} {
 				fields := map[string]any{"network": network, "host": "relay.test", "path": "/relay", "serviceName": "Graph", "xhttpMode": "stream-one", "tlsEnabled": builtin}
+				if network == "packet-up" || network == "stream-up" {
+					fields["network"] = "xhttp"
+					fields["xhttpMode"] = network
+					fields["downloadHost"] = "down.example"
+					fields["downloadPath"] = "/down"
+					if !server {
+						fields["downloadAddress"] = "down.example:443"
+					}
+					if network == "packet-up" {
+						fields["scMaxEachPostBytes"] = 512
+					}
+				}
 				cfg, err := readConfig(configer.NewMemory(fields), server)
 				if err != nil {
 					t.Fatal(err)
@@ -517,6 +570,20 @@ func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestEquivalentSplitDownloadRoute(t *testing.T) {
+	for _, server := range []bool{false, true} {
+		c := defaults(server)
+		c.stream.Network, c.stream.Mode = "xhttp", "stream-up"
+		c.stream.Host, c.stream.Path = "relay.test", "/up"
+		next := c
+		next.stream.DownloadHost, next.stream.DownloadPath = "RELAY.test", "/up/"
+		// Only the client opens a second carrier for an explicit download route.
+		if c.sameRuntime(next) != server || next.sameRuntime(c) != server {
+			t.Errorf("explicit download route with server=%v: sameRuntime = %v", server, c.sameRuntime(next))
 		}
 	}
 }

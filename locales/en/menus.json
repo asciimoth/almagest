@@ -1821,6 +1821,26 @@
           "xhttpMode": {
             "label": "XHTTP mode"
           },
+          "downloadHost": {
+            "label": "Download HTTP host",
+            "help": "Leave empty to use the upload host."
+          },
+          "downloadPath": {
+            "label": "Download HTTP path",
+            "help": "Leave empty to use the upload path."
+          },
+          "scMaxEachPostBytes": {
+            "label": "Maximum bytes per POST",
+            "help": "Zero selects the default of 1,000,000 bytes."
+          },
+          "downloadAddress": {
+            "label": "Download address",
+            "help": "Enter a host and port for the second connection. Both connections use the same TLS settings."
+          },
+          "scMinPostsIntervalMs": {
+            "label": "Minimum POST interval (ms)",
+            "help": "Zero selects the default of 30 milliseconds."
+          },
           "encryption": {
             "label": "VLESS encryption"
           },
@@ -1890,6 +1910,22 @@
           },
           "xhttpMode": {
             "label": "XHTTP mode"
+          },
+          "downloadHost": {
+            "label": "Download HTTP host",
+            "help": "Leave empty to use the upload host."
+          },
+          "downloadPath": {
+            "label": "Download HTTP path",
+            "help": "Leave empty to use the upload path."
+          },
+          "scMaxEachPostBytes": {
+            "label": "Maximum bytes per POST",
+            "help": "Zero selects the default of 1,000,000 bytes."
+          },
+          "scMaxBufferedPosts": {
+            "label": "Maximum pending POSTs per session",
+            "help": "Set the limit for out-of-order POSTs. Zero selects the default of 30."
           },
           "decryption": {
             "label": "VLESS decryption"

@@ -9,15 +9,23 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestConcurrentStreamsAndShutdown(t *testing.T) {
-	for _, network := range []string{"ws", "grpc", "xhttp"} {
+	for _, network := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up"} {
 		t.Run(network, func(t *testing.T) {
 			profile := Profile{Network: network, Host: "bücher.test:443", ServiceName: "Tunnel", Path: "/relay", Mode: "stream-one"}
+			if network == "stream-up" || network == "packet-up" {
+				profile.Network = "xhttp"
+				profile.Mode = network
+				profile.MaxPostBytes = 768
+				profile.MinPostIntervalMS = 1
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			lis, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
@@ -75,7 +83,7 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					checkHTTP2Upload(t, c)
+					checkHTTP2Upload(t, c, network == "packet-up")
 				})
 			}
 			var active []net.Conn
@@ -115,7 +123,7 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 	}
 }
 
-func checkHTTP2Upload(t *testing.T, c net.Conn) {
+func checkHTTP2Upload(t *testing.T, c net.Conn, packetUp bool) {
 	t.Helper()
 	defer c.Close() //nolint:errcheck
 	_ = c.SetWriteDeadline(time.Now())
@@ -126,7 +134,21 @@ func checkHTTP2Upload(t *testing.T, c net.Conn) {
 	if _, err := c.Write([]byte("reply")); err != nil {
 		t.Fatal("write after reset", err)
 	}
-	if err := c.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+	err := c.(interface{ CloseWrite() error }).CloseWrite()
+	if packetUp {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("packet-up CloseWrite = %v", err)
+		}
+		if _, err := c.Write([]byte("!")); err != nil {
+			t.Fatal("write after unsupported CloseWrite", err)
+		}
+		var reply [6]byte
+		if _, err := io.ReadFull(c, reply[:]); err != nil || string(reply[:]) != "reply!" {
+			t.Fatalf("packet-up reply = %q, %v", reply, err)
+		}
+		return
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Write([]byte("closed")); err == nil {
@@ -231,6 +253,28 @@ func TestProfileValidation(t *testing.T) {
 	}
 }
 
+func TestPacketUploadLimits(t *testing.T) {
+	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/"}
+	for _, limits := range []struct {
+		bytes, interval, buffered int
+		valid                     bool
+	}{
+		{0, 0, 0, true}, {1, 1, 1, true}, {1000000, 60000, 256, true},
+		{-1, 0, 0, false}, {1000001, 0, 0, false},
+		{0, -1, 0, false}, {0, 60001, 0, false},
+		{0, 0, -1, false}, {0, 0, 257, false},
+	} {
+		p.MaxPostBytes, p.MinPostIntervalMS, p.MaxBufferedPosts = limits.bytes, limits.interval, limits.buffered
+		if err := p.Validate(); (err == nil) != limits.valid {
+			t.Errorf("packet-up limits %+v: %v", limits, err)
+		}
+	}
+	p.Mode = "stream-up"
+	if err := p.Validate(); err != nil {
+		t.Fatalf("inactive packet-up limit rejected stream-up: %v", err)
+	}
+}
+
 func TestGRPCRecordEOF(t *testing.T) {
 	for _, tc := range []struct {
 		input []byte
@@ -324,5 +368,245 @@ func TestGRPCResponseStatus(t *testing.T) {
 				t.Fatalf("response = %q, %v", data, err)
 			}
 		})
+	}
+}
+
+func TestSplitClientCancelDuringDownloadPreface(t *testing.T) {
+	up, upPeer := net.Pipe()
+	defer upPeer.Close() //nolint:errcheck
+	down, downPeer := net.Pipe()
+	defer downPeer.Close() //nolint:errcheck
+	upClosed := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, upPeer)
+		upClosed <- err
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		p := Profile{Network: "xhttp", Mode: "stream-up", Host: "relay.test", Path: "/"}
+		c, err := p.SplitClient(ctx, up, down)
+		if err == nil {
+			_ = c.Close()
+		}
+		result <- err
+	}()
+	// Reading one byte leaves the preface write blocked on the download carrier.
+	_ = downPeer.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	if _, err := io.ReadFull(downPeer, b[:]); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("canceled setup returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("download setup remained blocked")
+	}
+	if _, err := downPeer.Read(b[:]); err != io.EOF {
+		t.Errorf("download carrier after cancellation: %v", err)
+	}
+	select {
+	case err := <-upClosed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upload carrier stayed open")
+	}
+}
+
+func TestSplitUploadRejectionClosesDownload(t *testing.T) {
+	for _, mode := range []string{"packet-up", "stream-up"} {
+		t.Run(mode, func(t *testing.T) {
+			p := Profile{Network: "xhttp", Mode: mode, Host: "up.test", Path: "/write", DownloadHost: "down.test", DownloadPath: "/read"}
+			downReady, downClosed := make(chan struct{}), make(chan struct{})
+			protocols := new(http.Protocols)
+			protocols.SetUnencryptedHTTP2(true)
+			start := func(h http.HandlerFunc) *httptest.Server {
+				s := httptest.NewUnstartedServer(h)
+				s.Config.Protocols = protocols
+				s.Start()
+				t.Cleanup(s.Close)
+				return s
+			}
+			down := start(func(w http.ResponseWriter, r *http.Request) {
+				if r.Host != "down.test" || !strings.HasPrefix(r.URL.Path, "/read/") {
+					t.Error("wrong download route")
+				}
+				close(downReady)
+				w.WriteHeader(http.StatusOK)
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+				close(downClosed)
+			})
+			up := start(func(w http.ResponseWriter, r *http.Request) {
+				if r.Host != "up.test" || !strings.HasPrefix(r.URL.Path, "/write/") {
+					t.Error("wrong upload route")
+				}
+				select {
+				case <-downReady:
+				case <-r.Context().Done():
+					return
+				}
+				w.WriteHeader(http.StatusForbidden)
+			})
+			dial := func(s *httptest.Server) net.Conn {
+				c, err := new(net.Dialer).DialContext(t.Context(), "tcp", s.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return c
+			}
+			c, err := p.SplitClient(t.Context(), dial(up), dial(down))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close() //nolint:errcheck
+			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+			_, _ = c.Write([]byte("upload"))
+			if _, err = c.Read(make([]byte, 1)); err == nil || err.Error() != "HTTP POST rejected with status 403" {
+				t.Fatalf("download after upload failure: %v", err)
+			}
+			select {
+			case <-downClosed:
+			case <-time.After(time.Second):
+				t.Fatal("download request still active")
+			}
+		})
+	}
+}
+
+func TestPacketUploadQueueCapacity(t *testing.T) {
+	for _, order := range [][]uint64{{0, 2}, {2, 0}} {
+		ss := splitSessions{sessions: make(map[string]*splitSession)}
+		for _, seq := range order {
+			if ss.acquire(t.Context(), "session", false, seq, 1) == nil {
+				t.Fatalf("rejected POST %d with arrival order %v", seq, order)
+			}
+		}
+		for _, seq := range []uint64{0, 1, 2} {
+			if ss.acquire(t.Context(), "session", false, seq, 1) != nil {
+				t.Fatalf("accepted duplicate or excess POST %d", seq)
+			}
+		}
+		ss.finish("session", ss.sessions["session"])
+	}
+}
+
+func TestUnpairedUploadExpiresAndReleasesSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/"}
+		endpoint, err := p.endpoint()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(context.Context, net.Conn) {
+			t.Error("opened a stream without a download")
+		})
+		post := func() int {
+			req := httptest.NewRequest(http.MethodPost, "http://relay.test/00112233-4455-4677-8899-aabbccddeeff/0", nil)
+			req.ProtoMajor = 2
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			return w.Code
+		}
+		first := make(chan int, 1)
+		start := time.Now()
+		go func() { first <- post() }()
+		synctest.Wait()
+		if got := post(); got != http.StatusServiceUnavailable {
+			t.Fatalf("unpaired POST did not hold its slot: %d", got)
+		}
+		if got := <-first; got != http.StatusRequestTimeout || time.Since(start) != 30*time.Second {
+			t.Fatalf("unpaired POST returned %d after %s", got, time.Since(start))
+		}
+		// Reusing the ID and sequence requires both the slot and session to be free.
+		if got := post(); got != http.StatusRequestTimeout {
+			t.Fatalf("retry after expiry returned %d", got)
+		}
+	})
+}
+
+func TestPacketUploadOrderAndLimit(t *testing.T) {
+	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/write", DownloadPath: "/read", MaxPostBytes: 4}
+	received := make(chan string, 1)
+	handler := p.splitHandler(t.Context(), func(ctx context.Context, c net.Conn) {
+		var data [6]byte
+		if _, err := io.ReadFull(c, data[:]); err != nil {
+			t.Error(err)
+			return
+		}
+		received <- string(data[:])
+		<-ctx.Done()
+	})
+	peer := httptest.NewUnstartedServer(handler)
+	peer.EnableHTTP2 = true
+	peer.StartTLS()
+	defer peer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	request := func(method, path, body string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, peer.URL+path, strings.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Host = "relay.test"
+		return peer.Client().Do(req)
+	}
+	id := "00112233-4455-4677-8899-aabbccddeeff"
+	post := func(seq, data string) int {
+		resp, err := request(http.MethodPost, "/write/"+id+"/"+seq, data)
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	second := make(chan int, 2)
+	for range 2 {
+		go func() { second <- post("1", "def") }()
+	}
+	// One conflict proves the other request is already queued before the
+	// download and sequence zero arrive. Either duplicate may win.
+	if code := <-second; code != http.StatusConflict {
+		t.Fatalf("queued duplicate returned %d", code)
+	}
+	get, err := request(http.MethodGet, "/read/"+id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer get.Body.Close() //nolint:errcheck
+	if code := post("0", "abc"); code != http.StatusOK {
+		t.Fatalf("first POST returned %d", code)
+	}
+	if code := <-second; code != http.StatusOK {
+		t.Fatalf("queued POST returned %d", code)
+	}
+	select {
+	case got := <-received:
+		if got != "abcdef" {
+			t.Fatalf("upload order = %q", got)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if code := post("1", "dup"); code != http.StatusConflict {
+		t.Fatalf("completed duplicate returned %d", code)
+	}
+	// An empty POST advances the sequence without an application read.
+	if code := post("2", ""); code != http.StatusOK {
+		t.Fatalf("empty POST returned %d", code)
+	}
+	if code := post("3", "large"); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized POST returned %d", code)
+	}
+	if _, err := io.ReadAll(get.Body); err != nil {
+		t.Fatal(err)
 	}
 }

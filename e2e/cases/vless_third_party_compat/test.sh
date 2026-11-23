@@ -2,6 +2,7 @@
 set -euo pipefail
 # shellcheck disable=SC1091
 source /e2e/lib/common.sh
+split_forwarders=()
 target_pid=''
 xray_pid=''
 encryption_pid=''
@@ -9,6 +10,7 @@ frontend_pid=''
 sing_pid=''
 tls_target_pid=''
 cleanup() {
+ for pid in "${split_forwarders[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
  if [[ -n "$tls_target_pid" ]]; then kill "$tls_target_pid" 2>/dev/null || true; wait "$tls_target_pid" 2>/dev/null || true; fi
  if [[ -n "$sing_pid" ]]; then kill "$sing_pid" 2>/dev/null || true; wait "$sing_pid" 2>/dev/null || true; fi
  if [[ -n "$encryption_pid" ]]; then kill "$encryption_pid" 2>/dev/null || true; wait "$encryption_pid" 2>/dev/null || true; fi
@@ -32,12 +34,21 @@ xray-encryption run -config encryption.json >"$E2E_RUNTIME/encryption.log" 2>&1 
 encryption_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
 sing_pid=$!
+for base in 12500 12510 12520 12530; do
+ for offset in 5 6; do
+   port=$((base+offset))
+   socat -d -d "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" "TCP:127.0.0.1:$((port-5))" 2>"$E2E_RUNTIME/download-$port.log" &
+   split_forwarders+=("$!")
+ done
+done
 start_daemon
 wait_socks_listener() {
  retry "$ALMAGEST_E2E_TIMEOUT" "SOCKS listener on $1" nc -z 127.0.0.1 "$1" || fail "SOCKS listener unavailable on $1"
 }
 get_target() {
- curl --fail --silent --show-error --max-time 4 --noproxy '' --socks5-hostname "127.0.0.1:$1" "$2"
+ local port=$1
+ shift
+ curl --fail --silent --show-error --max-time 4 --noproxy '' --socks5-hostname "127.0.0.1:$port" "$@"
 }
 expect_rejection() {
  local status
@@ -49,15 +60,26 @@ expect_rejection() {
    *) fail "unexpected curl status $status on rejection fixture $1" ;;
  esac
 }
-for mode in builtin external bare vision reality reality-vision ws ws-external grpc grpc-external xhttp xhttp-external encrypted encrypted-external; do
+for mode in builtin external bare vision reality reality-vision ws ws-external grpc grpc-external xhttp xhttp-external encrypted encrypted-external stream-up stream-up-external packet-up packet-up-external; do
  case "$mode" in builtin) base=12000;; external) base=12010;; bare) base=12020;; vision) base=12040;; reality) base=12050;; reality-vision) base=12060;;
  ws) base=12300;; ws-external) base=12310;; grpc) base=12320;; grpc-external) base=12330;;
- xhttp) base=12340;; xhttp-external) base=12350;; encrypted) base=12360;; encrypted-external) base=12370;; esac
+ xhttp) base=12340;; xhttp-external) base=12350;; encrypted) base=12360;; encrypted-external) base=12370;;
+ stream-up) base=12500;; stream-up-external) base=12510;; packet-up) base=12520;; packet-up-external) base=12530;; esac
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_socks_listener "$((base+2))"
- [[ "$(get_target "$((base+3))" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
- [[ "$(get_target "$((base+2))" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
+ headers=()
+ if [[ $mode == packet-up* ]]; then
+   # Finish the HTTP request headers only after several 8192-byte POSTs.
+   headers=(-H "X-Test-Data: $(head -c 24576 tls-target/large.bin | base64 -w0)")
+ fi
+ [[ "$(get_target "$((base+3))" "${headers[@]}" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
+ [[ "$(get_target "$((base+2))" "${headers[@]}" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
+ if [[ $mode == stream-up* || $mode == packet-up* ]]; then
+   for port in "$((base+5))" "$((base+6))"; do
+     grep -Fq 'starting data transfer loop' "$E2E_RUNTIME/download-$port.log" || fail "unused download endpoint on $port"
+   done
+ fi
  if ((base >= 12300)); then
    # Two requests on the same client can share a peer HTTP/2 carrier.
    for port in "$((base+2))" "$((base+3))"; do

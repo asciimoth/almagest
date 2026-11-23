@@ -18,6 +18,10 @@ import (
 // Serve accepts carriers only from listener. Limit physical connections and
 // HTTP requests independently because an HTTP/2 client can multiplex requests.
 func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Config, limit int, timeout time.Duration, handle func(context.Context, net.Conn)) error {
+	if err := p.Validate(); err != nil {
+		_ = listener.Close()
+		return err
+	}
 	endpoint, err := p.endpoint()
 	if err != nil {
 		_ = listener.Close()
@@ -54,12 +58,20 @@ func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Conf
 
 func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, handle func(context.Context, net.Conn)) http.Handler {
 	path := endpoint.EscapedPath()
+	var split http.Handler
+	if p.Split() {
+		split = p.splitHandler(ctx, handle)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if split != nil {
+			split.ServeHTTP(w, r)
 			return
 		}
 		host := r.Host
@@ -164,5 +176,10 @@ func (c *serverStream) SetDeadline(t time.Time) error {
 	}
 	return c.SetWriteDeadline(t)
 }
-func (c *serverStream) SetReadDeadline(t time.Time) error  { return c.ctrl.SetReadDeadline(t) }
+func (c *serverStream) SetReadDeadline(t time.Time) error {
+	if upload, ok := c.body.(net.Conn); ok {
+		return upload.SetReadDeadline(t)
+	}
+	return c.ctrl.SetReadDeadline(t)
+}
 func (c *serverStream) SetWriteDeadline(t time.Time) error { return c.ctrl.SetWriteDeadline(t) }

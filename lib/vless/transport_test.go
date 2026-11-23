@@ -520,3 +520,47 @@ func TestServerBoundsAndCancelsPendingHandshakes(t *testing.T) {
 		t.Fatal("pending handshakes survived cancellation")
 	}
 }
+
+func TestSplitDownloadDialCancellation(t *testing.T) {
+	up, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	started := make(chan struct{})
+	n := clientNetwork{
+		stream:  streamtransport.Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/"},
+		address: "up.test:443", downloadAddress: "down.test:443",
+		upstream: &dialNetwork{dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			switch address {
+			case "up.test:443":
+				return up, nil
+			case "down.test:443":
+				close(started)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			default:
+				return nil, errors.New("unexpected graph dial")
+			}
+		}},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := n.Dial(ctx, "tcp", "target.test:443"); done <- err }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("missing download dial")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("dial did not stop")
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal("upload left open after download failure", err)
+	}
+}

@@ -25,18 +25,18 @@ const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
 	gonnect.RejectNetwork
-	stream         streamtransport.Profile
-	encryption     *encryption.ClientInstance
-	upstream       gonnect.Network
-	address        string
-	flow           string
-	reality        *realityProfile
-	tls            *tls.Config
-	credential     uuid.UUID
-	client         *wire.Client
-	packetCount    atomic.Int32
-	udpEnabled     bool
-	packetEncoding string
+	stream                   streamtransport.Profile
+	encryption               *encryption.ClientInstance
+	upstream                 gonnect.Network
+	address, downloadAddress string
+	flow                     string
+	reality                  *realityProfile
+	tls                      *tls.Config
+	credential               uuid.UUID
+	client                   *wire.Client
+	packetCount              atomic.Int32
+	udpEnabled               bool
+	packetEncoding           string
 }
 
 func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -79,33 +79,25 @@ func (n *clientNetwork) openVision(stream net.Conn, response *responseConn, comm
 func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *responseConn) (net.Conn, error)) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	raw, err := n.upstream.Dial(ctx, "tcp", n.address)
+	raw, stream, err := n.dialCarrier(ctx, n.address)
 	if err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	stream := raw
-	if n.reality != nil {
-		stream, err = n.reality.client(ctx, raw)
-		if err != nil {
-			_ = raw.Close()
-			return nil, err
-		}
-	} else if n.tls != nil {
-		conn := tls.Client(raw, n.tls)
-		if err = conn.HandshakeContext(ctx); err != nil {
-			_ = raw.Close()
-			return nil, err
-		}
-		stream = conn
-		if alpn := n.stream.ALPN(); alpn == "h2" && conn.ConnectionState().NegotiatedProtocol != alpn {
-			_ = raw.Close()
-			return nil, errors.New("peer did not negotiate HTTP/2")
-		}
-	}
 	if n.stream.HTTP() {
-		stream, err = n.stream.Client(ctx, stream)
+		if n.stream.Split() && n.downloadAddress != "" {
+			downRaw, down, dialErr := n.dialCarrier(ctx, n.downloadAddress)
+			if dialErr != nil {
+				_ = raw.Close()
+				return nil, dialErr
+			}
+			stopDown := context.AfterFunc(ctx, func() { _ = downRaw.Close() })
+			stream, err = n.stream.SplitClient(ctx, stream, down)
+			stopDown()
+		} else {
+			stream, err = n.stream.Client(ctx, stream)
+		}
 		if err == nil && n.stream.Network == "ws" {
 			// The WebSocket adapter closes the carrier when a pending
 			// read times out. Keep that read alive across graph deadlines.
@@ -122,9 +114,11 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 		_ = raw.Close()
 		return nil, err
 	}
+	stopStream := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	defer stopStream()
 	response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
 	conn, err := handshake(stream, response)
-	if !stop() || ctx.Err() != nil {
+	if !stopStream() || !stop() || ctx.Err() != nil {
 		_ = raw.Close()
 		_ = stream.Close()
 		return nil, ctx.Err()
@@ -135,6 +129,36 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 		return nil, err
 	}
 	return conn, nil
+}
+
+// Keep the graph connection so failed setup can abort it without waiting for
+// a TLS close notification on a peer that has stopped reading.
+func (n *clientNetwork) dialCarrier(ctx context.Context, address string) (net.Conn, net.Conn, error) {
+	raw, err := n.upstream.Dial(ctx, "tcp", address)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	stream := raw
+	if n.reality != nil {
+		stream, err = n.reality.client(ctx, raw)
+		if err != nil {
+			_ = raw.Close()
+			return nil, nil, err
+		}
+	} else if n.tls != nil {
+		conn := tls.Client(raw, n.tls)
+		if err = conn.HandshakeContext(ctx); err != nil {
+			_ = raw.Close()
+			return nil, nil, err
+		}
+		stream = conn
+		if alpn := n.stream.ALPN(); alpn == "h2" && conn.ConnectionState().NegotiatedProtocol != alpn {
+			_ = raw.Close()
+			return nil, nil, errors.New("peer did not negotiate HTTP/2")
+		}
+	}
+	return raw, stream, nil
 }
 
 func (n *clientNetwork) DialTCP(ctx context.Context, network, laddr, raddr string) (gonnect.TCPConn, error) {

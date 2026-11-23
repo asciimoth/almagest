@@ -638,7 +638,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 }
 
 func TestStreamProfileReplacement(t *testing.T) {
-	for _, profile := range []string{"ws", "grpc", "xhttp", "encrypted"} {
+	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "encrypted"} {
 		t.Run(profile, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
@@ -687,6 +687,12 @@ func TestStreamProfileReplacement(t *testing.T) {
 			} else {
 				for _, c := range []map[string]any{clientConfig, serverConfig} {
 					c["network"] = profile
+					if profile == "stream-up" || profile == "packet-up" {
+						c["network"] = "xhttp"
+						c["xhttpMode"] = profile
+						c["downloadHost"] = "down.test"
+						c["downloadPath"] = "/down"
+					}
 					c["host"] = "relay.test"
 					c["serviceName"] = "Graph"
 					c["path"] = "/stream"

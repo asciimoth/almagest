@@ -60,6 +60,17 @@ authority is `vless.test`. All use empty flow and TCP destinations.
 | `grpc`  | `network: grpc`, serviceName `GraphTunnel`, authority `vless.test`, multiMode false    | `h2`       |
 | `xhttp` | `network: xhttp`, mode `stream-one`, host `vless.test`, path `/graph`, default padding | `h2`       |
 
+The `stream-up`, `stream-up-external`, `packet-up`, and `packet-up-external`
+fixtures use Xray 26.3.27 in both roles. Each runs concurrent TCP requests with
+empty flow over HTTP/2. Both clients use a separate TCP forwarding port for the
+download. The case checks that each forwarding port carried a connection. The
+Xray client uses `download.test/receive` for the GET and `vless.test/graph` for
+the POST. Packet-up sends a request larger than its 8192-byte POST limit in each
+direction. Built-in and external TLS both verify `vless.test` and use ALPN `h2`.
+Vision requires access to the underlying TLS stream. The HTTP server accepts
+ordinary TLS or HTTP/2 from a TLS wrapper. HTTP transports continue to reject
+Vision, REALITY, and VLESS Encryption.
+
 The `encrypted` and `encrypted-external` fixtures run a separate Xray 26.3.27
 process. They use raw TCP, one X25519 key pair per server, and empty flow. Xray
 uses `mlkem768x25519plus.native.1rtt.PUBLIC_KEY` on its outbound and

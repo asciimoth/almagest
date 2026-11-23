@@ -44,7 +44,14 @@ node("Profile egress", "NetworkRouter", ["slot 1 -> [Backend] Network", "slot 2 
      rules="DIAL\nADDR_S 127.0.0.1\nAND\nSLOT 2\n\nTRUE\nSLOT 1")
 
 
-def stream(server, mode, wrong_ca=False):
+split_modes = ["stream-up", "stream-up-external", "packet-up", "packet-up-external"]
+
+
+def transport_profile(mode):
+    return "xhttp" if mode in split_modes else mode.removesuffix("-external")
+
+
+def stream(server, mode, wrong_ca=False, download_port=None):
     if mode.startswith("reality"):
         if server:
             settings = {"dest": "127.0.0.1:18094", "serverNames": ["vless.test"],
@@ -62,7 +69,7 @@ def stream(server, mode, wrong_ca=False):
         tls = {"serverName": "vless.test", "disableSystemRoot": True}
         if not wrong_ca:
             tls["certificates"] = [{"usage": "verify", "certificateFile": str(directory / "ca.pem")}]
-    profile = mode.removesuffix("-external")
+    profile = transport_profile(mode)
     transport = {}
     if profile in ("ws", "grpc", "xhttp"):
         tls["alpn"] = ["http/1.1" if profile == "ws" else "h2"]
@@ -72,7 +79,15 @@ def stream(server, mode, wrong_ca=False):
         else:
             transport[profile + "Settings"] = {"host": "vless.test", "path": "/graph"}
             if profile == "xhttp":
-                transport["xhttpSettings"]["mode"] = "stream-one"
+                transport["xhttpSettings"]["mode"] = mode.removesuffix("-external") if mode in split_modes else "stream-one"
+                if mode.startswith("packet-up"):
+                    transport["xhttpSettings"]["scMaxEachPostBytes"] = 8192
+                if mode in split_modes and not server:
+                    transport["xhttpSettings"]["downloadSettings"] = {
+                        "address": "127.0.0.1", "port": download_port, "network": "xhttp",
+                        "security": "tls", "tlsSettings": tls,
+                        "xhttpSettings": {"host": "download.test", "path": "/receive"},
+                    }
     return {"network": "tcp", "security": "tls", "tlsSettings": tls, **transport}
 
 
@@ -83,15 +98,17 @@ packet_modes = [
     "vision-xudp", "reality-xudp", "reality-vision-xudp",
     "vision-udp443-xudp", "reality-vision-udp443-xudp",
 ]
-stream_modes.extend(packet_modes)
+stream_modes.extend(packet_modes + split_modes)
 for index, mode in enumerate(stream_modes):
     base = 12000 + 10 * index + (10 if index >= 3 else 0)
     if index >= 6:
         base = 12300 + 10 * (index - 6)
+    if mode in split_modes:
+        base = 12500 + 10 * split_modes.index(mode)
     packets = mode in packet_modes
     if packets:
         base = 12400 + 10 * packet_modes.index(mode)
-    profile = mode.removesuffix("-external")
+    profile = transport_profile(mode)
     flow = "xtls-rprx-vision" if "vision" in mode else ""
     client_flow = flow + "-udp443" if "udp443" in mode else flow
     builtin = mode not in ("external", "bare") and not mode.endswith("-external")
@@ -106,7 +123,12 @@ for index, mode in enumerate(stream_modes):
         else:
             fields["path"] = "/graph"
         if profile == "xhttp":
-            fields["xhttpMode"] = "stream-one"
+            fields["xhttpMode"] = mode.removesuffix("-external") if mode in split_modes else "stream-one"
+            if mode.startswith("packet-up"):
+                fields["scMaxEachPostBytes"] = 8192
+            if mode in split_modes:
+                server_security.update(downloadHost="download.test", downloadPath="/receive")
+                client_security["downloadAddress"] = f"127.0.0.1:{base+6}"
         client_security.update(fields)
         server_security.update(fields)
     if packets:
@@ -149,7 +171,7 @@ for index, mode in enumerate(stream_modes):
                          "protocol": "socks", "settings": {"auth": "noauth", "udp": packets}})
         outbounds.append({"tag": tag, "protocol": "vless", "settings": {"vnext": [{
             "address": "127.0.0.1", "port": base, "users": [{"id": identity, "encryption": "none", "flow": client_flow}]}]},
-                          "streamSettings": stream(False, mode, wrong)})
+                          "streamSettings": stream(False, mode, wrong, download_port=base + 5)})
         if packets and not flow:
             outbounds[-1]["mux"] = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1, "xudpProxyUDP443": "allow"}
         if profile == "encrypted":
@@ -254,7 +276,7 @@ peer_config = {
 
 
 def uses_new_peer(tag):
-    return "encrypted" in tag or any(tag.endswith(" " + mode) for mode in packet_modes)
+    return "encrypted" in tag or any(tag.endswith(" " + mode) for mode in packet_modes + split_modes)
 
 
 for newer, name in ((False, "xray.json"), (True, "encryption.json")):

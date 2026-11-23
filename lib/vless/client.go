@@ -187,7 +187,7 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("invalid VLESS encryption")
 		return
 	}
-	n.network = &clientNetwork{stream: n.config.stream, encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	n.network = &clientNetwork{stream: n.config.stream, downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	_ = n.SetLabel(n.config.address)
 	n.sendAll()
 }

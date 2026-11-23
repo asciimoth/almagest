@@ -3,9 +3,11 @@ package streamtransport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -16,23 +18,22 @@ import (
 // Client takes ownership of one connection after the outer TLS handshake.
 // A ClientConn restricts HTTP to this carrier, including on peer errors.
 func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error) {
+	if err := p.Validate(); err != nil {
+		_ = carrier.Close()
+		return nil, err
+	}
 	endpoint, err := p.endpoint()
 	if err != nil {
 		_ = carrier.Close()
 		return nil, err
 	}
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(p.Network == "ws")
-	protocols.SetUnencryptedHTTP2(p.Network != "ws")
-	transport := http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return carrier, nil }}
-	port := endpoint.Port()
-	if port == "" {
-		port = "80"
-	}
-	cc, err := transport.NewClientConn(ctx, "http", net.JoinHostPort(endpoint.Hostname(), port))
+	cc, err := p.clientConn(ctx, endpoint, carrier)
 	if err != nil {
 		_ = carrier.Close()
 		return nil, err
+	}
+	if p.Split() {
+		return p.splitClient(ctx, carrier, cc, cc)
 	}
 	if p.Network == "ws" {
 		client := http.Client{Transport: cc, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -79,7 +80,7 @@ func (p Profile) readResponse(cc *http.ClientConn, req *http.Request, dst io.Wri
 	}
 	defer result.Body.Close() //nolint:errcheck
 	if result.StatusCode != http.StatusOK {
-		return errors.New("HTTP stream rejected")
+		return fmt.Errorf("HTTP %s rejected with status %d", req.Method, result.StatusCode)
 	}
 	var reader io.Reader = result.Body
 	if p.Network == "grpc" {
@@ -120,6 +121,7 @@ type clientStream struct {
 	done             chan struct{}
 	writer           io.Writer
 	connection       *http.ClientConn
+	shutdown         func()
 }
 
 func (c *clientStream) Read(b []byte) (int, error) {
@@ -152,5 +154,58 @@ func (c *clientStream) CloseWrite() error { return c.upload.Close() }
 func (c *clientStream) Close() error {
 	_ = c.upload.Close()
 	_ = c.download.Close()
+	if c.shutdown != nil {
+		c.shutdown()
+		return nil
+	}
 	return c.connection.Close()
+}
+
+func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.Conn) (*http.ClientConn, error) {
+	// The HTTP/2 preface is a write on an already-open graph connection.
+	// A canceled dial must also interrupt that write on an unbuffered carrier.
+	stop := context.AfterFunc(ctx, func() { _ = carrier.Close() })
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(p.Network == "ws")
+	protocols.SetUnencryptedHTTP2(p.Network != "ws")
+	transport := http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return carrier, nil }}
+	port := endpoint.Port()
+	if port == "" {
+		port = "80"
+	}
+	cc, err := transport.NewClientConn(ctx, "http", net.JoinHostPort(endpoint.Hostname(), port))
+	if !stop() || ctx.Err() != nil {
+		if cc != nil {
+			_ = cc.Close()
+		}
+		return nil, ctx.Err()
+	}
+	return cc, err
+}
+
+// SplitClient takes ownership of both graph carriers, including on setup failure.
+func (p Profile) SplitClient(ctx context.Context, up, down net.Conn) (net.Conn, error) {
+	fail := func(err error) (net.Conn, error) {
+		_ = up.Close()
+		_ = down.Close()
+		return nil, err
+	}
+	if err := p.Validate(); err != nil {
+		return fail(err)
+	}
+	if !p.Split() {
+		return fail(errors.New("select a split XHTTP mode"))
+	}
+	endpoint, _ := p.endpoint()
+	upload, err := p.clientConn(ctx, endpoint, up)
+	if err != nil {
+		return fail(err)
+	}
+	endpoint, _ = p.downloadProfile().endpoint()
+	download, err := p.clientConn(ctx, endpoint, down)
+	if err != nil {
+		_ = upload.Close()
+		return fail(err)
+	}
+	return p.splitClient(ctx, up, upload, download)
 }
