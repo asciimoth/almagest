@@ -17,8 +17,11 @@ fills its receive queue, that stream closes. Other streams can continue.
 To send datagrams, select **Enable UDP** and match **Packet encoding** to the
 server. The default encoding, `native`, sends packets to one destination per TCP
 connection. Select `xudp` for a packet socket that can send to several
-destinations and report the source of each reply. The client uses TCP on **out**
-for both encodings.
+destinations and report the source of each reply. Select `packetaddr` for
+sing-box peers that use addressed packets with IPv4 or IPv6 destinations. Supply
+an IP address without a zone for each destination. A `packetaddr` frame can
+carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The client uses
+TCP on **out** for all three encodings.
 
 Select a secret that contains a UUID in the standard 36-character form. Grant
 this node access in Secrets. Revoking the secret closes its connections.

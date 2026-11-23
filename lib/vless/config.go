@@ -224,8 +224,8 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 	}
 	if raw, ok := values["packetEncoding"]; ok {
 		v, ok := formular.StringValue(raw)
-		if !ok || (v != "native" && v != "xudp") {
-			return c, errors.New("select native or xudp packet encoding")
+		if !ok || (v != "native" && v != "xudp" && v != "packetaddr") {
+			return c, errors.New("select native, xudp, or packetaddr packet encoding")
 		}
 		c.packetEncoding = v
 	}

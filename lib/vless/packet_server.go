@@ -2,6 +2,7 @@ package vless
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ const maxMuxAssociations = 16
 type packetRelay struct {
 	stream       net.Conn
 	proxy        gonnect.Network
-	mux          bool
+	encoding     string
 	cancel       context.CancelFunc
 	idle         *time.Timer
 	writeMu      sync.Mutex
@@ -46,7 +47,7 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
-		headerWriter: headerWriter, stream: stream, proxy: s.proxy, mux: req.Command == vmess.CommandMux,
+		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: s.packetEncoding,
 		cancel: cancel, idle: time.AfterFunc(packetIdleTimeout, cancel),
 		sessions: make(map[uint16]*packetAssociation),
 	}
@@ -61,11 +62,11 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 	}()
 	reader := packetReader(stream)
 	for {
-		f, err := readFrame(reader, relay.mux)
+		f, err := readFrame(reader, relay.encoding)
 		if err != nil {
 			return
 		}
-		if !relay.mux {
+		if relay.encoding == "native" {
 			f.destination = req.Destination
 		}
 		if relay.handleFrame(ctx, f) != nil {
@@ -76,7 +77,7 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 
 func (r *packetRelay) handleFrame(ctx context.Context, f packetFrame) error {
 	a := r.sessions[f.id]
-	if r.mux {
+	if r.encoding == "xudp" {
 		switch f.status {
 		case vmess.StatusNew:
 			// Release expired IDs before admitting a new association.
@@ -121,17 +122,25 @@ func (r *packetRelay) handleFrame(ctx context.Context, f packetFrame) error {
 	if f.payload == nil {
 		return nil
 	}
-	err := r.forward(a, f)
-	if err != nil && r.mux {
-		a.close()
-		delete(r.sessions, f.id)
-		return r.end(f.id, true)
+	if err := r.forward(a, f); err != nil {
+		switch r.encoding {
+		case "packetaddr":
+			// A graph socket can fail to open or send for one destination.
+			// Drop that datagram while the shared association is active.
+			return a.ctx.Err()
+		case "xudp":
+			a.close()
+			delete(r.sessions, f.id)
+			return r.end(f.id, true)
+		default:
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
-// Native framing uses a connected graph socket. XUDP keeps one socket per IP
-// family so packets to different peers can share the same source port.
+// Native framing uses a connected graph socket. Addressed encodings share
+// one source port per IP family across destinations.
 func (r *packetRelay) forward(a *packetAssociation, f packetFrame) error {
 	ctx, cancel := context.WithTimeout(a.ctx, handshakeTimeout)
 	defer cancel()
@@ -140,7 +149,7 @@ func (r *packetRelay) forward(a *packetAssociation, f packetFrame) error {
 		dst = a.destination
 	}
 	family := "udp"
-	if r.mux {
+	if r.encoding != "native" {
 		if dst.IsFqdn() {
 			ips, err := r.proxy.LookupNetIP(ctx, "ip", dst.Fqdn)
 			if err != nil || len(ips) == 0 {
@@ -156,7 +165,7 @@ func (r *packetRelay) forward(a *packetAssociation, f packetFrame) error {
 	socket := a.sockets[family]
 	var err error
 	if socket == nil {
-		if r.mux {
+		if r.encoding != "native" {
 			bind := "[::]:0"
 			if family == "udp4" {
 				bind = "0.0.0.0:0"
@@ -171,7 +180,7 @@ func (r *packetRelay) forward(a *packetAssociation, f packetFrame) error {
 		a.sockets[family] = socket
 		a.workers.Go(func() { r.readReplies(a, socket) })
 	}
-	if r.mux {
+	if r.encoding != "native" {
 		_, err = socket.WriteTo(f.payload, dst.UDPAddr())
 	} else {
 		_, err = socket.Write(f.payload)
@@ -196,12 +205,12 @@ func (r *packetRelay) readReplies(a *packetAssociation, socket gonnect.PacketCon
 		source := a.destination
 		var n int
 		var err error
-		if r.mux {
+		if r.encoding != "native" {
 			var addr net.Addr
 			n, addr, err = socket.ReadFrom(data)
 			if err == nil {
-				source = M.SocksaddrFromNet(addr).Unwrap()
-				if !validDestination(source) {
+				source, err = packetDestination("udp", addr)
+				if err != nil {
 					continue
 				}
 			}
@@ -211,13 +220,17 @@ func (r *packetRelay) readReplies(a *packetAssociation, socket gonnect.PacketCon
 		if err != nil {
 			if a.ctx.Err() == nil {
 				a.cancel()
-				if !r.mux || r.end(a.id, true) != nil {
+				if r.encoding != "xudp" || r.end(a.id, true) != nil {
 					r.cancel()
 				}
 			}
 			return
 		}
 		if err = r.reply(packetFrame{id: a.id, status: vmess.StatusKeep, destination: source, payload: data[:n]}); err != nil {
+			// An IPv6 reply and its packetaddr header can exceed the frame limit.
+			if errors.Is(err, errPacketFrame) {
+				continue
+			}
 			r.cancel()
 			return
 		}
@@ -230,18 +243,23 @@ func (r *packetRelay) end(id uint16, failed bool) error {
 }
 
 func (r *packetRelay) reply(f packetFrame) error {
+	_, err := writeFrame(r, r.encoding, f)
+	return err
+}
+
+// Send the VLESS header with the first encodable reply.
+func (r *packetRelay) Write(frame []byte) (int, error) {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	// Limit a blocked reply even while other associations receive traffic.
 	if err := r.stream.SetWriteDeadline(time.Now().Add(packetIdleTimeout)); err != nil {
-		return err
+		return 0, err
 	}
 	if r.headerWriter != nil {
 		if _, err := r.headerWriter.Write([]byte{wire.Version, 0}); err != nil {
-			return err
+			return 0, err
 		}
 		r.headerWriter = nil
 	}
-	_, err := writeFrame(r.stream, r.mux, f)
-	return err
+	return r.stream.Write(frame)
 }

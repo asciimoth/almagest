@@ -18,10 +18,14 @@ accept pending data.
 
 To accept datagrams, select **Enable UDP** and match **Packet encoding** to the
 client. Choose `native` for one destination per stream or `xudp` for addressed
-datagrams. **listen** accepts TCP for both. All UDP sockets and destination
-lookups use **proxy**. The server closes idle packet associations after one
-minute. It accepts up to 256 carrier connections, with up to 16 XUDP
-associations per carrier.
+datagrams. Select `packetaddr` for sing-box clients that send an IPv4 or IPv6
+address with each datagram. If the graph cannot send a datagram to one
+destination, the association can still serve other destinations. Each reply
+carries the source address and port. The server drops replies that need an IPv6
+zone or exceed the frame size. **listen** accepts TCP for all three encodings.
+All UDP sockets and destination lookups use **proxy**. The server closes idle
+packet associations after one minute. It accepts up to 256 carrier connections,
+with up to 16 XUDP associations per carrier.
 
 Add one row per user. Enter a display name and select a secret containing a
 canonical UUID. Grant this node access to each secret. Unavailable, invalid, or

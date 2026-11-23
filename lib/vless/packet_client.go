@@ -14,6 +14,7 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/gonnect"
 	vmess "github.com/sagernet/sing-vmess"
+	"github.com/sagernet/sing-vmess/packetaddr"
 	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -34,6 +35,9 @@ func (n *clientNetwork) PacketDial(ctx context.Context, network, address string)
 	if err != nil {
 		return nil, err
 	}
+	if n.packetEncoding == "packetaddr" && !dst.IsIP() {
+		return nil, packetaddr.ErrFqdnUnsupported
+	}
 	if n.flow == visionFlow && dst.Port == 443 {
 		return nil, errVisionUDP443
 	}
@@ -41,7 +45,7 @@ func (n *clientNetwork) PacketDial(ctx context.Context, network, address string)
 }
 
 func (n *clientNetwork) ListenPacket(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
-	if !n.udpEnabled || n.packetEncoding != "xudp" || !isUDP(network) || !anyLocal(address) {
+	if !n.udpEnabled || (n.packetEncoding != "xudp" && n.packetEncoding != "packetaddr") || !isUDP(network) || !anyLocal(address) {
 		return nil, gonnect.ErrUnsupported
 	}
 	return n.openPacket(ctx, network, M.Socksaddr{})
@@ -86,27 +90,30 @@ func (n *clientNetwork) openPacket(ctx context.Context, network string, dst M.So
 		return nil, errors.New("VLESS UDP session limit reached")
 	}
 	c, err := n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
-		mux := n.packetEncoding == "xudp"
+		endpoint := dst
 		command := byte(vmess.CommandUDP)
-		if mux {
+		switch n.packetEncoding {
+		case "packetaddr":
+			endpoint = packetAddrEndpoint
+		case "xudp":
 			command = vmess.CommandMux
 		}
 		var carrier net.Conn
 		if usesVision(n.flow) {
-			v, err := n.openVision(stream, response, command, dst)
+			v, err := n.openVision(stream, response, command, endpoint)
 			if err != nil {
 				return nil, err
 			}
 			carrier = withReadDeadline(v)
 		} else {
-			protocol := wire.NewConn(response, n.credential, command, dst, "")
+			protocol := wire.NewConn(response, n.credential, command, endpoint, "")
 			// Send only the request. The first datagram belongs to the caller.
 			if _, err := protocol.Write(nil); err != nil {
 				return nil, err
 			}
 			carrier = protocol
 		}
-		return &packetSocket{Conn: carrier, owner: n, bound: dst, network: network, mux: mux, reader: packetReader(carrier)}, nil
+		return &packetSocket{Conn: carrier, owner: n, bound: dst, network: network, reader: packetReader(carrier)}, nil
 	})
 	if err != nil {
 		n.packetCount.Add(-1)
@@ -126,7 +133,6 @@ type packetSocket struct {
 	idle            *time.Timer
 	bound           M.Socksaddr
 	network         string
-	mux             bool
 	reader          *bufio.Reader
 	readErr         error
 	readMu, writeMu sync.Mutex
@@ -184,12 +190,15 @@ func (p *packetSocket) Write(data []byte) (int, error) {
 }
 
 func (p *packetSocket) WriteTo(data []byte, addr net.Addr) (int, error) {
-	if addr == nil || len(data) > maxDatagram {
+	if len(data) > maxDatagram {
 		return 0, errPacketFrame
 	}
-	dst, err := parseDestination(p.network, addr.String())
+	dst, err := packetDestination(p.network, addr)
 	if err != nil {
 		return 0, err
+	}
+	if p.owner.packetEncoding == "packetaddr" && !dst.IsIP() {
+		return 0, packetaddr.ErrFqdnUnsupported
 	}
 	if p.owner.flow == visionFlow && dst.Port == 443 {
 		return 0, errVisionUDP443
@@ -200,12 +209,15 @@ func (p *packetSocket) WriteTo(data []byte, addr net.Addr) (int, error) {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	f := packetFrame{status: vmess.StatusKeep, destination: dst, payload: data}
-	if p.mux && p.first.Load() == nil {
+	if p.owner.packetEncoding == "xudp" && p.first.Load() == nil {
 		p.first.Store(&dst)
 		f.status = vmess.StatusNew
 	}
-	n, err := writeFrame(p.Conn, p.mux, f)
+	n, err := writeFrame(p.Conn, p.owner.packetEncoding, f)
 	if err != nil {
+		if errors.Is(err, errPacketFrame) {
+			return 0, err
+		}
 		// TLS records cannot be retried after a write timeout, even when
 		// the encoder reports zero payload bytes.
 		if n != 0 || !isTimeout(err) || p.owner.tls != nil || p.owner.reality != nil {
@@ -256,12 +268,12 @@ func isTimeout(err error) bool {
 
 func (p *packetSocket) readDatagram(data []byte) (int, net.Addr, error) {
 	for {
-		f, err := readFrame(p.reader, p.mux)
+		f, err := readFrame(p.reader, p.owner.packetEncoding)
 		if err != nil {
 			return 0, nil, err
 		}
 		dst := p.bound
-		if p.mux {
+		if p.owner.packetEncoding == "xudp" {
 			if f.status == vmess.StatusEnd {
 				if f.failed {
 					return 0, nil, fmt.Errorf("VLESS peer ended the UDP association with an error: %w", net.ErrClosed)
@@ -277,6 +289,8 @@ func (p *packetSocket) readDatagram(data []byte) (int, net.Addr, error) {
 			if f.payload == nil {
 				continue
 			}
+		}
+		if p.owner.packetEncoding == "xudp" || p.owner.packetEncoding == "packetaddr" {
 			dst = f.destination
 			if !dst.IsValid() {
 				if first := p.first.Load(); first != nil {

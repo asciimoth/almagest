@@ -17,18 +17,23 @@ IDs, and flows.
 Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, a CA,
 and a server certificate for each run.
 
-The packet fixtures use separate bare TCP listeners inside the test container.
-Each row runs in both directions. A peer client sends two datagrams to a UDP
-target on the graph. An Almagest client sends a ping to a target on the peer
-network and checks the reply.
+Each packet fixture runs in both directions over bare TCP inside the test
+container. The `packetaddr-tls` fixture repeats the `packetaddr` checks with
+built-in TLS and certificate verification. A peer client sends two datagrams to
+a UDP target on the graph. An Almagest client sends a ping to a target on the
+peer network and checks the reply.
 
 | Almagest packet encoding | Reference peer  | Peer outbound settings                                          |
 | ------------------------ | --------------- | --------------------------------------------------------------- |
 | `native`                 | sing-box 1.12.0 | VLESS with explicit `"packet_encoding": ""`                     |
+| `packetaddr`             | sing-box 1.12.0 | VLESS with explicit `"packet_encoding": "packetaddr"`           |
 | `xudp`                   | Xray 25.3.6     | VLESS with mux enabled, `concurrency: -1`, `xudpConcurrency: 1` |
 
 Both Almagest endpoints use `udpEnabled: true`. The case also checks that the
-TCP listener leaves its UDP port available.
+TCP listener leaves its UDP port available. The sing-box inbound detects
+`packetaddr` from the reserved request destination. In both roles, the SOCKS5
+probe sends to two destinations on one association for each IP family. It checks
+the payload, source address, and source port of each reply.
 
 A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The

@@ -259,35 +259,55 @@ for name, network, port in (
 ):
     node("UDP target " + name, "UDPPingServer", [f"Network -> [{network}] Network"],
          network="udp4", local_host="127.0.0.1", local_port=port)
+for port in (18100, 18102):
+    node(f"UDP target IPv6 {port}", "UDPPingServer", ["Network -> [Backend] Network"],
+         network="udp6", local_host="::1", local_port=port)
 
-for index, encoding in enumerate(("native", "xudp")):
-    base = 12100 + index * 10
-    client, server = "Client " + encoding, "Server " + encoding
+sing = {"inbounds": [], "outbounds": [{"type": "direct", "tag": "direct"}], "route": {"rules": []}}
+sing_server_tls = {"enabled": True, "certificate_path": str(directory / "server.pem"),
+                   "key_path": str(directory / "server.key")}
+sing_client_tls = {"enabled": True, "server_name": "vless.test", "certificate_path": str(directory / "ca.pem")}
+packet_ports = {"native": 12100, "xudp": 12110, "packetaddr": 12120, "packetaddr-tls": 12130}
+Path("packet-cases").write_text("".join(f"{mode} {base}\n" for mode, base in packet_ports.items()))
+for mode, base in packet_ports.items():
+    encoding = mode.removesuffix("-tls")
+    tls = mode.endswith("-tls")
+    client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
-    settings = {"udpEnabled": True, "packetEncoding": encoding, "tlsEnabled": False}
+    settings = {"udpEnabled": True, "packetEncoding": encoding, "tlsEnabled": tls}
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
-         uuidSecret="peer", **settings)
+         uuidSecret="peer", serverName="vless.test", **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
          address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
-    node("Ping " + encoding, "UDPPingClient", [f"Network -> [{client}] Network"],
+    node("Ping " + mode, "UDPPingClient", [f"Network -> [{client}] Network"],
          network="udp4", socket_mode="dial", local_host="0.0.0.0", local_port=0,
          remote_host="127.0.0.1", remote_port=18101, payload=encoding)
-    if encoding == "native":
-        Path("sing.json").write_text(json.dumps({
-            "inbounds": [
-                {"type": "vless", "tag": "server", "listen": "127.0.0.1", "listen_port": base+1,
-                 "users": [{"uuid": identity}]},
-                {"type": "direct", "tag": "forward", "network": "udp", "listen": "127.0.0.1",
-                 "listen_port": base+2, "override_address": "127.0.0.1", "override_port": 18100}],
-            "outbounds": [{"type": "direct", "tag": "direct"},
-                          {"type": "vless", "tag": "client", "server": "127.0.0.1",
-                           "server_port": base, "uuid": identity, "packet_encoding": ""}],
-            "route": {"rules": [{"inbound": ["forward"], "action": "route", "outbound": "client"}]}
-        }))
+    if encoding != "native":
+        node("SOCKS " + client, "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{client}] Network"],
+             socksHost="127.0.0.1", socksPort=base+3, wsHost="", wsPort=0,
+             commands={"cmdUDPAssoc": True})
+    if encoding in ("native", "packetaddr"):
+        forward = "forward-" + mode
+        inbound = {"type": "vless", "tag": server, "listen": "127.0.0.1", "listen_port": base+1,
+                   "users": [{"uuid": identity}]}
+        outbound = {"type": "vless", "tag": client, "server": "127.0.0.1", "server_port": base,
+                    "uuid": identity, "packet_encoding": "" if encoding == "native" else encoding}
+        if tls:
+            inbound["tls"] = sing_server_tls
+            outbound["tls"] = sing_client_tls
+        sing["inbounds"].extend([
+            inbound,
+            {"type": "direct", "tag": forward, "network": "udp", "listen": "127.0.0.1",
+             "listen_port": base+2, "override_address": "127.0.0.1", "override_port": 18100}])
+        sing["outbounds"].append(outbound)
+        sources = [forward]
+        if encoding == "packetaddr":
+            socks = mode + "-socks"
+            sing["inbounds"].append({"type": "socks", "tag": socks, "listen": "127.0.0.1",
+                                     "listen_port": base+4})
+            sources.append(socks)
+        sing["route"]["rules"].append({"inbound": sources, "action": "route", "outbound": client})
     else:
-        node("XUDP association", "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{client}] Network"],
-             socksHost="127.0.0.1", socksPort=12113, wsHost="", wsPort=0,
-             defaultListenHost="0.0.0.0", commands={"cmdUDPAssoc": True})
         inbounds.extend([
             {"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
              "settings": {"decryption": "none", "clients": [{"id": identity}]}},
@@ -300,7 +320,6 @@ for index, encoding in enumerate(("native", "xudp")):
         rules.append({"type": "field", "inboundTag": ["udp-forward"], "outboundTag": client})
 
 # Each pair shares one raw VLESS carrier for simultaneous TCP destinations.
-sing = json.loads(Path("sing.json").read_text())
 for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
                             ("xray", 14020, True), ("yamux", 14030, True)):
     client, server = "Client mux-" + protocol, "Server mux-" + protocol
@@ -308,7 +327,7 @@ for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
         client += "-tls"
         server += "-tls"
     allowed.extend((client, server))
-    settings = dict(tlsEnabled=tls, muxProtocol=protocol, muxMaxConnections=1, muxMaxStreams=8)
+    settings = {"tlsEnabled": tls, "muxProtocol": protocol, "muxMaxConnections": 1, "muxMaxStreams": 8}
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
          uuidSecret="peer", serverName="vless.test", **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
@@ -336,10 +355,8 @@ for protocol, base, tls in (("xray", 14000, False), ("yamux", 14010, False),
                                   "server_port": base, "uuid": identity,
                                   "multiplex": {"enabled": True, "protocol": protocol, "max_connections": 1}})
         if tls:
-            sing["inbounds"][-2]["tls"] = {"enabled": True, "certificate_path": str(directory / "server.pem"),
-                                           "key_path": str(directory / "server.key")}
-            sing["outbounds"][-1]["tls"] = {"enabled": True, "server_name": "vless.test",
-                                            "certificate_path": str(directory / "ca.pem")}
+            sing["inbounds"][-2]["tls"] = sing_server_tls
+            sing["outbounds"][-1]["tls"] = sing_client_tls
         sing["route"]["rules"].append({"inbound": [client], "action": "route", "outbound": client})
 Path("sing.json").write_text(json.dumps(sing))
 

@@ -6,10 +6,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 
 	vmess "github.com/sagernet/sing-vmess"
+	"github.com/sagernet/sing-vmess/packetaddr"
 	M "github.com/sagernet/sing/common/metadata"
 )
+
+var packetAddrEndpoint = M.Socksaddr{Fqdn: packetaddr.SeqPacketMagicAddress}
 
 const maxDatagram = 65535
 
@@ -52,6 +56,24 @@ func parseDestination(network, address string) (M.Socksaddr, error) {
 	return dst.Unwrap(), nil
 }
 
+// Keep the IPv6 zone until validation. Neither addressed encoding can carry it.
+func packetDestination(network string, addr net.Addr) (M.Socksaddr, error) {
+	if udp, ok := addr.(*net.UDPAddr); ok {
+		if udp == nil || udp.Port <= 0 || udp.Port > 65535 || udp.Zone != "" {
+			return M.Socksaddr{}, errPacketFrame
+		}
+		dst := M.SocksaddrFromNetIP(udp.AddrPort()).Unwrap()
+		if !dst.IsIP() || !matchesFamily(network, dst) {
+			return M.Socksaddr{}, errPacketFrame
+		}
+		return dst, nil
+	}
+	if addr == nil {
+		return M.Socksaddr{}, errPacketFrame
+	}
+	return parseDestination(network, addr.String())
+}
+
 func packetReader(r io.Reader) *bufio.Reader {
 	return bufio.NewReaderSize(r, 2+maxMuxHeader+2+maxDatagram)
 }
@@ -67,10 +89,10 @@ func peekFull(r *bufio.Reader, n int) ([]byte, error) {
 
 // Peek before consuming any bytes so a read deadline can interrupt a partial
 // frame. The payload remains valid until the next read from r.
-func readFrame(r *bufio.Reader, mux bool) (packetFrame, error) {
+func readFrame(r *bufio.Reader, encoding string) (packetFrame, error) {
 	var f packetFrame
 	offset := 0
-	if mux {
+	if encoding == "xudp" {
 		prefix, err := peekFull(r, 2)
 		if err != nil {
 			return f, err
@@ -116,12 +138,21 @@ func readFrame(r *bufio.Reader, mux bool) (packetFrame, error) {
 		return f, err
 	}
 	f.payload = frame[offset+2:]
+	if encoding == "packetaddr" {
+		body := bytes.NewReader(f.payload)
+		addr, err := packetaddr.AddressSerializer.ReadAddrPort(body)
+		if err != nil || !validDestination(addr) {
+			return packetFrame{}, errPacketFrame
+		}
+		f.destination = addr.Unwrap()
+		f.payload = f.payload[len(f.payload)-body.Len():]
+	}
 	_, err = r.Discard(len(frame))
 	return f, err
 }
 
-func writeFrame(w io.Writer, mux bool, f packetFrame) (int64, error) {
-	if mux && f.status == vmess.StatusEnd {
+func writeFrame(w io.Writer, encoding string, f packetFrame) (int64, error) {
+	if encoding == "xudp" && f.status == vmess.StatusEnd {
 		frame := [6]byte{0, 4, 0, 0, vmess.StatusEnd, 0}
 		binary.BigEndian.PutUint16(frame[2:4], f.id)
 		if f.failed {
@@ -130,7 +161,7 @@ func writeFrame(w io.Writer, mux bool, f packetFrame) (int64, error) {
 		return bytes.NewReader(frame[:]).WriteTo(w)
 	}
 	var frame bytes.Buffer
-	if mux {
+	if encoding == "xudp" {
 		size := 5 + vmess.AddressSerializer.AddrPortLen(f.destination)
 		frame.Grow(2 + size + 2 + len(f.payload))
 		frame.Write(binary.BigEndian.AppendUint16(nil, uint16(size)))
@@ -142,7 +173,22 @@ func writeFrame(w io.Writer, mux bool, f packetFrame) (int64, error) {
 			return 0, err
 		}
 	}
-	frame.Write(binary.BigEndian.AppendUint16(nil, uint16(len(f.payload))))
+	size := len(f.payload)
+	if encoding == "packetaddr" {
+		if !f.destination.IsIP() || !validDestination(f.destination) {
+			return 0, errPacketFrame
+		}
+		size += packetaddr.AddressSerializer.AddrPortLen(f.destination)
+	}
+	if size > maxDatagram {
+		return 0, errPacketFrame
+	}
+	frame.Write(binary.BigEndian.AppendUint16(nil, uint16(size)))
+	if encoding == "packetaddr" {
+		if err := packetaddr.AddressSerializer.WriteAddrPort(&frame, f.destination); err != nil {
+			return 0, err
+		}
+	}
 	frame.Write(f.payload)
 	return frame.WriteTo(w)
 }

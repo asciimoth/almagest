@@ -80,7 +80,7 @@ func TestReverseBridgeReplacesDrainingCarrier(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer service.Close() //nolint:errcheck
-		if _, err := writeFrame(peer, true, packetFrame{id: 2, status: vmess.StatusNew, destination: M.Socksaddr{Fqdn: "reverse"}, payload: []byte{8, 1}}); err != nil {
+		if _, err := writeFrame(peer, "xudp", packetFrame{id: 2, status: vmess.StatusNew, destination: M.Socksaddr{Fqdn: "reverse"}, payload: []byte{8, 1}}); err != nil {
 			t.Fatal(err)
 		}
 		register()

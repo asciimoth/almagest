@@ -318,7 +318,7 @@ func (n *settings) block() formular.Block {
 		formular.IntField("muxMaxConnections", "Maximum mux connections", c.mux.Connections, muxOff),
 		formular.IntField("muxMaxStreams", "Maximum streams per mux connection", c.mux.Streams, muxOff),
 	)
-	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp"))
+	encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding, formular.AllowedValues("native", "xudp", "packetaddr"))
 	formular.ReadonlyWhen(formular.FieldEquals("udpEnabled", false))(&encoding)
 	items = append(items, formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled), encoding)
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)

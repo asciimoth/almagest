@@ -50,7 +50,7 @@ func muxCarrier(conn net.Conn) (net.Conn, bool, error) {
 			}
 			return &bufferedMuxConn{Conn: conn, reader: reader}, header[6] == vmess.NetworkTCP, nil
 		case vmess.StatusKeepAlive:
-			if _, err := readFrame(reader, true); err != nil {
+			if _, err := readFrame(reader, "xudp"); err != nil {
 				return nil, false, err
 			}
 		default:

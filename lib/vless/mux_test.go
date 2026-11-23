@@ -125,7 +125,7 @@ func TestTCPMuxAlongsideXUDP(t *testing.T) {
 	if _, err := carrier.Write([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, 0}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeFrame(carrier, true, packetFrame{
+	if _, err := writeFrame(carrier, "xudp", packetFrame{
 		status: vmess.StatusNew, destination: M.ParseSocksaddr(target.LocalAddr().String()), payload: []byte("after keepalive"),
 	}); err != nil {
 		t.Fatal(err)

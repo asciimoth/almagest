@@ -133,11 +133,12 @@ retry "$ALMAGEST_E2E_TIMEOUT" 'Xray certificate verification failure' \
  grep -Fq 'certificate signed by unknown authority' "$E2E_RUNTIME/xray.log" || fail 'missing certificate rejection from Xray'
 wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18100' || fail 'missing graph UDP target'
 wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18101' || fail 'missing peer UDP target'
-for encoding in native xudp; do
- if [[ $encoding == native ]]; then base=12100; else base=12110; fi
- wait_node_label "$(node_id_by_name "Server $encoding")" "127.0.0.1:$base" || fail "server $encoding did not bind"
- wait_node_label "$(node_id_by_name "Client $encoding")" "127.0.0.1:$((base+1))" || fail "client $encoding unavailable"
- python3 - "$base" "$((base+2))" "$encoding" <<'PYTHON'
+mapfile -t packet_cases < packet-cases
+for packet_case in "${packet_cases[@]}"; do
+ read -r mode base <<< "$packet_case"
+ wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
+ wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
+ python3 - "$base" "$((base+2))" "$mode" <<'PYTHON'
 import socket
 import sys
 
@@ -151,11 +152,20 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.sendto(data, ("127.0.0.1", int(sys.argv[2])))
         assert sock.recv(256) == b"pong:" + data
 PYTHON
- cli graph click-menu-button --name "Ping $encoding" --block config --button send >/dev/null
- wait_node_label "$(node_id_by_name "Ping $encoding")" ok || fail "Almagest $encoding client"
+ cli graph click-menu-button --name "Ping $mode" --block config --button send >/dev/null
+ wait_node_label "$(node_id_by_name "Ping $mode")" ok || fail "Almagest $mode client"
+ if [[ $mode == packetaddr* ]]; then
+   wait_socks_listener "$((base+3))"
+   wait_socks_listener "$((base+4))"
+   for family in 4 6; do
+     python3 xudp_association.py "$((base+3))" peer skip443 --family "$family"
+     python3 xudp_association.py "$((base+4))" graph skip443 --family "$family"
+   done
+ elif [[ $mode == xudp ]]; then
+   wait_socks_listener "$((base+3))"
+   python3 xudp_association.py "$((base+3))" peer skip443
+ fi
 done
-wait_socks_listener 12113
-python3 xudp_association.py 12113 peer skip443
 base=12400
 for profile in vision-xudp reality-xudp reality-vision-xudp vision-udp443-xudp reality-vision-udp443-xudp; do
  log "checking $profile with Xray 26.3.27"

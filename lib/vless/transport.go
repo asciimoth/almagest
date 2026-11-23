@@ -395,7 +395,9 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	if user.Reverse == roleAccess && req.Command != vmess.CommandTCP {
 		return
 	}
-	if req.Command != vmess.CommandMux {
+	// Packetaddr opens a UDP association at the reserved hostname and port zero.
+	packetAddrRequest := req.Command == vmess.CommandUDP && req.Destination == packetAddrEndpoint
+	if req.Command != vmess.CommandMux && !packetAddrRequest {
 		if !validDestination(req.Destination) {
 			return
 		}
@@ -404,7 +406,11 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	switch req.Command {
 	case vmess.CommandTCP:
 	case vmess.CommandUDP:
-		if !s.udpEnabled || s.packetEncoding != "native" || flow != "" {
+		encoding := "native"
+		if packetAddrRequest {
+			encoding = "packetaddr"
+		}
+		if !s.udpEnabled || flow != "" || s.packetEncoding != encoding {
 			return
 		}
 	case vmess.CommandMux:
