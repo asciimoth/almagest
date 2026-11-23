@@ -115,3 +115,30 @@ gives the probability in percent, minimum, and maximum. Alternate length and
 delay blocks. Start and end with a length. The first block requires 100 percent
 and a minimum of 35 bytes. Total maximum padding is 65553 bytes. Total maximum
 delay is 1000 ms. Omit all blocks for default padding.
+
+## Reverse bridge
+
+Enable **Reverse bridge** and select the UUID secret for the server's bridge
+user. Connect **out** to the Network that reaches the VLESS server. Use raw TCP,
+empty flow, and encryption `none`. Turn off UDP and forward TCP mux. Built-in
+TLS supports server verification. The client provides **Reverse** in bridge mode
+and **Network** in forward mode.
+
+Connect an HttpServer or another TCP server to [Reverse](@port/left/Reverse).
+Each listener publishes its host and port in the bridge's private Network. For
+example, set the HttpServer host to `web.private` and the port to `8080`, then
+request `web.private:8080` through the portal. An IPv4 wildcard binds to
+`127.0.0.1`. An IPv6 wildcard binds to `::1`. Multiple services can listen on
+the same bridge. Closing a listener withdraws its address.
+
+To publish a service running outside Almagest, connect a
+[PortMapping](@docs/node/almagest/PortMapping) to **Reverse**. Set its TCP
+listen address for remote clients and its target address for the local service.
+If you restore an older bridge that used `reverseTarget` and a `services` port,
+connect its service to **Reverse** or publish the old target with a PortMapping.
+
+Listeners can bind before the bridge connects. A carrier loss closes active
+streams. Bound listeners accept new streams when the client reconnects. If the
+portal sends a drain request, the bridge opens a replacement while existing
+streams finish. The bridge keeps at most two carriers open. If the portal stops
+sending heartbeats for one minute on an active carrier, the bridge reconnects.

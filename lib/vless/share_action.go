@@ -151,6 +151,14 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 		found := false
 		for _, u := range p.users {
 			if u.ID == o.Row {
+				switch u.Reverse {
+				case roleBridge:
+					return p, errors.New("reverse bridge settings cannot be represented in a share link")
+				case roleAccess:
+					// Forward mux and UDP apply only to ordinary users.
+					p.mux.Protocol = "none"
+					p.udpEnabled = false
+				}
 				key, p.flow, p.shareLabel, found = u.Secret, u.Flow, u.Name, true
 				break
 			}

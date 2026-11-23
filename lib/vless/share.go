@@ -280,6 +280,9 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 	if !p.tlsEnabled && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
 		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
 	}
+	if p.reverseEnabled {
+		return "", errors.New("reverseEnabled: reverse bridge settings cannot be represented")
+	}
 	if p.mux.Enabled() {
 		return "", errors.New("muxProtocol: TCP mux settings cannot be represented")
 	}

@@ -80,6 +80,34 @@ func TestServerKeyShareAndClipboard(t *testing.T) {
 	}
 }
 
+func TestReverseRoleShareExport(t *testing.T) {
+	secrets := e2etest.NewSecretsStorage()
+	const accessID = "00112233-4455-4677-8899-aabbccddeeff"
+	secrets.SetSecret("access-key", storage.Secret{Value: accessID}, "portal")
+	secrets.SetSecret("bridge-key", storage.Secret{Value: "11223344-5566-4788-99aa-bbccddeeff00"}, "portal")
+	e, _ := shareEngine(t, map[string]any{"portal": map[string]any{
+		"Class": vless.NodeTypeVlessServer, "muxProtocol": "xray", "udpEnabled": true,
+		"users": []any{
+			map[string]any{"id": "access", "reverseRole": "access", "uuidSecret": "access-key"},
+			map[string]any{"id": "bridge", "reverseRole": "bridge", "uuidSecret": "bridge-key"},
+		},
+	}}, secrets)
+	node := testkit.NodeIDByName(t, e.Engine, "main", "portal")
+	req := vless.ShareAction{Node: node, ShareOptions: vless.ShareOptions{Endpoint: "portal.test:443", Row: "access"}}
+	link, err := vless.RunShareAction(e.Engine, "vless_export", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.User.Username() != accessID || u.Host != req.Endpoint || u.Query().Get("security") != "tls" {
+		t.Fatal("access link did not preserve the endpoint, identity, and TLS")
+	}
+	req.Row = "bridge"
+	if link, err = vless.RunShareAction(e.Engine, "vless_export", req); link != "" || err == nil {
+		t.Fatal("exported a bridge credential")
+	}
+}
+
 func shareEngine(t *testing.T, nodes map[string]any, secrets *e2etest.SecretsStorage) (*e2etest.NodeE2E, chan chan error) {
 	t.Helper()
 	saves := make(chan chan error, 8)

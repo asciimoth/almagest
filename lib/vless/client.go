@@ -1,6 +1,8 @@
 package vless
 
 import (
+	"context"
+
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
@@ -13,6 +15,10 @@ import (
 type clientNode struct {
 	settings
 	in, out, upstreamLink uint64
+	reversePort           uint64
+	listeners             *reverseNetwork
+	reverseOutputs        links.NetworkOutputCache
+	cancelReverse         context.CancelFunc
 	upstream              links.NetworkCloser
 	network               *clientNetwork
 	outputs               links.NetworkOutputCache
@@ -22,6 +28,16 @@ func (n *clientNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, 
 	n.InitBaseNode(w, logger, id)
 	n.in = nodekit.RestoredLeft(restored, 0)
 	n.out = nodekit.RestoredRight(restored, 0)
+	n.reversePort = nodekit.RestoredLeft(restored, 1)
+	if n.reversePort == 0 {
+		port := links.NetworkPort("left", "Reverse")
+		port.Node = id
+		var err error
+		n.reversePort, err = w.AddPortLocked(port)
+		if err != nil {
+			return err
+		}
+	}
 	if err := n.SetPrimary(links.TypeNetwork); err != nil {
 		return err
 	}
@@ -34,6 +50,9 @@ func (n *clientNode) OnReady() error {
 	if !links.NetworkIsReady(n.upstream) {
 		n.RequestPort(n.out)
 	}
+	if n.listeners != nil {
+		n.reverseOutputs.SendPortLocked(n.W, n.ID, n.reversePort, n.listeners)
+	}
 	n.sendAll()
 	return nil
 }
@@ -43,6 +62,7 @@ func (n *clientNode) OnStop() {
 	n.closeNetwork()
 	_ = links.CloseNetwork(n.upstream)
 	n.upstream = nil
+	n.withdrawReverse()
 }
 
 func (n *clientNode) PreLinkAdd(port uint64, linkType, direction string) error {
@@ -50,7 +70,7 @@ func (n *clientNode) PreLinkAdd(port uint64, linkType, direction string) error {
 		return pasta.LinkTypeErr(linkType)
 	}
 	switch port {
-	case n.in:
+	case n.in, n.reversePort:
 		if direction == "left" {
 			return nil
 		}
@@ -69,6 +89,10 @@ func (n *clientNode) OnLinkAdd(link, port uint64, _, _ string) error {
 	switch port {
 	case n.in:
 		n.sendTo(link)
+	case n.reversePort:
+		if n.listeners != nil {
+			n.reverseOutputs.SendLocked(n.W, n.ID, link, n.listeners)
+		}
 	case n.out:
 		n.upstreamLink = link
 		n.checkNetworkLink(link)
@@ -80,6 +104,8 @@ func (n *clientNode) OnLinkRemoved(link, port uint64, _, _ string) error {
 	switch port {
 	case n.in:
 		n.outputs.Close(link)
+	case n.reversePort:
+		n.reverseOutputs.Close(link)
 	case n.out:
 		if link != n.upstreamLink {
 			return nil
@@ -96,8 +122,12 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 	if linkType != links.TypeNetwork {
 		return nil
 	}
-	if event.ReceiverPort == n.in && direction == "left" && std.IsRequest(event.Payload) {
+	if !n.config.reverseEnabled && event.ReceiverPort == n.in && direction == "left" && std.IsRequest(event.Payload) {
 		n.outputs.RefreshLocked(n.W, n.ID, event.Link, n.network)
+		return nil
+	}
+	if event.ReceiverPort == n.reversePort && direction == "left" && std.IsRequest(event.Payload) {
+		n.reverseOutputs.RefreshLocked(n.W, n.ID, event.Link, n.listeners)
 		return nil
 	}
 	if event.ReceiverPort == n.out && event.Link == n.upstreamLink && direction == "right" {
@@ -112,6 +142,12 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 }
 
 func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
+	if msg, ok := m.Payload.(reverseStatus); ok {
+		if n.network == msg.network {
+			_ = n.SetLabel(msg.label)
+		}
+		return nil
+	}
 	if msg, ok := m.Payload.(networkLinkAdded); ok {
 		if msg.link == n.upstreamLink && !links.NetworkIsReady(n.upstream) {
 			std.RequestLocked(n.W, n.ID, msg.link)
@@ -143,6 +179,10 @@ func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
 func (n *clientNode) OnFormularMsg(m any) error { return n.form(m, n.rebuild) }
 
 func (n *clientNode) closeNetwork() {
+	if n.cancelReverse != nil {
+		n.cancelReverse()
+		n.cancelReverse = nil
+	}
 	if n.network != nil && n.network.pool != nil {
 		n.network.pool.Close()
 	}
@@ -150,10 +190,23 @@ func (n *clientNode) closeNetwork() {
 	n.network = nil
 }
 
+func (n *clientNode) withdrawReverse() {
+	n.reverseOutputs.InvalidateAllLocked(n.W, n.ID)
+	n.listeners = nil
+}
+
 func (n *clientNode) rebuild() {
 	n.closeNetwork()
 	n.runtimeError = ""
 	n.issues = nil
+	// Listener lifetime belongs to the service links, independently of the carrier.
+	if !n.config.reverseEnabled {
+		n.withdrawReverse()
+	} else if n.listeners == nil {
+		n.listeners = newReverseNetwork()
+		n.reverseOutputs.Metadata = links.NetworkMetadata{AddrHints: []string{"127.0.0.1", "::1"}}
+		n.reverseOutputs.SendPortLocked(n.W, n.ID, n.reversePort, n.listeners)
+	}
 	if err := n.config.validate(); err != nil {
 		n.runtimeError = err.Error()
 		_ = n.SetLabel("invalid VLESS config")
@@ -195,6 +248,25 @@ func (n *clientNode) rebuild() {
 		return
 	}
 	n.network = &clientNetwork{stream: n.config.stream, downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	if n.config.reverseEnabled {
+		ctx, cancel := context.WithCancel(n.Context())
+		network, listeners := n.network, n.listeners
+		_ = n.SetLabel("connecting reverse bridge")
+		err := n.SpawnWorker("VLESS reverse bridge", func() {
+			network.runReverse(ctx, listeners, func(label string) {
+				n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: reverseStatus{network, label}})
+			})
+		})
+		if err != nil {
+			cancel()
+			n.network = nil
+			n.runtimeError = err.Error()
+			_ = n.SetLabel(n.runtimeError)
+			return
+		}
+		n.cancelReverse = cancel
+		return
+	}
 	if n.config.mux.Enabled() {
 		n.network.mux = n.config.mux
 		n.network.pool = streammux.NewPool(n.config.mux, n.network.openMux)
@@ -204,13 +276,13 @@ func (n *clientNode) rebuild() {
 }
 
 func (n *clientNode) sendAll() {
-	if n.network != nil {
+	if n.network != nil && !n.config.reverseEnabled {
 		n.outputs.SendPortLocked(n.W, n.ID, n.in, n.network)
 	}
 }
 
 func (n *clientNode) sendTo(link uint64) {
-	if n.network != nil {
+	if n.network != nil && !n.config.reverseEnabled {
 		n.outputs.SendLocked(n.W, n.ID, link, n.network)
 	}
 }

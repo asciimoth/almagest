@@ -1182,6 +1182,13 @@
           "types": [
             "almagest/network"
           ]
+        },
+        {
+          "direction": "left",
+          "name": "Reverse",
+          "types": [
+            "almagest/network"
+          ]
         }
       ]
     },

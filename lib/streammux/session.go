@@ -56,7 +56,7 @@ func (c Config) start(conn net.Conn, server bool) (session, error) {
 		wireLimit++
 	}
 	if c.Protocol == Xray {
-		return newXray(conn, server, wireLimit), nil
+		return (&xraySession{server: server}).start(conn, wireLimit), nil
 	}
 	if c.Protocol != Yamux {
 		return nil, errors.New("unsupported mux protocol")

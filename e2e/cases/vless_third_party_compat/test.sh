@@ -5,11 +5,13 @@ source /e2e/lib/common.sh
 split_forwarders=()
 target_pid=''
 xray_pid=''
+reverse_pid=''
 encryption_pid=''
 frontend_pid=''
 sing_pid=''
 tls_target_pid=''
 cleanup() {
+ if [[ -n "$reverse_pid" ]]; then kill "$reverse_pid" 2>/dev/null || true; wait "$reverse_pid" 2>/dev/null || true; fi
  for pid in "${split_forwarders[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
  if [[ -n "$tls_target_pid" ]]; then kill "$tls_target_pid" 2>/dev/null || true; wait "$tls_target_pid" 2>/dev/null || true; fi
  if [[ -n "$sing_pid" ]]; then kill "$sing_pid" 2>/dev/null || true; wait "$sing_pid" 2>/dev/null || true; fi
@@ -60,6 +62,27 @@ expect_rejection() {
    *) fail "unexpected curl status $status on rejection fixture $1" ;;
  esac
 }
+reverse_get() {
+ local body
+ body="$(get_target "$1" "$2")" || return 1
+ [[ "$body" == "$3" ]]
+}
+for attempt in 1 2; do
+ xray-encryption run -config reverse.json >"$E2E_RUNTIME/reverse-$attempt.log" 2>&1 &
+ reverse_pid=$!
+ for base in 14200 14210; do
+   retry "$ALMAGEST_E2E_TIMEOUT" 'reverse service through Xray portal' reverse_get "$((base+2))" http://target.almagest.test:18090/ 'Reverse service'
+   retry "$ALMAGEST_E2E_TIMEOUT" 'PortMapping through Xray portal' reverse_get "$((base+2))" http://mapped.test:18090/ 'Xray target'
+   retry "$ALMAGEST_E2E_TIMEOUT" 'reverse service through Xray bridge' reverse_get "$((base+3))" http://target.xray.test:18091/ 'Xray target'
+   # These targets are live on the host and the portal's proxy Network,
+   # respectively. Neither is bound on the requested reverse route.
+   expect_rejection "$((base+2))" http://127.0.0.1:18091/
+   expect_rejection "$((base+3))" http://127.0.0.1:18090/
+ done
+ kill "$reverse_pid"
+ wait "$reverse_pid" || true
+ reverse_pid=''
+done
 mapfile -t stream_cases < stream-cases
 for stream_case in "${stream_cases[@]}"; do
  read -r mode base <<< "$stream_case"

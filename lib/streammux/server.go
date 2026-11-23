@@ -16,22 +16,37 @@ const drainTimeout = 5 * time.Second
 type DialFunc func(context.Context, string, string) (net.Conn, error)
 
 func (c Config) Serve(ctx context.Context, conn net.Conn, dial DialFunc) {
+	c.serve(ctx, conn, dial, nil)
+}
+
+func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, draining chan<- struct{}) {
 	_ = conn.SetDeadline(time.Now().Add(setupTimeout))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	s, err := c.start(conn, true)
-	if err != nil {
-		return
+	var s session
+	if draining != nil {
+		_ = conn.SetDeadline(time.Time{})
+		_ = conn.SetReadDeadline(time.Now().Add(reverseHeartbeatTimeout))
+		s = (&xraySession{server: true, reverse: true, drainStarted: draining}).start(conn, c.Streams+1)
+	} else {
+		var err error
+		s, err = c.start(conn, true)
+		if err != nil {
+			return
+		}
+		_ = conn.SetDeadline(time.Time{})
 	}
-	_ = conn.SetDeadline(time.Time{})
 	var workers sync.WaitGroup
 
 	var mu sync.Mutex
 	slots := make(chan struct{}, c.Streams)
 	var timer *time.Timer
 	arm := func() {
+		if draining != nil {
+			return
+		}
 		var t *time.Timer
 		t = time.AfterFunc(idleTimeout, func() {
 			mu.Lock()
@@ -49,7 +64,9 @@ func (c Config) Serve(ctx context.Context, conn net.Conn, dial DialFunc) {
 		cancel()
 		_ = s.Close()
 		workers.Wait()
-		timer.Stop()
+		if timer != nil {
+			timer.Stop()
+		}
 	}()
 	for {
 		stream, dst, err := s.accept()
@@ -68,7 +85,9 @@ func (c Config) Serve(ctx context.Context, conn net.Conn, dial DialFunc) {
 			continue
 		}
 		mu.Lock()
-		timer.Stop()
+		if timer != nil {
+			timer.Stop()
+		}
 		mu.Unlock()
 		workers.Go(func() {
 			defer func() {
@@ -86,12 +105,8 @@ func (c Config) Serve(ctx context.Context, conn net.Conn, dial DialFunc) {
 
 func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dial DialFunc) {
 	defer stream.Close() //nolint:errcheck
-	if x, ok := stream.(*xrayConn); ok {
-		var cancelRelay context.CancelFunc
-		ctx, cancelRelay = context.WithCancel(ctx)
-		defer cancelRelay()
-		go x.stream.watchRelay(ctx, cancelRelay)
-	}
+	ctx, cancelRelay := RelayContext(ctx, stream)
+	defer cancelRelay()
 	handshake, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()
 	if c.Protocol == Yamux {
@@ -131,20 +146,29 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 	<-done
 }
 
-// A relay blocked in destination I/O cannot observe a terminal mux frame.
-// Reset stops it immediately. End gives buffered payload time to drain.
-func (st *xrayStream) watchRelay(ctx context.Context, cancel context.CancelFunc) {
-	select {
-	case <-st.peerEnd:
-		select {
-		case <-time.After(drainTimeout):
-		case <-st.reset.Done():
-		case <-ctx.Done():
-		}
-	case <-st.reset.Done():
-	case <-ctx.Done():
+// RelayContext cancels a relay when its parent ends or its Xray carrier or
+// stream fails. An orderly End gives the relay time to deliver buffered data.
+// Call cancel when the relay returns to release the watcher.
+func RelayContext(parent context.Context, stream net.Conn) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	if x, ok := stream.(*xrayConn); ok {
+		go func() {
+			select {
+			case <-x.stream.peerEnd:
+				select {
+				case <-time.After(drainTimeout):
+				case <-x.carrierDone:
+				case <-x.stream.reset.Done():
+				case <-ctx.Done():
+				}
+			case <-x.carrierDone:
+			case <-x.stream.reset.Done():
+			case <-ctx.Done():
+			}
+			cancel()
+		}()
 	}
-	cancel()
+	return ctx, cancel
 }
 
 func relayCopy(dst, src net.Conn, halfClose bool) {

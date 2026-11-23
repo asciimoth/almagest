@@ -168,7 +168,7 @@ func TestServerChecksBeforeDial(t *testing.T) {
 		{UUID: id, Command: vmess.CommandUDP, Destination: dst}, {UUID: id, Command: vmess.CommandMux},
 	} {
 		a, b := net.Pipe()
-		s := inbound{users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		s := inbound{users: map[uuid.UUID]account{id: {}}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 			t.Error("rejected request dialed proxy")
 			return nil, errors.New("unexpected dial")
 		}}}
@@ -261,7 +261,7 @@ func TestHandshakeDeadlineIncludesResponse(t *testing.T) {
 		target, peer := net.Pipe()
 		defer peer.Close() //nolint:errcheck
 		dialed := make(chan struct{})
-		service := inbound{users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		service := inbound{users: map[uuid.UUID]account{id: {}}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 			close(dialed)
 			return target, nil
 		}}}
@@ -298,7 +298,7 @@ func TestServerAcceptsPayloadBeforeClientReadsResponse(t *testing.T) {
 	defer client.Close() //nolint:errcheck
 	target, peer := net.Pipe()
 	defer peer.Close() //nolint:errcheck
-	service := inbound{users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+	service := inbound{users: map[uuid.UUID]account{id: {}}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 		return target, nil
 	}}}
 	go service.serve(t.Context(), server, handshakeTimeout)
@@ -408,13 +408,13 @@ func testTCPHalfClose(t *testing.T, profile string) {
 	id := uuid.Must(uuid.NewV4())
 	client, _ := wire.NewClient(id.String(), "", nil)
 	direct := &dialNetwork{dial: (&net.Dialer{}).DialContext}
-	s := inbound{proxy: direct, users: map[uuid.UUID]string{id: ""}}
+	s := inbound{proxy: direct, users: map[uuid.UUID]account{id: {}}}
 	n := clientNetwork{address: proxy.Addr().String(), client: client, upstream: direct}
 	switch profile {
 	case "vision":
 		site := httptest.NewTLSServer(nil)
 		t.Cleanup(site.Close)
-		s.tls, s.users[id] = site.TLS, visionFlow
+		s.tls, s.users[id] = site.TLS, account{Flow: visionFlow}
 		n.tls = site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 		n.tls.ServerName = "example.com"
 		n.flow, n.credential = visionFlow, id

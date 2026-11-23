@@ -153,3 +153,16 @@ The Docker compatibility case compares these rules, malformed input, and unknown
 UUIDs with Xray 25.3.6. It also uses an authenticated Xray client on the same
 listener and checks a fallback destination that is reachable only through the
 graph.
+
+## Reverse proxy
+
+Set **Reverse role** to `bridge` on one user row. Give this UUID to the client
+that hosts the service. Set the role to `access` on each row that can use the
+service. Give each access user its own UUID. An access user sends an ordinary
+VLESS TCP request to the service address through **listen**. The server routes
+that request over the registered bridge connection. If the bridge is offline,
+the request fails. Users with an empty role continue to use **proxy**.
+
+Use raw TCP, empty flow, and decryption `none` for the reverse profile. Each
+carrier supports up to 64 TCP service streams. An Xray bridge can register with
+the same server by setting `reverse.tag` on its VLESS outbound.

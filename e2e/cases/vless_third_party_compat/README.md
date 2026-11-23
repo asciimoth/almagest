@@ -136,3 +136,16 @@ credential revocation, save/restore, and TCP half-close. The existing built-in
 TLS, Vision, secure Vision XUDP, and TLS mux fixtures also run with native
 fallback rules enabled. Fallback requires built-in TLS; REALITY, HTTP
 transports, external TLS, and VLESS Encryption are rejected.
+
+## Reverse proxy
+
+`reverse.json` uses Xray 26.3.27, raw TCP with built-in TLS, empty flow, and
+encryption `none`. The Xray portal on port 14201 sends requests from SOCKS port
+14202 through the Almagest bridge to an HttpServer listening on its Reverse
+Network. A PortMapping on a second hostname at the same port reaches a local
+HTTP service. A direct request to that local service must fail. The Almagest
+portal on port 14200 authenticates a separate access UUID and routes requests
+from SOCKS port 14203 through an Xray bridge to its HTTP service. A request from
+this access user to a service bound only on the portal's proxy Network must
+fail. The same fixtures on ports 14210 through 14213 use bare TCP. The fixture
+restarts Xray and repeats all four routes.

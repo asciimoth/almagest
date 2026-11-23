@@ -297,6 +297,7 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
+	portal         *streammux.ReversePortal
 	fallbacks      fallbackTable
 	fallback       gonnect.Network
 	mux            streammux.Config
@@ -305,7 +306,7 @@ type inbound struct {
 	decryption     *encryption.ServerInstance
 	reality        *realityProfile
 	tls            *tls.Config
-	users          map[uuid.UUID]string
+	users          map[uuid.UUID]account
 	proxy          gonnect.Network
 	udpEnabled     bool
 	packetEncoding string
@@ -373,15 +374,25 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			return
 		}
 	}
-	req, err := wire.ReadRequest(conn)
+	req, err := readRequest(conn)
 	if err != nil {
 		return
 	}
-	flow, ok := s.users[req.UUID]
+	user, ok := s.users[req.UUID]
+	flow := user.Flow
 	if !ok || flow != req.Flow {
 		return
 	}
 	if handshake.Err() != nil {
+		return
+	}
+	if user.Reverse == roleBridge {
+		if req.Command == commandReverse && finishHandshake() {
+			s.portal.Serve(ctx, &muxResponse{Conn: conn})
+		}
+		return
+	}
+	if user.Reverse == roleAccess && req.Command != vmess.CommandTCP {
 		return
 	}
 	if req.Command != vmess.CommandMux {
@@ -411,7 +422,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 	}
 	if req.Command == vmess.CommandTCP && req.Destination.String() == streammux.SingEndpoint {
-		if s.mux.Protocol == streammux.Yamux && finishHandshake() {
+		if user.Reverse == "" && s.mux.Protocol == streammux.Yamux && finishHandshake() {
 			s.serveMux(ctx, conn)
 		}
 		return
@@ -434,13 +445,24 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 		return
 	}
-	target, err := s.proxy.Dial(handshake, "tcp", req.Destination.String())
+	var target net.Conn
+	if user.Reverse == roleAccess {
+		target, err = s.portal.Dial(handshake, req.Destination)
+	} else {
+		target, err = s.proxy.Dial(handshake, "tcp", req.Destination.String())
+	}
 	if err != nil {
 		return
 	}
 	defer target.Close() //nolint:errcheck
-	closeTarget := context.AfterFunc(ctx, func() { _ = target.Close() })
-	defer closeTarget()
+	if user.Reverse == roleAccess {
+		// Carrier loss must interrupt an access client blocked in either I/O direction.
+		var cancelRelay context.CancelFunc
+		ctx, cancelRelay = streammux.RelayContext(ctx, target)
+		defer cancelRelay()
+	}
+	stopRelay := context.AfterFunc(ctx, func() { _ = raw.Close(); _ = target.Close() })
+	defer stopRelay()
 	// A client can send its header and first payload in one blocking write.
 	// Read the upload while writing the response, even on unbuffered streams.
 	done := make(chan struct{})
@@ -450,6 +472,11 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}()
 	if _, err = conn.Write([]byte{wire.Version, 0}); err == nil && finishHandshake() {
 		copyStream(payload, target)
+		if user.Reverse == roleAccess {
+			// An Xray reverse stream ends in both directions. Release the
+			// upload even if the access client keeps its TCP write side open.
+			_ = raw.Close()
+		}
 	} else {
 		_ = raw.Close()
 		_ = target.Close()

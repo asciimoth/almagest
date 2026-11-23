@@ -100,6 +100,31 @@ func TestSecureProfileEditsAndRestore(t *testing.T) {
 	}
 }
 
+func TestReverseRoleValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows []map[string]any
+	}{
+		{"unknown role", []map[string]any{{"id": "one", "reverseRole": "unknown"}}},
+		{"non-string role", []map[string]any{{"id": "one", "reverseRole": true}}},
+		{"two bridges", []map[string]any{{"id": "one", "reverseRole": "bridge"}, {"id": "two", "reverseRole": "bridge"}}},
+		{"access with flow", []map[string]any{{"id": "one", "reverseRole": "access", "flow": visionFlow}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := readConfig(configer.NewMemory(map[string]any{"users": tc.rows}), true); err == nil {
+				t.Fatal("restored an invalid reverse role configuration")
+			}
+			rows, err := storedRows(tc.rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := defaults(true).withValues(map[string]any{"users": rows}, false); err == nil {
+				t.Fatal("accepted an invalid reverse role edit")
+			}
+		})
+	}
+}
+
 func TestVisionRejectsHiddenTLS(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close() //nolint:errcheck
@@ -411,7 +436,7 @@ func TestVisionFullDuplex(t *testing.T) {
 	site := httptest.NewTLSServer(nil)
 	defer site.Close()
 	id := uuid.Must(uuid.NewV4())
-	server := inbound{tls: site.TLS, users: map[uuid.UUID]string{id: visionFlow}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+	server := inbound{tls: site.TLS, users: map[uuid.UUID]account{id: {Flow: visionFlow}}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 		a, b := net.Pipe()
 		go func() {
 			defer b.Close() //nolint:errcheck

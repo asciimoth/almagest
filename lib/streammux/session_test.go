@@ -511,3 +511,122 @@ func TestXrayEndReleasesBlockedTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestReverseControlDrain(t *testing.T) {
+	a, b := net.Pipe()
+	portal := (&xraySession{reverse: true}).start(a, 4)
+	defer portal.Close() //nolint:errcheck
+	service, app := net.Pipe()
+	defer app.Close() //nolint:errcheck
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ServeReverseBridge(t.Context(), b, func(_ context.Context, network, address string) (net.Conn, error) {
+			if network != "tcp" || address != "app.test:80" {
+				t.Errorf("unexpected service dial %s %s", network, address)
+				return nil, net.ErrClosed
+			}
+			return service, nil
+		}, nil)
+	}()
+	stream, err := portal.open(t.Context(), M.ParseSocksaddr("app.test:80"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, err := portal.open(t.Context(), reverseControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Xray sends DRAIN on its UDP control stream and then closes that stream.
+	if _, err = control.Write([]byte{8, 1}); err != nil {
+		t.Fatal(err)
+	}
+	_ = control.Close()
+	_ = stream.SetReadDeadline(time.Now().Add(time.Second))
+	go func() { _, _ = app.Write([]byte("ok")) }()
+	var data [2]byte
+	if _, err := io.ReadFull(stream, data[:]); err != nil || string(data[:]) != "ok" {
+		t.Fatal("active stream failed during drain", err)
+	}
+	_ = stream.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("bridge did not retire the drained carrier")
+	}
+}
+
+func TestReversePortalConcurrentCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const carriers = 2
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var portal ReversePortal
+		for range carriers {
+			a, b := net.Pipe()
+			defer b.Close() //nolint:errcheck
+			go func() { _, _ = io.Copy(io.Discard, b) }()
+			go portal.Serve(ctx, a)
+		}
+		synctest.Wait()
+		dst := M.ParseSocksaddr("service.test:80")
+		streams := make([]net.Conn, carriers*reverseStreams)
+		start := make(chan struct{})
+		var dials sync.WaitGroup
+		for i := range streams {
+			dials.Go(func() {
+				<-start
+				c, err := portal.Dial(ctx, dst)
+				if err != nil {
+					t.Errorf("dial with capacity available: %v", err)
+					return
+				}
+				streams[i] = c
+			})
+		}
+		close(start)
+		dials.Wait()
+		if t.Failed() {
+			return
+		}
+		if _, err := portal.Dial(ctx, dst); !errors.Is(err, errLimit) {
+			t.Fatalf("dial at capacity: %v", err)
+		}
+		_ = streams[0].Close()
+		if _, err := portal.Dial(ctx, dst); err != nil {
+			t.Fatalf("dial after releasing one slot: %v", err)
+		}
+	})
+}
+
+func TestReverseBridgeHeartbeatTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := net.Pipe()
+		portal := (&xraySession{reverse: true}).start(a, 1)
+		defer portal.Close() //nolint:errcheck
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ServeReverseBridge(t.Context(), b, nil, nil)
+		}()
+		control, err := portal.open(t.Context(), reverseControl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer control.Close() //nolint:errcheck
+		for range 3 {
+			time.Sleep(reverseHeartbeatTimeout / 2)
+			if _, err := control.Write([]byte{8, 0}); err != nil {
+				t.Fatal("live carrier expired", err)
+			}
+			synctest.Wait()
+		}
+		time.Sleep(reverseHeartbeatTimeout)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("silent portal kept its carrier")
+		}
+	})
+}

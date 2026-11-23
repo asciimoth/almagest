@@ -3,6 +3,7 @@ package vless
 import (
 	"errors"
 	"reflect"
+	"slices"
 
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
@@ -43,17 +44,22 @@ func (VlessServerClass) LongDescription() string {
 }
 
 func (VlessClientClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("left", "Network"), links.NetworkPort("right", "out")}}
+	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("left", "Network"), links.NetworkPort("right", "out"), links.NetworkPort("left", "Reverse")}}
 }
 
 func (VlessServerClass) DefaultNodeParams() pasta.NodeClassParams {
 	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("right", "listen"), links.NetworkPort("right", "proxy"), links.NetworkPort("right", "fallback")}}
 }
 
-func (c VlessClientClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassState) (pasta.Node, error) {
+func (c VlessClientClass) NewNode(cfg configer.Config, previous ...*pasta.NodeClassState) (pasta.Node, error) {
 	conf, err := readConfig(cfg, false)
 	if err != nil {
 		return nil, err
+	}
+	// Reconcile the old fixed-target port before the workspace restores links.
+	if len(previous) > 0 && previous[0] != nil {
+		state := previous[0]
+		state.RightPorts = slices.DeleteFunc(state.RightPorts, func(p pasta.Port) bool { return p.Name == "services" })
 	}
 	return &clientNode{settings: settings{Base: nodekit.Base{Runtime: c.Runtime}, config: conf}}, nil
 }
@@ -280,12 +286,13 @@ func (n *settings) block() formular.Block {
 			formular.TextField("name", "Display name", ""),
 			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, ""),
 			formular.TextField("flow", "VLESS flow", "", formular.AllowedValues("", visionFlow)),
+			formular.TextField("reverseRole", "Reverse role", "", formular.AllowedValues("", roleBridge, roleAccess)),
 			formular.Button("generateUUID", "Generate UUID"),
 			formular.Button("exportShare", "Export share link"),
 		}}
 		f := &formular.Field{Kind: formular.FieldArray, Templates: []formular.ArrayTemplate{t}}
 		for _, u := range c.users {
-			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow})
+			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow, "reverseRole": u.Reverse})
 			if reason := n.issues[u.ID]; reason != "" {
 				row.Items[1].Status = formular.StatusError
 				row.Items[1].StatusText = reason
@@ -296,6 +303,7 @@ func (n *settings) block() formular.Block {
 		items = append(items, fallbackField(c.fallbacks))
 	} else {
 		items = append(items,
+			formular.CheckboxField("reverseEnabled", "Reverse bridge", c.reverseEnabled),
 			formular.TextField("shareLabel", "Share label", c.shareLabel),
 			formular.Button("importShare", "Import share link"),
 			formular.Button("exportShare", "Export share link"),

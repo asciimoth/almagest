@@ -395,6 +395,50 @@ for inbound in inbounds:
         inbound["settings"]["fallbacks"] = peer_fallbacks
 
 
+# The two portals use separate credentials for registration and service access.
+access_id = str(uuid4())
+reverse_in = []
+reverse_out = [outbounds[0]]
+reverse_rules = []
+reverse_portals = []
+for mode, base in (("builtin", 14200), ("bare", 14210)):
+    bridge, portal = "Reverse bridge " + mode, "Reverse portal " + mode
+    allowed.extend((bridge, portal))
+    reverse_portals.append(portal)
+    node(bridge, "VlessClient", ["out -> [Transport] Network"],
+         address=f"127.0.0.1:{base+1}", serverName="vless.test", tlsEnabled=mode == "builtin",
+         uuidSecret="peer", reverseEnabled=True)
+    node("Reverse HTTP " + mode, "HttpServer", [f"Network -> [{bridge}] Reverse"],
+         host="target.almagest.test", port=18090, response="Reverse service")
+    node("Reverse mapping " + mode, "PortMapping", [f"Network -> [{bridge}] Reverse"],
+         listenHost="mapped.test", listenPort=18090, targetHost="127.0.0.1", targetPort=18091)
+    node(portal, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+         address=f"127.0.0.1:{base}", tlsEnabled=mode == "builtin",
+         users=[{"id": "bridge", "uuidSecret": "peer", "reverseRole": "bridge"},
+                {"id": "access", "uuidSecret": "access", "reverseRole": "access"}])
+    route = "to-graph-" + mode
+    reverse_in.append({
+        "tag": portal, "protocol": "vless", "port": base+1, "listen": "127.0.0.1",
+        "settings": {"decryption": "none", "clients": [{"id": identity, "email": "bridge@test",
+                                                        "reverse": {"tag": route}}]},
+        "streamSettings": stream(True, mode),
+    })
+    for port, outbound in ((base+2, route), (base+3, "access-" + mode)):
+        tag = f"socks-{port}"
+        reverse_in.append({"tag": tag, "protocol": "socks", "port": port, "listen": "127.0.0.1"})
+        reverse_rules.append({"type": "field", "inboundTag": [tag], "outboundTag": outbound})
+    for role, user_id in (("bridge", identity), ("access", access_id)):
+        account = {"address": "127.0.0.1", "port": base, "id": user_id, "encryption": "none"}
+        if role == "bridge":
+            account["reverse"] = {"tag": "from-graph-" + mode}
+        reverse_out.append({"tag": role + "-" + mode, "protocol": "vless", "settings": account,
+                            "streamSettings": stream(False, mode)})
+Path("reverse.json").write_text(json.dumps({
+    "log": {"loglevel": "info"}, "inbounds": reverse_in, "outbounds": reverse_out,
+    "routing": {"rules": reverse_rules},
+    "dns": {"hosts": {"target.xray.test": "127.0.0.1"}, "servers": ["localhost"]},
+}))
+
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {
@@ -403,6 +447,7 @@ config["Secrets"]["reality-key"] = {
 }
 for selector, key in (("decrypt-key", graph_decryption), ("decrypt-seed", graph_seed)):
     config["Secrets"][selector] = {"Value": key, "Nodes": [name for name, cfg in nodes.items() if cfg.get("decryptionSecret") == selector]}
+config["Secrets"]["access"] = {"Value": access_id, "Nodes": reverse_portals}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
 protected.write_text(json.dumps(config))

@@ -58,7 +58,7 @@ func TestTCPMuxAlongsideXUDP(t *testing.T) {
 	defer proxy.Close() //nolint:errcheck
 	id := uuid.Must(uuid.NewV4())
 	cfg := streammux.Config{Protocol: streammux.Xray, Connections: 1, Streams: 2}
-	server := inbound{mux: cfg, muxSlots: make(chan struct{}, 1), proxy: proxy, users: map[uuid.UUID]string{id: ""}, udpEnabled: true, packetEncoding: "xudp"}
+	server := inbound{mux: cfg, muxSlots: make(chan struct{}, 1), proxy: proxy, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, packetEncoding: "xudp"}
 	up := dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 		a, b := net.Pipe()
 		go server.serve(t.Context(), b, handshakeTimeout)

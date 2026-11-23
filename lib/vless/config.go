@@ -19,9 +19,14 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
-type user struct{ ID, Name, Secret, Flow string }
+type user struct{ ID, Name, Secret, Flow, Reverse string }
+
+type account struct {
+	Flow, Reverse string
+}
 
 type config struct {
+	reverseEnabled                           bool
 	fallbacks                                []fallbackRule
 	mux                                      streammux.Config
 	stream                                   streamtransport.Profile
@@ -37,6 +42,9 @@ type config struct {
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
+	if c.reverseEnabled != next.reverseEnabled {
+		return false
+	}
 	if !maps.Equal(newFallbackTable(c.fallbacks), newFallbackTable(next.fallbacks)) {
 		return false
 	}
@@ -99,11 +107,11 @@ func (c config) runtimeFlow() string {
 	return c.flow
 }
 
-func (c config) userSelectors() map[[2]string]int {
-	selectors := make(map[[2]string]int, len(c.users))
+func (c config) userSelectors() map[[3]string]int {
+	selectors := make(map[[3]string]int, len(c.users))
 	for _, u := range c.users {
 		if u.Secret != "" {
-			selectors[[2]string{u.Secret, u.Flow}]++
+			selectors[[3]string{u.Secret, u.Flow, u.Reverse}]++
 		}
 	}
 	return selectors
@@ -189,6 +197,17 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		c.tlsConfig = ""
 	}
 	c.alpn = nodekit.NormalizeListText(c.alpn)
+	if raw, ok := values["reverseEnabled"]; ok {
+		v, ok := formular.BoolValue(raw)
+		if !ok {
+			return c, errors.New("invalid reverse bridge setting")
+		}
+		c.reverseEnabled = v
+	} else if stored {
+		// Preserve bridge mode on configs from the fixed-target implementation.
+		target, _ := values["reverseTarget"].(string)
+		c.reverseEnabled = target != ""
+	}
 	if raw, ok := values["tlsEnabled"]; ok {
 		v, ok := formular.BoolValue(raw)
 		if !ok {
@@ -299,7 +318,11 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 		}
 		name, _ := formular.StringValue(row.Values["name"])
 		secret, _ := formular.StringValue(row.Values["uuidSecret"])
-		users = append(users, user{row.ID, strings.TrimSpace(name), strings.TrimSpace(secret), flow})
+		role, ok := row.Values["reverseRole"].(string)
+		if _, exists := row.Values["reverseRole"]; exists && (!ok || role != "" && role != roleBridge && role != roleAccess) {
+			return nil, errors.New("invalid reverse role")
+		}
+		users = append(users, user{row.ID, strings.TrimSpace(name), strings.TrimSpace(secret), flow, role})
 	}
 	return users, nil
 }
@@ -329,6 +352,7 @@ func (c config) values() map[string]any {
 	v["security"] = c.security
 	v["shortId"] = c.shortID
 	if !c.server {
+		v["reverseEnabled"] = c.reverseEnabled
 		v["shareLabel"] = c.shareLabel
 		v["flow"] = c.flow
 		v["publicKey"] = c.publicKey
@@ -341,7 +365,7 @@ func (c config) values() map[string]any {
 	v["realityTarget"] = c.target
 	rows := make([]any, 0, len(c.users))
 	for _, u := range c.users {
-		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow})
+		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow, "reverseRole": u.Reverse})
 	}
 	v["users"] = rows
 	v["fallbacks"] = fallbackValues(c.fallbacks)
@@ -411,8 +435,8 @@ func resolveUUID(base *nodekit.Base, selector string) (uuid.UUID, error) {
 
 // Each worker owns an immutable table. If two rows resolve to the same UUID,
 // disable both until the operator resolves the conflict.
-func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]string, map[string]string) {
-	ids := map[uuid.UUID]string{}
+func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[string]string) {
+	ids := map[uuid.UUID]account{}
 	issues := map[string]string{}
 	owner := map[uuid.UUID]string{}
 	for _, u := range c.users {
@@ -431,7 +455,7 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]string, map[strin
 			continue
 		}
 		owner[id] = u.ID
-		ids[id] = u.Flow
+		ids[id] = account{u.Flow, u.Reverse}
 	}
 	return ids, issues
 }

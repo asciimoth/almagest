@@ -167,7 +167,7 @@ func TestFallbackProxyHeader(t *testing.T) {
 	}
 }
 
-func fallbackTLS(t *testing.T) (*tls.Config, *tls.Config) {
+func testTLSConfigs(t *testing.T) (*tls.Config, *tls.Config) {
 	t.Helper()
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
@@ -177,7 +177,7 @@ func fallbackTLS(t *testing.T) (*tls.Config, *tls.Config) {
 }
 
 func TestFallbackTrafficAndAuthentication(t *testing.T) {
-	serverTLS, clientTLS := fallbackTLS(t)
+	serverTLS, clientTLS := testTLSConfigs(t)
 	serverTLS.NextProtos = []string{"http/1.1"}
 	id := uuid.Must(uuid.NewV4())
 	var valid bytes.Buffer
@@ -230,7 +230,7 @@ func TestFallbackTrafficAndAuthentication(t *testing.T) {
 					return a, nil
 				}}
 			}
-			s := inbound{tls: serverTLS, users: map[uuid.UUID]string{id: ""}, fallbacks: newFallbackTable([]fallbackRule{{Name: "example.com", ALPN: "http/1.1", Dest: "web.private:80"}}), fallback: dial(&fallbackDials, "web.private:80"), proxy: dial(&proxyDials, "target.private:80")}
+			s := inbound{tls: serverTLS, users: map[uuid.UUID]account{id: {}}, fallbacks: newFallbackTable([]fallbackRule{{Name: "example.com", ALPN: "http/1.1", Dest: "web.private:80"}}), fallback: dial(&fallbackDials, "web.private:80"), proxy: dial(&proxyDials, "target.private:80")}
 			raw, peer := net.Pipe()
 			done := make(chan struct{})
 			// The peer deadline must expire first if rejection stalls.
@@ -288,7 +288,7 @@ func TestFallbackTrafficAndAuthentication(t *testing.T) {
 }
 
 func TestFallbackCancellation(t *testing.T) {
-	serverTLS, clientTLS := fallbackTLS(t)
+	serverTLS, clientTLS := testTLSConfigs(t)
 	for _, phase := range []string{"handshake", "first-read", "dial", "relay"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -346,7 +346,7 @@ func TestFallbackCancellation(t *testing.T) {
 }
 
 func TestFallbackProxyHeaderTimeout(t *testing.T) {
-	serverTLS, clientTLS := fallbackTLS(t)
+	serverTLS, clientTLS := testTLSConfigs(t)
 	synctest.Test(t, func(t *testing.T) {
 		target, backend := net.Pipe()
 		defer backend.Close() //nolint:errcheck
@@ -377,7 +377,7 @@ func TestFallbackProxyHeaderTimeout(t *testing.T) {
 }
 
 func TestFallbackHalfClose(t *testing.T) {
-	serverTLS, clientTLS := fallbackTLS(t)
+	serverTLS, clientTLS := testTLSConfigs(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

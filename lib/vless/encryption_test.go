@@ -368,7 +368,7 @@ func TestEncryptionHandshakeOnUnbufferedCarrier(t *testing.T) {
 	t.Run("server", func(t *testing.T) {
 		raw, peer := pipe(t)
 		target, origin := pipe(t)
-		s := inbound{decryption: server, users: map[uuid.UUID]string{id: ""}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return target, nil }}}
+		s := inbound{decryption: server, users: map[uuid.UUID]account{id: {}}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return target, nil }}}
 		done := make(chan struct{})
 		go func() { defer close(done); s.serve(t.Context(), raw, 3*time.Second) }()
 		go func() { _, _ = origin.Write(payload); _ = origin.Close() }()

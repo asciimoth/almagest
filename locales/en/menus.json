@@ -1797,6 +1797,10 @@
     "blocks": {
       "config": {
         "items": {
+          "reverseEnabled": {
+            "label": "Reverse bridge",
+            "help": "Connect a TCP server or PortMapping to the Reverse output. Each listener publishes its bound host and port."
+          },
           "shareLabel": {
             "label": "Share label"
           },
@@ -1986,6 +1990,10 @@
                   },
                   "flow": {
                     "label": "VLESS flow"
+                  },
+                  "reverseRole": {
+                    "label": "Reverse role",
+                    "help": "Select bridge to register the connection or access to dial through it. Leave empty to use the proxy Network."
                   },
                   "generateUUID": {
                     "label": "Generate UUID"

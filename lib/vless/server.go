@@ -11,6 +11,7 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
@@ -27,7 +28,7 @@ type serverNode struct {
 	worker                                                       *nodekit.RestartableWorker
 	activeReality                                                *realityProfile
 	activeDecryptionKey                                          string
-	activeUsers                                                  map[uuid.UUID]string
+	activeUsers                                                  map[uuid.UUID]account
 	stopping                                                     *nodekit.RestartableWorker
 	generation                                                   uint64
 	boundLabel                                                   string
@@ -352,7 +353,7 @@ func (n *serverNode) start() {
 		n.runtimeError = err.Error()
 		return
 	}
-	service := inbound{fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	service := inbound{portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.stream, decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		if dec != nil {
 			defer dec.Close() //nolint:errcheck

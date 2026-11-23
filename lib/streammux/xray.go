@@ -16,15 +16,17 @@ import (
 )
 
 type xraySession struct {
-	conn     net.Conn
-	server   bool
-	limit    int
-	done     chan struct{}
-	incoming chan *xrayStream
-	write    chan struct{}
-	mu       sync.Mutex
-	streams  map[uint16]*xrayStream
-	next     uint16
+	conn              net.Conn
+	reverse, draining bool
+	drainStarted      chan<- struct{}
+	server            bool
+	limit             int
+	done              chan struct{}
+	incoming          chan *xrayStream
+	write             chan struct{}
+	mu                sync.Mutex
+	streams           map[uint16]*xrayStream
+	next              uint16
 }
 
 type xrayStream struct {
@@ -39,12 +41,12 @@ type xrayStream struct {
 	abort       context.CancelFunc
 }
 
-func newXray(c net.Conn, server bool, limit int) *xraySession {
-	s := &xraySession{
-		conn: c, server: server, limit: limit,
-		done: make(chan struct{}), incoming: make(chan *xrayStream, limit),
-		write: make(chan struct{}, 1), streams: make(map[uint16]*xrayStream),
-	}
+func (s *xraySession) start(c net.Conn, limit int) *xraySession {
+	s.conn, s.limit = c, limit
+	s.done = make(chan struct{})
+	s.incoming = make(chan *xrayStream, limit)
+	s.write = make(chan struct{}, 1)
+	s.streams = make(map[uint16]*xrayStream)
 	go s.receive()
 	return s
 }
@@ -89,7 +91,11 @@ func (s *xraySession) send(ctx context.Context, id uint16, status, flags byte, d
 	var b bytes.Buffer
 	b.Write([]byte{0, 4, byte(id >> 8), byte(id), status, flags})
 	if status == vmess.StatusNew {
-		b.WriteByte(vmess.NetworkTCP)
+		if s.reverse && dst == reverseControl {
+			b.WriteByte(vmess.NetworkUDP)
+		} else {
+			b.WriteByte(vmess.NetworkTCP)
+		}
 		if err := vmess.AddressSerializer.WriteAddrPort(&b, dst); err != nil {
 			return err
 		}
@@ -114,7 +120,7 @@ func (s *xraySession) add(id uint16, dst M.Socksaddr) (*xrayStream, error) {
 	if s.IsClosed() {
 		return nil, net.ErrClosed
 	}
-	if len(s.streams) >= s.limit {
+	if s.draining || len(s.streams) >= s.limit {
 		return nil, errLimit
 	}
 	if !s.server {
@@ -132,7 +138,7 @@ func (s *xraySession) add(id uint16, dst M.Socksaddr) (*xrayStream, error) {
 	local, pump := net.Pipe()
 	reset, abort := context.WithCancel(context.Background())
 	st := &xrayStream{reset: reset, abort: abort, id: id, dst: dst, local: local, pump: pump, queue: make(chan []byte, 32), done: make(chan struct{}), retired: make(chan struct{})}
-	if s.server {
+	if s.server || s.reverse {
 		st.peerEnd = make(chan struct{}, 1)
 	}
 	s.streams[id] = st
@@ -163,7 +169,11 @@ func (s *xraySession) upload(ctx context.Context, st *xrayStream, opened chan<- 
 		close(st.done)
 		s.mu.Lock()
 		delete(s.streams, st.id)
+		drained := s.draining && len(s.streams) == 0
 		s.mu.Unlock()
+		if drained {
+			_ = s.Close()
+		}
 	}()
 	if opened != nil {
 		err := s.send(ctx, st.id, vmess.StatusNew, 0, st.dst, nil)
@@ -197,13 +207,18 @@ func (s *xraySession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, erro
 	if err != nil {
 		return nil, err
 	}
+	return s.openStream(ctx, st)
+}
+
+func (s *xraySession) openStream(ctx context.Context, st *xrayStream) (net.Conn, error) {
 	opened := make(chan error, 1)
 	go s.upload(ctx, st, opened)
 	go st.download()
+	var err error
 	select {
 	case err = <-opened:
 		if err == nil {
-			return &xrayConn{Conn: st.local, stream: st}, nil
+			return &xrayConn{Conn: st.local, stream: st, carrierDone: s.done}, nil
 		}
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -217,7 +232,8 @@ func (s *xraySession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, erro
 // Wait until the end frame is sent before the pool reuses this stream slot.
 type xrayConn struct {
 	net.Conn
-	stream *xrayStream
+	stream      *xrayStream
+	carrierDone <-chan struct{}
 }
 
 func (c *xrayConn) Close() error {
@@ -236,7 +252,7 @@ func (c *xrayConn) Read(p []byte) (int, error) {
 func (s *xraySession) accept() (net.Conn, M.Socksaddr, error) {
 	select {
 	case st := <-s.incoming:
-		return &xrayConn{Conn: st.local, stream: st}, st.dst, nil
+		return &xrayConn{Conn: st.local, stream: st, carrierDone: s.done}, st.dst, nil
 	case <-s.done:
 		return nil, M.Socksaddr{}, net.ErrClosed
 	}
@@ -246,6 +262,8 @@ func (s *xraySession) receive() {
 	defer s.Close() //nolint:errcheck
 	r := bufio.NewReader(s.conn)
 	var meta [512]byte
+	var controlID uint16
+	var control bool
 	for {
 		if _, err := io.ReadFull(r, meta[:2]); err != nil {
 			return
@@ -275,13 +293,37 @@ func (s *xraySession) receive() {
 		s.mu.Lock()
 		st := s.streams[id]
 		s.mu.Unlock()
+		if control && id == controlID {
+			switch status {
+			case vmess.StatusEnd:
+				control = false
+			case vmess.StatusKeep:
+				if !s.reverseHeartbeat(data) {
+					return
+				}
+			default:
+				return
+			}
+			continue
+		}
 		switch status {
 		case vmess.StatusNew:
-			if !s.server || size < 6 || meta[4] != vmess.NetworkTCP || st != nil {
+			if !s.server || size < 6 || st != nil {
 				return
 			}
 			dst, err := vmess.AddressSerializer.ReadAddrPort(bytes.NewReader(meta[5:size]))
-			if err != nil || !dst.IsValid() || dst.Port == 0 {
+			if err == nil && s.reverse && meta[4] == vmess.NetworkUDP && dst == reverseControl && !control {
+				controlID, control = id, true
+				if !s.reverseHeartbeat(data) {
+					return
+				}
+				continue
+			}
+			if s.reverse && err == nil && meta[4] == vmess.NetworkUDP {
+				_ = s.send(context.Background(), id, vmess.StatusEnd, vmess.OptionError, M.Socksaddr{}, nil)
+				continue
+			}
+			if err != nil || !dst.IsValid() || dst.Port == 0 || meta[4] != vmess.NetworkTCP {
 				return
 			}
 			st, err = s.add(id, dst)
