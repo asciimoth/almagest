@@ -49,9 +49,10 @@ For Vision, set **VLESS flow** to `xtls-rprx-vision` and select the same flow on
 the server user. Vision requires TLS 1.3.
 
 For REALITY, select `reality` in **Built-in security**. Enter the server's DNS
-name, X25519 public key (unpadded base64url), and short ID. Select the
-`chrome120` or `firefox120` fingerprint. The public key verifies the server. The
-UUID secret authenticates the VLESS user.
+name, X25519 public key (unpadded base64url), and short ID. Select a client
+fingerprint: `chrome120` (default), `edge85`, `firefox120`, `ios14`, or
+`safari16`. Each supports empty flow and Vision. The public key verifies the
+server. The UUID secret authenticates the VLESS user.
 
 The short ID accepts zero to eight bytes in hexadecimal.
 

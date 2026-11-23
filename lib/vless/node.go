@@ -2,6 +2,7 @@ package vless
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -329,7 +330,11 @@ func (n *settings) block() formular.Block {
 	if c.server {
 		items = append(items, formular.TextField("realityTarget", "REALITY handshake target (proxy Network)", c.target), nodekit.ConfigSecretNameField("privateKeySecret", "REALITY private key secret", c.privateKeySecret, false, ""))
 	} else {
-		items = append(items, formular.TextField("publicKey", "REALITY public key", c.publicKey), formular.TextField("fingerprint", "REALITY client fingerprint", c.fingerprint, formular.AllowedValues("chrome120", "firefox120")))
+		var fingerprints []any
+		for _, name := range slices.Sorted(maps.Keys(realityFingerprints)) {
+			fingerprints = append(fingerprints, name)
+		}
+		items = append(items, formular.TextField("publicKey", "REALITY public key", c.publicKey), formular.TextField("fingerprint", "REALITY client fingerprint", c.fingerprint, formular.AllowedValues(fingerprints...)))
 	}
 	for i := realityStart; i < len(items); i++ {
 		formular.ReadonlyWhen(formular.FieldNotEquals("security", "reality"))(&items[i])

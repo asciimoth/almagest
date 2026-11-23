@@ -245,6 +245,23 @@ for mode, base in mode_ports.items():
             outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = enc + (graph_kem if kem else graph_encryption)
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
+# Reuse the pinned Xray REALITY listeners. Change only the Almagest client.
+fingerprint_cases = []
+for fingerprint in ("chrome120", "edge85", "firefox120", "ios14", "safari16"):
+    for mode in ("reality", "reality-vision"):
+        for verification in ("valid", "wrong-key"):
+            port = 14400 + len(fingerprint_cases)
+            name = f"{mode}-{fingerprint}-{verification}"
+            allowed.append(name)
+            settings = dict(nodes["Client " + mode], fingerprint=fingerprint)
+            if verification == "wrong-key":
+                settings["publicKey"] = graph_public
+            nodes[name] = settings
+            node("SOCKS " + name, "LocalProxy", [f"proxy -> [{name}] Network"],
+                 socksHost="127.0.0.1", socksPort=port, wsHost="", wsPort=0)
+            fingerprint_cases.append(f"{name} {port} {verification}\n")
+Path("fingerprint-cases").write_text("".join(fingerprint_cases))
+
 # Both servers also receive clients with a single incorrect profile field.
 for index, fault in enumerate(("flow", "publicKey", "shortId")):
     name = "Invalid " + fault

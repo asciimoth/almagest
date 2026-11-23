@@ -110,13 +110,9 @@ func parseShare(raw string) (shareProfile, error) {
 		case key == "sid" && security == "reality":
 			p.shortID = v
 		case key == "fp" && security == "reality":
-			switch v {
-			case "chrome", "hellochrome_120":
-				p.fingerprint = "chrome120"
-			case "firefox", "hellofirefox_120":
-				p.fingerprint = "firefox120"
-			default:
-				return p, errors.New("fp: unsupported REALITY fingerprint")
+			p.fingerprint, err = parseRealityFingerprint(v)
+			if err != nil {
+				return p, err
 			}
 		case key == "host" && (p.stream.Network == "ws" || p.stream.Network == "xhttp"):
 			p.stream.Host = v
@@ -245,11 +241,7 @@ func (c config) shareQuery() url.Values {
 			q.Set("security", "reality")
 			set("pbk", c.publicKey)
 			set("sid", c.shortID)
-			if c.fingerprint == "chrome120" {
-				q.Set("fp", "hellochrome_120")
-			} else {
-				q.Set("fp", "hellofirefox_120")
-			}
+			set("fp", realityFingerprints[c.fingerprint].shareName)
 		} else {
 			set("alpn", strings.Join(nodekit.SplitListText(c.effectiveALPN()), ","))
 		}

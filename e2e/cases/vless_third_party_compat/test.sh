@@ -52,6 +52,11 @@ get_target() {
  shift
  curl --fail --silent --show-error --max-time 4 --noproxy '' --socks5-hostname "127.0.0.1:$port" "$@"
 }
+check_long_transfer() {
+ curl --fail --silent --show-error --max-time 15 --noproxy '' --socks5-hostname "127.0.0.1:$1" \
+   --connect-to vless.test:18094:127.0.0.1:18094 --cacert ca.pem https://vless.test:18094/large.bin -o "$E2E_RUNTIME/received"
+ cmp tls-target/large.bin "$E2E_RUNTIME/received" || fail "long TLS transfer on $1"
+}
 expect_rejection() {
  local status
  if get_target "$1" "$2"; then fail "incorrect profile accepted on $1"; else status=$?; fi
@@ -114,12 +119,19 @@ for stream_case in "${stream_cases[@]}"; do
  fi
  if [[ $mode == vision || $mode == reality* ]]; then
    for socks in "$((base+2))" "$((base+3))"; do
-     curl --fail --silent --show-error --max-time 15 --noproxy '' --socks5-hostname "127.0.0.1:$socks" \
-       --connect-to vless.test:18094:127.0.0.1:18094 --cacert ca.pem https://vless.test:18094/large.bin -o "$E2E_RUNTIME/received"
-     cmp tls-target/large.bin "$E2E_RUNTIME/received" || fail "long TLS transfer on $socks"
+     check_long_transfer "$socks"
    done
  fi
 done
+while read -r name port verification; do
+ wait_socks_listener "$port"
+ if [[ $verification == wrong-key ]]; then
+   expect_rejection "$port" http://target.xray.test:18091/
+ else
+   [[ "$(get_target "$port" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "first HTTP response for $name"
+   check_long_transfer "$port"
+ fi
+done < fingerprint-cases
 for fault in flow publicKey shortId; do
  case "$fault" in flow) port=12200;; publicKey) port=12202;; shortId) port=12204;; esac
  wait_node_label "$(node_id_by_name "Invalid $fault")" "127.0.0.1:12061" || fail "invalid $fault client unavailable"

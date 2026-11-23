@@ -14,6 +14,15 @@ graph's MockNetwork. The Almagest REALITY client uses `chrome120` for empty flow
 and `firefox120` for Vision. Both endpoints reject incorrect public keys, short
 IDs, and flows.
 
+The `MODE-FINGERPRINT-VERIFICATION` fixtures connect Almagest clients to the
+same Xray 25.3.6 servers. MODE is `reality` (empty flow) or `reality-vision`
+(`xtls-rprx-vision`). Both use raw TCP and encryption `none`. FINGERPRINT is
+`chrome120`, `edge85`, `firefox120`, `ios14`, or `safari16`. Each `valid`
+fixture received the expected first HTTP response and an identical 512 KiB file
+over TLS. Each `wrong-key` fixture rejected the unrelated X25519 public key. The
+Go test `TestRealityHandshakeCancellation` cancels each client during its
+handshake.
+
 Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, a CA,
 and a server certificate for each run. Custom ID fixtures generate separate
 credentials.

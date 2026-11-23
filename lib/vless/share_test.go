@@ -47,6 +47,28 @@ func TestShareProfileRoundTrip(t *testing.T) {
 	}
 }
 
+func TestShareRealityFingerprint(t *testing.T) {
+	for _, tc := range []struct{ name, alias, pinned string }{
+		{"chrome120", "chrome", "hellochrome_120"},
+		{"edge85", "edge", "helloedge_85"},
+		{"firefox120", "firefox", "hellofirefox_120"},
+		{"ios14", "ios", "helloios_14"},
+		{"safari16", "safari", "hellosafari_16_0"},
+	} {
+		for _, fp := range []string{tc.alias, tc.pinned} {
+			t.Run(fp, func(t *testing.T) {
+				p, err := parseShare(shareBase + "security=reality&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&fp=" + fp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.fingerprint != tc.name || p.shareQuery().Get("fp") != tc.pinned {
+					t.Fatalf("imported %q, exported %q", p.fingerprint, p.shareQuery().Get("fp"))
+				}
+			})
+		}
+	}
+}
+
 func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 	for _, tc := range []struct{ query, field string }{
 		{"type=xhttp&mode=stream-one&extra=%7B%7D", "extra"},
@@ -57,7 +79,7 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
-		{"security=tls&fp=random", "fp"}, {"type=xhttp", "mode"},
+		{"security=tls&fp=random", "fp"}, {"security=reality&fp=random", "fp"}, {"type=xhttp", "mode"},
 		{"security=tls&sni=relay.example:443", "sni"},
 		{"security=tls&sni=relay%00.example", "sni"}, {"security=tls&sni=relay%5Cname", "sni"},
 	} {

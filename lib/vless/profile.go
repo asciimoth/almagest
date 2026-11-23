@@ -164,7 +164,26 @@ func decodeShortID(s string) (id [8]byte, err error) {
 	return id, nil
 }
 
-var realityFingerprints = map[string]utls.ClientHelloID{"chrome120": utls.HelloChrome_120, "firefox120": utls.HelloFirefox_120}
+// Pin the ClientHello and the corresponding Xray share-link name together.
+var realityFingerprints = map[string]struct {
+	hello            utls.ClientHelloID
+	shareName, alias string
+}{
+	"chrome120":  {utls.HelloChrome_120, "hellochrome_120", "chrome"},
+	"edge85":     {utls.HelloEdge_85, "helloedge_85", "edge"},
+	"firefox120": {utls.HelloFirefox_120, "hellofirefox_120", "firefox"},
+	"ios14":      {utls.HelloIOS_14, "helloios_14", "ios"},
+	"safari16":   {utls.HelloSafari_16_0, "hellosafari_16_0", "safari"},
+}
+
+func parseRealityFingerprint(value string) (string, error) {
+	for name, preset := range realityFingerprints {
+		if value == preset.shareName || value == preset.alias {
+			return name, nil
+		}
+	}
+	return "", errors.New("fp: unsupported REALITY fingerprint")
+}
 
 type realityProfile struct {
 	serverName, target string
@@ -185,7 +204,7 @@ func (c config) realitySettings(base *nodekit.Base) (*realityProfile, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &realityProfile{serverName: c.serverName, target: c.target, shortID: id, fingerprint: realityFingerprints[c.fingerprint]}
+	p := &realityProfile{serverName: c.serverName, target: c.target, shortID: id, fingerprint: realityFingerprints[c.fingerprint].hello}
 	if c.server {
 		value, ok := nodeSecret(base, c.privateKeySecret)
 		if !ok {

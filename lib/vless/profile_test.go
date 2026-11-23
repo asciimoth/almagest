@@ -26,7 +26,6 @@ import (
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/gofrs/uuid/v5"
-	utls "github.com/metacubex/utls"
 	wire "github.com/sagernet/sing-vmess/vless"
 )
 
@@ -375,58 +374,99 @@ func TestRealityAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := realityProfile{privateKey: key.Bytes(), shortID: [8]byte{1}, serverName: "relay.test", target: "target.private:443"}
-	for _, tc := range []struct {
-		name  string
-		id    byte
-		key   *ecdh.PublicKey
-		valid bool
-	}{
-		{"match", 1, key.PublicKey(), true}, {"wrong-key", 1, other.PublicKey(), false}, {"wrong-id", 2, key.PublicKey(), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			proxy := dialNetwork{dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				if address != server.target || network != "tcp" {
-					return nil, errors.New("unexpected graph dial")
+	for name, preset := range realityFingerprints {
+		for _, tc := range []struct {
+			name  string
+			id    byte
+			key   *ecdh.PublicKey
+			valid bool
+		}{
+			{"match", 1, key.PublicKey(), true}, {"wrong-key", 1, other.PublicKey(), false}, {"wrong-id", 2, key.PublicKey(), false},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				proxy := dialNetwork{dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+					if address != server.target || network != "tcp" {
+						return nil, errors.New("unexpected graph dial")
+					}
+					return (&net.Dialer{}).DialContext(ctx, "tcp", site.Listener.Addr().String())
+				}}
+				a, b := net.Pipe()
+				defer a.Close() //nolint:errcheck
+				done := make(chan error, 1)
+				go func() {
+					defer b.Close() //nolint:errcheck
+					c, err := server.server(ctx, b, &proxy)
+					if err == nil {
+						var first [1]byte
+						_, err = io.ReadFull(c, first[:])
+						if err == nil && first[0] != 42 {
+							err = errors.New("wrong first byte")
+						}
+					}
+					done <- err
+				}()
+				client := realityProfile{serverName: server.serverName, shortID: [8]byte{tc.id}, publicKey: tc.key, fingerprint: preset.hello}
+				c, err := client.client(ctx, a)
+				if (err == nil) != tc.valid {
+					t.Errorf("handshake = %v, want success %v", err, tc.valid)
 				}
-				return (&net.Dialer{}).DialContext(ctx, "tcp", site.Listener.Addr().String())
-			}}
-			a, b := net.Pipe()
-			defer a.Close() //nolint:errcheck
-			done := make(chan error, 1)
-			go func() {
-				defer b.Close() //nolint:errcheck
-				c, err := server.server(ctx, b, &proxy)
 				if err == nil {
-					var first [1]byte
-					_, err = io.ReadFull(c, first[:])
-					if err == nil && first[0] != 42 {
-						err = errors.New("wrong first byte")
+					_ = c.SetDeadline(time.Now().Add(time.Second))
+					_, err = c.Write([]byte{42})
+					if err != nil {
+						t.Error(err)
 					}
 				}
+				_ = a.Close()
+				select {
+				case err = <-done:
+					if (err == nil) != tc.valid {
+						t.Errorf("server result %v", err)
+					}
+				case <-ctx.Done():
+					t.Fatal("server retained a failed session")
+				}
+			})
+		}
+	}
+}
+
+func TestRealityHandshakeCancellation(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, preset := range realityFingerprints {
+		t.Run(name, func(t *testing.T) {
+			client, peer := net.Pipe()
+			defer client.Close() //nolint:errcheck
+			defer peer.Close()   //nolint:errcheck
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				p := realityProfile{serverName: "relay.test", publicKey: key.PublicKey(), fingerprint: preset.hello}
+				_, err := p.client(ctx, client)
 				done <- err
 			}()
-			client := realityProfile{serverName: server.serverName, shortID: [8]byte{tc.id}, publicKey: tc.key, fingerprint: utls.HelloChrome_120}
-			c, err := client.client(ctx, a)
-			if (err == nil) != tc.valid {
-				t.Errorf("handshake = %v, want success %v", err, tc.valid)
+			// Wait for the ClientHello before cancelling the blocked handshake.
+			if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
 			}
-			if err == nil {
-				_ = c.SetDeadline(time.Now().Add(time.Second))
-				_, err = c.Write([]byte{42})
-				if err != nil {
-					t.Error(err)
-				}
+			var first [1]byte
+			if _, err := io.ReadFull(peer, first[:]); err != nil {
+				t.Fatal(err)
 			}
-			_ = a.Close()
+			cancel()
 			select {
-			case err = <-done:
-				if (err == nil) != tc.valid {
-					t.Errorf("server result %v", err)
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("handshake returned %v", err)
 				}
-			case <-ctx.Done():
-				t.Fatal("server retained a failed session")
+			case <-time.After(time.Second):
+				t.Fatal("handshake did not stop")
 			}
 		})
 	}
