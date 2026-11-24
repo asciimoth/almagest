@@ -26,3 +26,7 @@ extend-exclude = [
   "locales/lorem",
   "locales/lorem/",
 ]
+
+[type.go-mod]
+extend-glob = ["go.mod"]
+extend-ignore-re = ['-[0-9]{14}-[0-9a-f]{12}\b']

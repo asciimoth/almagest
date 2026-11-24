@@ -102,6 +102,9 @@ func TestShareExternalTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := p.export(ShareOptions{Security: "reality"}); err == nil {
+		t.Fatal("exported a TLS profile for an explicit REALITY selection")
+	}
 	c, preview, err := p.preview("127.0.0.1:9999")
 	if err != nil || c.tlsEnabled || c.address != "127.0.0.1:9999" || !strings.Contains(preview, "public.example") || strings.Contains(preview, p.id.String()) {
 		t.Fatal("invalid preview", err)

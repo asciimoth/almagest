@@ -1,6 +1,7 @@
 package vless_test
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/mlkem"
 	"crypto/rand"
@@ -582,9 +583,9 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 			return nil, nil
 		}
 	}
-	notifyKeyChange := func() {
+	notifyKeyChange := func(selector string) {
 		t.Helper()
-		change := storage.SecretValueChanged{SecretNamePrev: "relay-key", SecretNameNew: "relay-key"}
+		change := storage.SecretValueChanged{SecretNamePrev: selector, SecretNameNew: selector}
 		if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: change}}) {
 			t.Fatal("inbox closed")
 		}
@@ -607,7 +608,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 	requireClosedConnection(t, backend)
 	raw, backend = open()
 	secondKey := setKey()
-	notifyKeyChange()
+	notifyKeyChange("relay-key")
 	requireClosedConnection(t, raw)
 	requireClosedConnection(t, backend)
 	raw, backend = open()
@@ -618,7 +619,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 	link("proxy")
 	raw, backend = open()
 	e.Secrets.SetSecret("relay-key", storage.Secret{Value: secondKey}, "other")
-	notifyKeyChange()
+	notifyKeyChange("relay-key")
 	e.WaitNodeLabel(server, "REALITY private key unavailable")
 	requireClosedConnection(t, raw)
 	requireClosedConnection(t, backend)
@@ -627,14 +628,37 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 		t.Fatal("listener accepted a connection after key access was revoked")
 	}
 	e.Secrets.SetSecret("relay-key", storage.Secret{Value: secondKey}, "server")
-	notifyKeyChange()
+	notifyKeyChange("relay-key")
+	open()
+	// Revoke the seed with the X25519 key and UUID still available.
+	seed := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
+	e.Secrets.SetSecret("signer", storage.Secret{Value: seed}, "server")
+	applyConfig(e, server, map[string]any{"mldsa65SeedSecret": "signer"})
+	raw, backend = open()
+	seed = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{10}, 32))
+	e.Secrets.SetSecret("signer", storage.Secret{Value: seed}, "server")
+	notifyKeyChange("signer")
+	requireClosedConnection(t, raw)
+	requireClosedConnection(t, backend)
+	raw, backend = open()
+	e.Secrets.SetSecret("signer", storage.Secret{Value: seed}, "other")
+	notifyKeyChange("signer")
+	e.WaitNodeLabel(server, "ML-DSA-65 seed unavailable")
+	requireClosedConnection(t, raw)
+	requireClosedConnection(t, backend)
+	if c, err := network.Dial(t.Context(), "tcp", address); err == nil {
+		_ = c.Close()
+		t.Fatal("listener accepted a connection after seed access was revoked")
+	}
+	e.Secrets.SetSecret("signer", storage.Secret{Value: seed}, "server")
+	notifyKeyChange("signer")
 	open()
 	saved := configer.NewMemory(nil)
 	if err := e.Engine.SaveConfig(saved); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, _ := json.Marshal(saved.Snapshot())
-	if strings.Contains(string(snapshot), firstKey) || strings.Contains(string(snapshot), secondKey) || !strings.Contains(string(snapshot), "relay-key") {
+	if strings.Contains(string(snapshot), seed) || strings.Contains(string(snapshot), firstKey) || strings.Contains(string(snapshot), secondKey) || !strings.Contains(string(snapshot), "relay-key") {
 		t.Fatal("incorrect REALITY key persistence")
 	}
 }

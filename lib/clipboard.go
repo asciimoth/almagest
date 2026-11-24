@@ -35,7 +35,7 @@ func sanitizeNodeSecretClipboard(data string) string {
 		}
 		switch node["class"] {
 		case "almagest/VlessServer":
-			for _, key := range []string{"privateKeySecret", "decryptionSecret"} {
+			for _, key := range []string{"privateKeySecret", "mldsa65SeedSecret", "decryptionSecret"} {
 				if _, present := config[key]; present {
 					delete(config, key)
 					changed = true

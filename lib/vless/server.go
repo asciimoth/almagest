@@ -284,7 +284,7 @@ func (n *serverNode) sameRealityKey() bool {
 		return true
 	}
 	next, err := n.config.realitySettings(&n.Base)
-	return err == nil && next != nil && bytes.Equal(next.privateKey, n.activeReality.privateKey)
+	return err == nil && next != nil && bytes.Equal(next.privateKey, n.activeReality.privateKey) && bytes.Equal(next.signingKey, n.activeReality.signingKey)
 }
 
 func (n *serverNode) OnFormularMsg(m any) error { return n.form(m, n.restart) }

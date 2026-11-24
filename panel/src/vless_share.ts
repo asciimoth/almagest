@@ -36,6 +36,7 @@ export function openVlessShare(
   const security = document.createElement("select");
   if (!importing) {
     security.add(new Option(text("vless.share.builtin", "Built-in security"), ""));
+    if (row) security.add(new Option(text("vless.share.reality", "REALITY"), "reality"));
     security.add(new Option(text("vless.share.external_tls", "External TLS"), "tls"));
     security.add(new Option(text("vless.share.plain", "Plain stream"), "none"));
     security.setAttribute("aria-label", text("vless.share.security", "Endpoint security"));
@@ -43,7 +44,12 @@ export function openVlessShare(
   }
   const sni = importing ? null : input(text("vless.share.sni", "External TLS server name"));
   const alpn = importing ? null : input(text("vless.share.alpn", "External TLS ALPN (optional)"));
+  const serverName = row ? input(text("vless.share.server_name", "REALITY server name")) : null;
+  const shortId = row ? input(text("vless.share.short_id", 'REALITY short ID (use "" for the empty ID)')) : null;
   const updateSecurity = (): void => {
+    for (const field of [serverName, shortId]) {
+      if (field?.parentElement) field.parentElement.hidden = security.value !== "reality";
+    }
     for (const field of [sni, alpn]) {
       if (field?.parentElement) field.parentElement.hidden = security.value !== "tls";
     }
@@ -73,9 +79,12 @@ export function openVlessShare(
     const profile = { uri: uri?.value ?? "", localEndpoint: local?.value.trim() ?? "" };
     const matchesPreview = preview?.uri === profile.uri && preview.localEndpoint === profile.localEndpoint;
     const method = importing ? (matchesPreview ? "vless_import" : "vless_preview") : "vless_export";
+    const selectedID = security.value === "reality" ? shortId?.value.trim() : undefined;
     const payload = importing
       ? { node, ...profile }
       : { node, row, endpoint: endpoint?.value.trim(), security: security.value,
+          ...(security.value === "reality" ? { serverName: serverName?.value.trim() } : {}),
+          ...(selectedID ? { shortId: selectedID === '""' ? "" : selectedID } : {}),
           sni: security.value === "tls" ? sni?.value.trim() : "",
           alpn: security.value === "tls" ? alpn?.value.trim() : "" };
     // Freeze the input used for this preview until its response arrives.

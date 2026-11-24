@@ -14,6 +14,14 @@ func TestVlessClipboardPreservesIDs(t *testing.T) {
 	}
 }
 
+func TestVlessClipboardRemovesSigningSeedSelector(t *testing.T) {
+	const input = `{"nodes":[{"class":"almagest/VlessServer","config":{"mldsa65SeedSecret":"signer","shortIds":["ab"]}}]}`
+	out := sanitizeNodeSecretClipboard(input)
+	if strings.Contains(out, "mldsa65SeedSecret") || !strings.Contains(out, `"shortIds":["ab"]`) {
+		t.Fatalf("unexpected clipboard data %s", out)
+	}
+}
+
 func TestSanitizeTorDriverClipboardRemovesNodeScopedSelectors(t *testing.T) {
 	input := `{
 		"version": 1,

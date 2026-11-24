@@ -23,9 +23,34 @@ over TLS. Each `wrong-key` fixture rejected the unrelated X25519 public key. The
 Go test `TestRealityHandshakeCancellation` cancels each client during its
 handshake.
 
-Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, a CA,
-and a server certificate for each run. Custom ID fixtures generate separate
-credentials.
+Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, two
+ML-DSA-65 key pairs, and a CA for each run. The signed REALITY target uses a
+separate, larger certificate. Custom ID fixtures generate separate credentials.
+
+## REALITY listener policy and ML-DSA-65
+
+The `Signed REALITY` fixtures use Xray 26.3.27 as both server and client with
+independent X25519 and ML-DSA-65 keys. Ports 19210–19217 test the Almagest
+client. Ports 19220–19227 test the Almagest server. The first four pairs use
+each combination of two DNS names and two short IDs. The next three pairs must
+reject an unlisted name, an unlisted ID, and a different verification key. The
+last pair uses Vision and checks a 512 KiB transfer. After the overlap period,
+the test removes the old ID from the running listener and opens new connections
+with both IDs.
+
+Both listeners set equal minimum and maximum versions and a 60000 ms clock
+limit. The expected handshake versions are `1.8.2` for Almagest and `26.3.27`
+for Xray. `TestRealityHandshakeBoundaries` sets the handshake and server clocks
+to check inclusive boundaries and rejection one millisecond outside.
+`TestRealityKeyRotationAndProxyReplacement` checks seed revocation and recovery.
+`TestRealityShareSelection` checks explicit selection, empty IDs, and public key
+export. The mixed XHTTP fixtures also check `mldsa65Verify` on the upload and
+`downloadMldsa65Verify` on the independent download. Each route runs with the
+matching key and with a different key.
+
+The original Xray 25.3.6 fixtures exercise the scalar settings and X25519-only
+authentication. The isolated compatibility case, race-enabled VLESS package
+tests, panel share tests, and repository static checks passed on 2026-11-24.
 
 ## XHTTP automatic mode
 

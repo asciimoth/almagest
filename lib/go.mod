@@ -18,6 +18,7 @@ require (
 	github.com/asciimoth/wgo v0.7.15
 	github.com/asciimoth/wgo-tailscale v0.4.1
 	github.com/asciimoth/ygg/ygglib v0.6.0
+	github.com/cloudflare/circl v1.6.3
 	github.com/coder/websocket v1.8.15
 	github.com/dchest/siphash v1.2.3
 	github.com/gofrs/uuid/v5 v5.4.0
@@ -31,6 +32,7 @@ require (
 	github.com/sagernet/sing-vmess v0.2.9-0.20260929152519-9b95ab8c9478
 	github.com/sagernet/smux v1.5.34-mod.1
 	github.com/shadowsocks/go-shadowsocks2 v0.1.5
+	github.com/xtls/reality v0.0.0-20260322125925-9234c772ba8f
 	gitlab.com/yawning/edwards25519-extra v0.0.0-20231005122941-2149dcafc266
 	golang.getoutline.org/sdk v0.0.23
 	golang.org/x/crypto v0.58.0
@@ -55,7 +57,9 @@ require (
 	github.com/google/btree v1.1.3 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/hjson/hjson-go/v4 v4.6.0 // indirect
+	github.com/juju/ratelimit v1.0.2 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
+	github.com/kr/text v0.2.0 // indirect
 	github.com/libp2p/go-buffer-pool v0.0.2 // indirect
 	github.com/metacubex/blake3 v0.1.0 // indirect
 	github.com/metacubex/cpu v0.1.2 // indirect
@@ -67,7 +71,10 @@ require (
 	github.com/metacubex/sing v0.5.9 // indirect
 	github.com/metacubex/tls v0.1.9 // indirect
 	github.com/mroth/weightedrand/v2 v2.1.0 // indirect
+	github.com/pires/go-proxyproto v0.11.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
+	github.com/refraction-networking/utls v1.8.2 // indirect
+	github.com/rogpeppe/go-internal v1.14.1 // indirect
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
 	github.com/tailscale/hujson v0.0.0-20260302212456-ecc657c15afd // indirect

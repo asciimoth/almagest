@@ -1863,6 +1863,12 @@
             "label": "Download certificate verification names",
             "help": "Separate names with commas. The certificate must match at least one name. Leave empty to verify the download server name."
           },
+          "downloadMldsa65Verify": {
+            "label": "Download ML-DSA-65 verification key"
+          },
+          "mldsa65Verify": {
+            "label": "ML-DSA-65 verification key"
+          },
           "downloadPublicKey": {
             "label": "Download REALITY public key"
           },
@@ -2029,7 +2035,7 @@
             "help": "Enter one application protocol per line."
           },
           "serverName": {
-            "label": "Certificate name or REALITY server name"
+            "label": "Certificate name"
           },
           "users": {
             "label": "Users",
@@ -2065,10 +2071,18 @@
             "label": "Built-in security",
             "help": "Leave empty for ordinary TLS or select reality."
           },
-          "shortId": {
-            "label": "REALITY short ID",
-            "help": "Enter zero to eight bytes in hexadecimal."
+          "serverNames": {
+            "label": "REALITY server names",
+            "help": "Enter one DNS name per line."
           },
+          "shortIds": {
+            "label": "REALITY short IDs",
+            "help": "Enter one hexadecimal ID per line. Use two double quotes for the empty ID."
+          },
+          "minClientVer": { "label": "Minimum REALITY client version" },
+          "maxClientVer": { "label": "Maximum REALITY client version" },
+          "maxTimeDiff": { "label": "Maximum clock difference (ms)" },
+          "mldsa65SeedSecret": { "label": "ML-DSA-65 seed secret" },
           "privateKeySecret": {
             "label": "REALITY private key secret"
           },

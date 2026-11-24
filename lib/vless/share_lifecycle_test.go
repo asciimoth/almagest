@@ -23,6 +23,7 @@ import (
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 func TestServerKeyShareAndClipboard(t *testing.T) {
@@ -486,5 +487,70 @@ func TestImportWaitsForRenamedSelectorToBeSaved(t *testing.T) {
 	}
 	if link, err := vless.RunShareAction(e.Engine, "vless_export", export); err != nil || !strings.Contains(link, id+"@peer.example:443") {
 		t.Fatal("could not export the acknowledged credential", err)
+	}
+}
+
+func TestRealityShareSelection(t *testing.T) {
+	signingSeed := [32]byte{1}
+	verify, _ := mldsa65.NewKeyFromSeed(&signingSeed)
+	seed := base64.RawURLEncoding.EncodeToString(signingSeed[:])
+	encodedKey := base64.RawURLEncoding.EncodeToString(verify.Bytes())
+	secrets := e2etest.NewSecretsStorage()
+	secrets.SetSecret("x25519", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}, "server")
+	secrets.SetSecret("server-signer", storage.Secret{Value: seed}, "server")
+	secrets.SetSecret("uuid", storage.Secret{Value: "00112233-4455-4677-8899-aabbccddeeff"}, "server")
+	e, saves := shareEngine(t, map[string]any{"client": map[string]any{"Class": vless.NodeTypeVlessClient}, "server": map[string]any{
+		"Class": vless.NodeTypeVlessServer, "security": "reality", "serverNames": []any{"one.test", "two.test"},
+		"shortIds": []any{"", "aa"}, "privateKeySecret": "x25519", "mldsa65SeedSecret": "server-signer", "realityTarget": "target.test:443",
+		"users": []any{map[string]any{"id": "user", "uuidSecret": "uuid"}},
+	}}, secrets)
+	node := testkit.NodeIDByName(t, e.Engine, "main", "server")
+	req := vless.ShareAction{Node: node, ShareOptions: vless.ShareOptions{Endpoint: "peer.test:443", Row: "user", Security: "reality"}}
+	empty, other := "", "ab"
+	for _, selection := range []struct {
+		name  string
+		id    *string
+		valid bool
+	}{
+		{"", nil, false}, {"one.test", nil, false}, {"three.test", &empty, false}, {"one.test", &other, false}, {"two.test", &empty, true},
+	} {
+		req.ServerName, req.ShortID = selection.name, selection.id
+		link, err := vless.RunShareAction(e.Engine, "vless_export", req)
+		if !selection.valid {
+			if err == nil || link != "" {
+				t.Fatal("exported ambiguous or unlisted selection")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		uri, err := url.Parse(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := uri.Query()
+		if q.Get("sni") != "two.test" || !q.Has("sid") || q.Get("sid") != "" || q.Get("pqv") != encodedKey ||
+			strings.Contains(link, seed) || strings.Contains(link, "server-signer") {
+			t.Fatal("invalid peer settings")
+		}
+		client := testkit.NodeIDByName(t, e.Engine, "main", "client")
+		importReq := vless.ShareAction{Node: client, URI: link}
+		preview, err := vless.RunShareAction(e.Engine, "vless_preview", importReq)
+		if err != nil || !strings.Contains(preview, encodedKey) {
+			t.Fatal("verification key missing from preview", err)
+		}
+		done := startImport(e.Engine, importReq)
+		nextSave(t, saves) <- nil
+		if err := importResult(t, done); err != nil {
+			t.Fatal(err)
+		}
+		exported, err := vless.RunShareAction(e.Engine, "vless_export", vless.ShareAction{Node: client})
+		if err != nil || exported != link {
+			t.Fatal("imported client did not preserve the signed profile", err)
+		}
+	}
+	if clip := e.Engine.Copy("main", []uint64{node}); strings.Contains(clip, seed) || strings.Contains(clip, "server-signer") {
+		t.Fatal("copied seed or selector")
 	}
 }

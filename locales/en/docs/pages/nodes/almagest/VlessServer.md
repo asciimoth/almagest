@@ -63,14 +63,36 @@ Listener TLS applies only to the connection from the client.
 For Vision, select `xtls-rprx-vision` in the user row. Each client must send the
 flow from its own row. Vision requires TLS 1.3.
 
-For REALITY, select `reality` in **Built-in security**. Enter the DNS name and
-short ID that clients will send. Select a secret containing the X25519 private
-key in unpadded base64url and grant the node access. Set **REALITY handshake
-target** to a TLS 1.3 service reachable through **proxy**. The REALITY server
-opens a connection to this target for each handshake. Rotating the private key
-closes existing sessions.
+For REALITY, select `reality` in **Built-in security**. Enter one DNS name per
+line in **REALITY server names** and one short ID per line in **REALITY short
+IDs**. A client can use any listed name with any listed ID. Enter up to eight
+hexadecimal bytes per ID. Enter `""` to allow the empty ID. Saved profiles with
+a single name or ID still work. To rotate an ID, add the new ID, update the
+clients, then remove the old ID. Applying a changed list restarts the listener
+and closes open sessions.
 
-The short ID accepts zero to eight bytes in hexadecimal.
+Select a secret that holds the X25519 private key in unpadded base64url. Grant
+this node access. Set **REALITY handshake target** to a TLS 1.3 service
+reachable through **proxy**. The server connects to this target for each
+handshake.
+
+Set **Minimum REALITY client version** and **Maximum REALITY client version** to
+limit the accepted handshake versions. The bounds are inclusive. Each component
+of `major.minor.patch` is 0 to 255. Leave either bound empty to omit it.
+**Maximum clock difference (ms)** applies to clocks ahead of or behind the
+server. Zero disables this check. Almagest clients send version `1.8.2`.
+
+For an additional certificate signature, generate a key pair with
+`xray mldsa65`. Put the unpadded base64url **Seed** in Secrets, grant the node
+access, and select it in **ML-DSA-65 seed secret**. Use a seed independent of
+the X25519 key. The target must send a TLS certificate record large enough for
+the additional 3309-byte signature. Revoking seed access stops the listener.
+Clients use the public **Verify** value.
+
+To export a user from a listener with multiple choices, select **REALITY** in
+the export dialog and enter the name and short ID for that client. Enter `""` to
+select the empty ID. Leave a field blank to use its only configured value. The
+link includes the verification key when signing is enabled.
 
 Keep **Built-in TLS** enabled for Vision and REALITY. To use UDP with either
 profile or with both together, enable UDP and select `xudp` on both nodes. Use

@@ -9,4 +9,7 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
  -subj /CN=vless.test -keyout server.key -out server.csr
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 \
  -extfile <(printf 'subjectAltName=DNS:vless.test,DNS:other.test,DNS:www.less.test,DNS:www.vless.test\nextendedKeyUsage=serverAuth\n') -out server.pem
+# Size the TLS Certificate record for the ML-DSA-65 signature.
+openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -days 1 \
+ -extfile <(printf 'subjectAltName=DNS:vless.test,DNS:other.test\n1.2.3.4=ASN1:UTF8String:%s\n' "$(head -c 4096 /dev/zero | tr '\0' x)") -out signed-target.pem
 python3 fixture.py

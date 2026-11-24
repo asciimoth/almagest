@@ -31,6 +31,7 @@ type downloadSettings struct {
 	} `json:"xhttpSettings"`
 }
 type downloadRealitySettings struct {
+	VerifyKey   string `json:"mldsa65Verify,omitempty"`
 	ServerName  string `json:"serverName"`
 	PublicKey   string `json:"publicKey"`
 	ShortID     string `json:"shortId"`
@@ -102,7 +103,7 @@ func (c *config) parseXHTTPExtra(value string) error {
 		if err != nil {
 			return err
 		}
-		c.downloadFingerprint = fp
+		c.downloadFingerprint, c.downloadVerifyKey = fp, r.VerifyKey
 		host = r.ServerName
 	} else if d.Security != "" && d.Security != "none" {
 		return errors.New("unsupported download security")
@@ -151,7 +152,7 @@ func (c config) shareXHTTPExtra() string {
 		leg := c.downloadProfile()
 		if leg.security == "reality" {
 			d.Security = "reality"
-			d.Reality = &downloadRealitySettings{leg.serverName, leg.publicKey, leg.shortID, realityFingerprints[leg.fingerprint].shareName}
+			d.Reality = &downloadRealitySettings{ServerName: leg.serverName, PublicKey: leg.publicKey, ShortID: leg.shortID, Fingerprint: realityFingerprints[leg.fingerprint].shareName, VerifyKey: leg.verifyKey}
 		} else if leg.tlsEnabled {
 			d.Security = "tls"
 			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{leg.effectiveALPN()}}

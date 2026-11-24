@@ -58,7 +58,16 @@ fingerprint: `chrome120` (default), `edge85`, `firefox120`, `ios14`, or
 `safari16`. Each supports empty flow and Vision. The public key verifies the
 server. The UUID secret authenticates the VLESS user.
 
-The short ID accepts zero to eight bytes in hexadecimal.
+Choose one DNS name and one short ID from the server's lists. The short ID
+accepts zero to eight bytes in hexadecimal. Almagest sends handshake version
+`1.8.2` and the current Unix time in whole seconds.
+
+If the server signs with ML-DSA-65, enter its public **Verify** value in
+**ML-DSA-65 verification key**. The client then requires both X25519
+authentication and a valid signature over this handshake before it sends the
+VLESS credential. A share link carries this public key in `pqv`. For an
+independent REALITY download connection, use **Download ML-DSA-65 verification
+key**.
 
 Keep **Built-in TLS** enabled for Vision and REALITY. To use UDP with either
 profile or with both together, enable UDP and select `xudp` on both nodes. The

@@ -30,6 +30,9 @@ frontend_pid=$!
  exec openssl s_server -accept 127.0.0.1:18094 -cert ../server.pem -key ../server.key -WWW -quiet
 ) >"$E2E_RUNTIME/tls-target.log" 2>&1 &
 tls_target_pid=$!
+python3 signed_target.py >"$E2E_RUNTIME/signed-target.log" 2>&1 &
+split_forwarders+=("$!")
+retry "$ALMAGEST_E2E_TIMEOUT" "signed REALITY handshake target" nc -z 127.0.0.1 18096 || fail "signed target did not bind"
 xray run -config xray.json >"$E2E_RUNTIME/xray.log" 2>&1 &
 xray_pid=$!
 xray-encryption run -config encryption.json >"$E2E_RUNTIME/encryption.log" 2>&1 &
@@ -74,6 +77,29 @@ reverse_get() {
  body="$(get_target "$1" "$2")" || return 1
  [[ "$body" == "$3" ]]
 }
+signed_server="$(node_id_by_name 'Signed REALITY')"
+wait_node_label "$signed_server" '127.0.0.1:19200' || fail 'signed REALITY listener unavailable'
+wait_socks_listener 19220
+wait_socks_listener 19221
+retry "$ALMAGEST_E2E_TIMEOUT" 'initial REALITY short ID' reverse_get 19220 http://target.almagest.test:18090/ 'Almagest target'
+expect_rejection 19221 http://target.almagest.test:18090/
+cli graph apply-menu --node "$signed_server" --json '{"config":{"shortIds":"9a1104\nab"}}' >/dev/null
+for i in {0..7}; do
+ for role in client server; do
+   if [[ $role == client ]]; then port=$((19210+i)); url=http://target.xray.test:18091/; body='Xray target'
+   else port=$((19220+i)); url=http://target.almagest.test:18090/; body='Almagest target'; fi
+   wait_socks_listener "$port"
+   if ((i < 4 || i == 7)); then
+     retry "$ALMAGEST_E2E_TIMEOUT" "signed REALITY $role on $port" reverse_get "$port" "$url" "$body" || fail "signed REALITY $role on $port"
+     if ((i == 7)); then check_long_transfer "$port"; fi
+   else
+     expect_rejection "$port" "$url"
+   fi
+ done
+done
+cli graph apply-menu --node "$signed_server" --json '{"config":{"shortIds":"ab"}}' >/dev/null
+retry "$ALMAGEST_E2E_TIMEOUT" 'rotated REALITY listener' reverse_get 19221 http://target.almagest.test:18090/ 'Almagest target'
+expect_rejection 19220 http://target.almagest.test:18090/
 for attempt in 1 2; do
  xray-encryption run -config reverse.json >"$E2E_RUNTIME/reverse-$attempt.log" 2>&1 &
  reverse_pid=$!
@@ -134,7 +160,7 @@ done
 while read -r port verification address name; do
  wait_node_label "$(node_id_by_name "$name")" "$address" || fail "client $name unavailable"
  wait_socks_listener "$port"
- if [[ $verification == valid ]]; then
+ if [[ $verification == valid || $verification == signed ]]; then
    [[ "$(get_target "$port" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "mixed XHTTP security on $port"
  else
    expect_rejection "$port" http://target.xray.test:18091/

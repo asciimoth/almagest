@@ -302,6 +302,54 @@ outbounds.append({"tag": mixed_name, "protocol": "vless", "settings": {"vnext": 
     "streamSettings": mixed_stream})
 rules.append({"type": "field", "inboundTag": [mixed_name], "outboundTag": mixed_name})
 
+# Both roles use Xray 26.3.27. The longer target certificate has room for
+# the additional signature in the REALITY Certificate record.
+def signature_pair():
+    lines = subprocess.check_output(["xray-encryption", "mldsa65"], text=True).splitlines()
+    fields = dict(line.split(": ", 1) for line in lines)
+    return fields["Seed"], fields["Verify"]
+
+
+graph_signing_seed, graph_verify = signature_pair()
+peer_signing_seed, peer_verify = signature_pair()
+signed_name = "Signed REALITY"
+signed_vision_id = str(uuid4())
+allowed.append(signed_name)
+node(signed_name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
+     address="127.0.0.1:19200", security="reality", privateKeySecret="reality-key",
+     mldsa65SeedSecret="signing-seed", serverNames=["vless.test", "other.test"], shortIds=[short_id],
+     realityTarget="127.0.0.1:18096", minClientVer="26.3.27", maxClientVer="26.3.27", maxTimeDiff=60000,
+     users=[{"id": "peer", "uuidSecret": "peer"},
+            {"id": "vision", "uuidSecret": "signed-vision", "flow": "xtls-rprx-vision"}])
+signed_inbound = stream(True, "reality")
+signed_inbound["realitySettings"].update(dest="127.0.0.1:18096", serverNames=["vless.test", "other.test"],
+                                        shortIds=[short_id, "ab"], mldsa65Seed=peer_signing_seed,
+                                        minClientVer="1.8.2", maxClientVer="1.8.2", maxTimeDiff=60000)
+inbounds.append({"tag": signed_name, "listen": "127.0.0.1", "port": 19201, "protocol": "vless",
+                 "settings": {"decryption": "none", "clients": [{"id": identity},
+                              {"id": signed_vision_id, "flow": "xtls-rprx-vision"}]}, "streamSettings": signed_inbound})
+for i, (name, sid, wrong_key) in enumerate((
+    ("vless.test", short_id, False), ("other.test", "ab", False), ("other.test", short_id, False),
+    ("vless.test", "ab", False), ("unlisted.test", short_id, False),
+    ("vless.test", "bb", False), ("vless.test", short_id, True), ("other.test", "ab", False),
+)):
+    tag = f"{signed_name} {i}"
+    flow = "xtls-rprx-vision" if i == 7 else ""
+    allowed.append(tag)
+    node(tag, "VlessClient", ["out -> [Transport] Network"], address="127.0.0.1:19201",
+         uuidSecret="signed-vision" if flow else "peer", flow=flow, security="reality", serverName=name, shortId=sid,
+         publicKey=peer_public, mldsa65Verify=graph_verify if wrong_key else peer_verify)
+    node("SOCKS " + tag, "LocalProxy", [f"proxy -> [{tag}] Network"], socksHost="127.0.0.1",
+         socksPort=19210+i, wsHost="", wsPort=0)
+    outbound = stream(False, "reality")
+    outbound["realitySettings"].update(serverName=name, shortId=sid,
+                                       mldsa65Verify=peer_verify if wrong_key else graph_verify)
+    inbounds.append({"tag": tag, "listen": "127.0.0.1", "port": 19220+i, "protocol": "socks", "settings": {}})
+    outbounds.append({"tag": tag, "protocol": "vless", "settings": {"vnext": [{
+        "address": "127.0.0.1", "port": 19200, "users": [{"id": signed_vision_id if flow else identity, "flow": flow, "encryption": "none"}]}]},
+        "streamSettings": outbound})
+    rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
+
 # The native client inherits upload TLS and opens a separate QUIC download
 # connection to the same address when only the download route changes.
 mixed_client = "Mixed HTTP client"
@@ -330,20 +378,24 @@ for index, upload in enumerate(("tls", "reality")):
         outer = stream(True, "builtin" if security == "tls" else "reality")
         if security == "tls":
             outer["tlsSettings"]["alpn"] = ["h2"]
+        else:
+            outer["realitySettings"].update(dest="127.0.0.1:18096", mldsa65Seed=peer_signing_seed)
         inbounds.append({"listen": "127.0.0.1", "port": base+offset, "tag": f"mixed frontend {index}-{offset}",
                          "protocol": "vless", "settings": {"decryption": "none", "clients": [{"id": identity}],
                                                            "fallbacks": [{"dest": base}]},
                          "streamSettings": outer})
-    faults = ["valid", "upload", "download"]
+    faults = ["valid", "upload", "download", "signed", "wrong-signature-key"]
     if download == "tls":
         faults.append("verification-name")
     for offset, fault in enumerate(faults, 4):
         name = f"Mixed {upload} {fault}"
         allowed.append(name)
-        settings = dict(network="xhttp", xhttpMode="auto", host="mixed.test", path="/mixed",
-                        uuidSecret="peer", tlsEnabled=True, serverName="other.test" if upload == "tls" else "vless.test",
-                        downloadAddress=f"127.0.0.1:{base+2}", downloadSecurity=download,
-                        downloadServerName="sni-only.test" if download == "tls" else "vless.test")
+        settings = {
+            "network": "xhttp", "xhttpMode": "auto", "host": "mixed.test", "path": "/mixed",
+            "uuidSecret": "peer", "tlsEnabled": True, "serverName": "other.test" if upload == "tls" else "vless.test",
+            "downloadAddress": f"127.0.0.1:{base+2}", "downloadSecurity": download,
+            "downloadServerName": "sni-only.test" if download == "tls" else "vless.test",
+        }
         if upload == "reality":
             settings.update(security="reality", publicKey=peer_public, shortId=short_id, fingerprint="chrome120",
                             downloadCertPins=cert_pin, downloadVerifyNames="wrong.test,other.test")
@@ -353,6 +405,9 @@ for index, upload in enumerate(("tls", "reality")):
             settings["publicKey" if upload == "reality" else "serverName"] = graph_public if upload == "reality" else "wrong.test"
         if fault == "download":
             settings["downloadPublicKey" if download == "reality" else "downloadCertPins"] = graph_public if download == "reality" else "00" * 32
+        if fault in ("signed", "wrong-signature-key"):
+            field = "mldsa65Verify" if upload == "reality" else "downloadMldsa65Verify"
+            settings[field] = peer_verify if fault == "signed" else graph_verify
         if fault == "verification-name":
             settings["downloadVerifyNames"] = "wrong.test"
         node(name, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}", **settings)
@@ -659,8 +714,10 @@ protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {
     "Value": graph_private,
-    "Nodes": ["Server " + m for m in mode_ports if m.startswith("reality")],
+    "Nodes": [signed_name] + ["Server " + m for m in mode_ports if m.startswith("reality")],
 }
+config["Secrets"]["signed-vision"] = {"Value": signed_vision_id, "Nodes": [signed_name, signed_name + " 7"]}
+config["Secrets"]["signing-seed"] = {"Value": graph_signing_seed, "Nodes": [signed_name]}
 for selector, key in (("decrypt-key", graph_decryption), ("decrypt-seed", graph_seed)):
     config["Secrets"][selector] = {"Value": key, "Nodes": [name for name, cfg in nodes.items() if cfg.get("decryptionSecret") == selector]}
 config["Secrets"]["access"] = {"Value": access_id, "Nodes": reverse_portals}
@@ -677,7 +734,7 @@ peer_config = {
 
 
 def uses_new_peer(tag):
-    return (tag.startswith("mixed ") or "encrypted" in tag or tag in new_xray_packet_tags
+    return (tag.startswith(("mixed ", signed_name)) or "encrypted" in tag or tag in new_xray_packet_tags
             or any(tag.endswith(" " + mode) for mode in packet_modes + split_modes))
 
 

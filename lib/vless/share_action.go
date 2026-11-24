@@ -66,7 +66,7 @@ func (r *shareRequest) run(n *settings) {
 			res.err = errors.New("select a VLESS client for import")
 			break
 		}
-		if r.Security != "" || r.SNI != "" || r.Endpoint != "" || r.ALPN != "" || r.Row != "" {
+		if r.Security != "" || r.SNI != "" || r.Endpoint != "" || r.ALPN != "" || r.Row != "" || r.ServerName != "" || r.ShortID != nil {
 			res.err = errors.New("import: use the settings from the URI and an optional localEndpoint")
 			break
 		}
@@ -148,6 +148,9 @@ func (n *settings) importCredential(next config, p shareProfile) (<-chan error, 
 
 func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 	p := shareProfile{config: n.config}
+	if (o.ServerName != "" || o.ShortID != nil) && (!p.server || p.security != "reality") {
+		return p, errors.New("REALITY name and short ID require a REALITY server")
+	}
 	key := p.uuidSecret
 	if p.server {
 		if o.Endpoint == "" {
@@ -175,12 +178,17 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 			return p, errors.New(issues[o.Row])
 		}
 		if p.security == "reality" {
-			secret, ok := nodeSecret(&n.Base, p.privateKeySecret)
-			raw, err := decodeKey(secret)
-			if err != nil || !ok {
-				return p, errors.New("private key secret unavailable")
+			settings, err := n.config.realitySettings(&n.Base)
+			if err != nil {
+				return p, err
 			}
-			private, err := ecdh.X25519().NewPrivateKey(raw)
+			if err := p.selectRealityPeer(settings.realityPolicy, o); err != nil {
+				return p, err
+			}
+			if settings.verifyKey != nil {
+				p.verifyKey = base64.RawURLEncoding.EncodeToString(settings.verifyKey.Bytes())
+			}
+			private, err := ecdh.X25519().NewPrivateKey(settings.privateKey)
 			if err != nil {
 				return p, errors.New("invalid private key")
 			}
@@ -203,6 +211,31 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 	var err error
 	p.id, err = resolveUUID(&n.Base, key)
 	return p, err
+}
+
+func (p *shareProfile) selectRealityPeer(policy realityPolicy, o ShareOptions) error {
+	names, ids := p.listenerNames(), p.listenerIDs()
+	name := o.ServerName
+	if name == "" && len(policy.names) == 1 {
+		name = names[0]
+	}
+	if !policy.names[name] {
+		return errors.New("serverName: select a configured REALITY server name")
+	}
+	id := ids[0]
+	if o.ShortID != nil {
+		id = *o.ShortID
+	} else if len(policy.ids) != 1 {
+		return errors.New("shortId: select a configured REALITY short ID")
+	}
+	wireID, err := decodeShortID(id)
+	if err != nil || !policy.ids[wireID] {
+		return errors.New("shortId: select a configured REALITY short ID")
+	}
+	p.serverName, p.shortID = name, id
+	p.serverNames, p.shortIDs, p.seedSecret = nil, nil, ""
+	p.minClientVer, p.maxClientVer, p.maxTimeDiff = "", "", 0
+	return nil
 }
 
 func peerEncryption(profile, secret string) (string, error) {

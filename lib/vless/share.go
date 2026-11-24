@@ -18,12 +18,14 @@ import (
 // ShareOptions describes the peer-facing endpoint when TLS runs outside the node.
 // On import LocalEndpoint is the already configured forwarder or wrapper address.
 type ShareOptions struct {
-	LocalEndpoint string `json:"localEndpoint,omitempty"`
-	Endpoint      string `json:"endpoint,omitempty"`
-	Security      string `json:"security,omitempty"`
-	SNI           string `json:"sni,omitempty"`
-	ALPN          string `json:"alpn,omitempty"`
-	Row           string `json:"row,omitempty"`
+	LocalEndpoint string  `json:"localEndpoint,omitempty"`
+	Endpoint      string  `json:"endpoint,omitempty"`
+	Security      string  `json:"security,omitempty"`
+	SNI           string  `json:"sni,omitempty"`
+	ALPN          string  `json:"alpn,omitempty"`
+	ServerName    string  `json:"serverName,omitempty"`
+	ShortID       *string `json:"shortId,omitempty"`
+	Row           string  `json:"row,omitempty"`
 }
 
 type shareProfile struct {
@@ -107,6 +109,8 @@ func parseShare(raw string) (shareProfile, error) {
 		case key == "allowInsecure" && security == "tls" && (v == "0" || v == "false"):
 		case key == "pbk" && security == "reality":
 			p.publicKey = v
+		case key == "pqv" && security == "reality":
+			p.verifyKey = v
 		case key == "sid" && security == "reality":
 			p.shortID = v
 		case key == "fp" && security == "reality":
@@ -249,7 +253,8 @@ func (c config) shareQuery() url.Values {
 		if c.security == "reality" {
 			q.Set("security", "reality")
 			set("pbk", c.publicKey)
-			set("sid", c.shortID)
+			q.Set("sid", c.shortID)
+			set("pqv", c.verifyKey)
 			set("fp", realityFingerprints[c.fingerprint].shareName)
 		} else {
 			set("alpn", strings.Join(nodekit.SplitListText(c.effectiveALPN()), ","))
@@ -330,7 +335,7 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 		default:
 			return "", errors.New("security: specify tls or none for the external endpoint")
 		}
-	} else if o.Security != "" || o.SNI != "" || o.ALPN != "" {
+	} else if (o.Security != "" && o.Security != p.security) || o.SNI != "" || o.ALPN != "" {
 		return "", errors.New("security: this profile uses built-in TLS")
 	}
 	if p.serverName != "" && !validShareServerName(p.serverName) {

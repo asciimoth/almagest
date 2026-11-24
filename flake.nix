@@ -169,7 +169,7 @@
         src = ./.;
         modRoot = "bin";
         env.CGO_ENABLED = 0;
-        vendorHash = "sha256-7BGxm+vsTqMWN4pqLbTF5Cb4diyVwOPqXvIPbLZVCmo=";
+        vendorHash = "sha256-ik3FM+UAla/72RjvcAmXguuMInrOscxVv084f1w+HM0=";
         subPackages = [
           "almagestd"
           "almagest-cli"

@@ -27,9 +27,9 @@ type account struct {
 }
 
 type downloadOptions struct {
-	downloadSecurity, downloadServerName, downloadTLSConfig string
-	downloadPublicKey, downloadShortID, downloadFingerprint string
-	downloadCertPins, downloadVerifyNames                   string
+	downloadSecurity, downloadServerName, downloadTLSConfig  string
+	downloadPublicKey, downloadShortID, downloadFingerprint  string
+	downloadCertPins, downloadVerifyNames, downloadVerifyKey string
 }
 
 type config struct {
@@ -84,17 +84,14 @@ func (c config) sameSecurity(next config) bool {
 		return false
 	}
 	if c.security == "reality" {
-		// Valid short IDs are zero-padded to eight bytes on the wire.
+		if c.server {
+			a, _ := c.listenerPolicy()
+			b, _ := next.listenerPolicy()
+			return a.equal(b) && c.target == next.target && c.privateKeySecret == next.privateKeySecret && c.seedSecret == next.seedSecret
+		}
 		currentID, _ := decodeShortID(c.shortID)
 		nextID, _ := decodeShortID(next.shortID)
-		if currentID != nextID {
-			return false
-		}
-		if c.server {
-			if c.target != next.target || c.privateKeySecret != next.privateKeySecret {
-				return false
-			}
-		} else if c.publicKey != next.publicKey || c.fingerprint != next.fingerprint {
+		if currentID != nextID || c.verifyKey != next.verifyKey || c.publicKey != next.publicKey || c.fingerprint != next.fingerprint {
 			return false
 		}
 	}
@@ -138,6 +135,7 @@ func (c config) downloadProfile() config {
 	if c.downloadSecurity == "reality" {
 		c.security = "reality"
 	}
+	c.verifyKey = c.downloadVerifyKey
 	c.serverName, c.tlsConfig, c.publicKey, c.shortID, c.fingerprint = c.downloadServerName, c.downloadTLSConfig, c.downloadPublicKey, c.downloadShortID, c.downloadFingerprint
 	if c.fingerprint == "" {
 		c.fingerprint = "chrome120"
@@ -229,6 +227,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"downloadServerName", &c.downloadServerName},
 		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
 		{"downloadTLSConfig", &c.downloadTLSConfig},
+		{"downloadMldsa65Verify", &c.downloadVerifyKey},
+		{"mldsa65Verify", &c.verifyKey}, {"mldsa65SeedSecret", &c.seedSecret},
+		{"minClientVer", &c.minClientVer}, {"maxClientVer", &c.maxClientVer},
 		{"downloadPublicKey", &c.downloadPublicKey},
 		{"downloadShortID", &c.downloadShortID},
 		{"downloadFingerprint", &c.downloadFingerprint},
@@ -251,6 +252,15 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			*field.ptr = strings.TrimSpace(value)
 		}
 	}
+	for key, field := range map[string]*[]string{"serverNames": &c.serverNames, "shortIds": &c.shortIDs} {
+		if raw, ok := values[key]; ok {
+			list, err := realityList(raw)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", key, err)
+			}
+			*field = list
+		}
+	}
 	for key, field := range map[string]*streamtransport.LimitRange{"maxConcurrency": &c.stream.Xmux.Concurrency, "maxConnections": &c.stream.Xmux.Connections, "cMaxReuseTimes": &c.stream.Xmux.Reuse, "hMaxRequestTimes": &c.stream.Xmux.Requests, "hMaxReusableSecs": &c.stream.Xmux.Lifetime} {
 		if raw, ok := values[key]; ok {
 			text, ok := formular.StringValue(raw)
@@ -269,6 +279,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 	}
 	for key, field := range map[string]*int{
+		"maxTimeDiff":          &c.maxTimeDiff,
 		"muxMaxConnections":    &c.mux.Connections,
 		"hKeepAlivePeriod":     &c.stream.Xmux.KeepAlive,
 		"muxMaxStreams":        &c.mux.Streams,
@@ -367,7 +378,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
 func validateExtensions(values map[string]any) error {
-	for _, key := range []string{"reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "xhttpSettings"} {
+	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "xhttpSettings"} {
 		if _, exists := values[key]; exists {
 			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 		}
@@ -482,12 +493,22 @@ func (c config) values() map[string]any {
 		v["reverseEnabled"] = c.reverseEnabled
 		v["shareLabel"] = c.shareLabel
 		v["flow"] = c.flow
+		v["mldsa65Verify"], v["downloadMldsa65Verify"] = c.verifyKey, c.downloadVerifyKey
 		v["publicKey"] = c.publicKey
 		v["fingerprint"] = c.fingerprint
 		v["tlsConfig"] = c.tlsConfig
 		v["uuidSecret"] = c.uuidSecret
 		return v
 	}
+	if c.serverNames != nil {
+		v["serverNames"] = c.serverNames
+	}
+	if c.shortIDs != nil {
+		v["shortIds"] = c.shortIDs
+		delete(v, "shortId")
+	}
+	v["minClientVer"], v["maxClientVer"], v["maxTimeDiff"] = c.minClientVer, c.maxClientVer, c.maxTimeDiff
+	v["mldsa65SeedSecret"] = c.seedSecret
 	v["privateKeySecret"] = c.privateKeySecret
 	v["realityTarget"] = c.target
 	rows := make([]any, 0, len(c.users))

@@ -146,10 +146,15 @@ func (n *settings) form(msg any, rebuild func()) error {
 			candidate := n.config
 			candidate.decryptionSecret, _ = formular.StringValue(m.Value)
 			_, err = candidate.decryptionKey(&n.Base)
-		case "privateKeySecret":
+		case "privateKeySecret", "mldsa65SeedSecret":
 			if n.config.security == "reality" {
 				candidate := n.config
-				candidate.privateKeySecret, _ = formular.StringValue(m.Value)
+				value, _ := formular.StringValue(m.Value)
+				if m.Field.FieldID == "privateKeySecret" {
+					candidate.privateKeySecret = value
+				} else {
+					candidate.seedSecret = value
+				}
 				_, err = candidate.realitySettings(&n.Base)
 			}
 		case "address":
@@ -234,6 +239,7 @@ func (n *settings) changed(msg any) bool {
 		update := func(c *config) {
 			change(&c.uuidSecret)
 			change(&c.privateKeySecret)
+			change(&c.seedSecret)
 			change(&c.decryptionSecret)
 			for i := range c.users {
 				change(&c.users[i].Secret)
@@ -336,10 +342,18 @@ func (n *settings) block() formular.Block {
 	toggle.Help = "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need the TLS connection require built-in TLS."
 	items = append(items, toggle, formular.TextField("security", "Built-in security", c.security, formular.AllowedValues("", "reality")))
 	realityStart := len(items)
-	items = append(items, formular.TextField("shortId", "REALITY short ID", c.shortID))
 	if c.server {
+		items = append(items,
+			formular.MultilineTextField("serverNames", "REALITY server names", formatRealityList(c.listenerNames())),
+			formular.MultilineTextField("shortIds", "REALITY short IDs", formatRealityList(c.listenerIDs())),
+			formular.TextField("minClientVer", "Minimum REALITY client version", c.minClientVer),
+			formular.TextField("maxClientVer", "Maximum REALITY client version", c.maxClientVer),
+			formular.IntField("maxTimeDiff", "Maximum clock difference (ms)", c.maxTimeDiff),
+			nodekit.ConfigSecretNameField("mldsa65SeedSecret", "ML-DSA-65 seed secret", c.seedSecret, false, ""),
+		)
 		items = append(items, formular.TextField("realityTarget", "REALITY handshake target (proxy Network)", c.target), nodekit.ConfigSecretNameField("privateKeySecret", "REALITY private key secret", c.privateKeySecret, false, ""))
 	} else {
+		items = append(items, formular.TextField("shortId", "REALITY short ID", c.shortID), formular.TextField("mldsa65Verify", "ML-DSA-65 verification key", c.verifyKey))
 		var fingerprints []any
 		for _, name := range slices.Sorted(maps.Keys(realityFingerprints)) {
 			fingerprints = append(fingerprints, name)
@@ -352,14 +366,14 @@ func (n *settings) block() formular.Block {
 	start := len(items)
 	name := "Server name (SNI)"
 	if c.server {
-		name = "Certificate name or REALITY server name"
+		name = "Certificate name"
 	} else {
 		items = append(items, n.policySelector(c.tlsConfig))
 	}
 	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
 	for i := start; i < len(items); i++ {
 		condition := formular.FieldEquals("tlsEnabled", false)
-		if items[i].ID != "serverName" {
+		if c.server || items[i].ID != "serverName" {
 			condition = formular.AnyStateConditions(condition, formular.FieldEquals("security", "reality"))
 		}
 		formular.ReadonlyWhen(condition)(&items[i])
@@ -416,6 +430,7 @@ func (n *settings) streamFields() []formular.Item {
 			formular.TextField("downloadCertPins", "Download certificate SHA-256 fingerprints", c.downloadCertPins, tlsOnly),
 			formular.TextField("downloadVerifyNames", "Download certificate verification names", c.downloadVerifyNames, tlsOnly),
 			formular.TextField("downloadPublicKey", "Download REALITY public key", c.downloadPublicKey, realityOnly),
+			formular.TextField("downloadMldsa65Verify", "Download ML-DSA-65 verification key", c.downloadVerifyKey, realityOnly),
 			formular.TextField("downloadShortID", "Download REALITY short ID", c.downloadShortID, realityOnly),
 			formular.TextField("downloadFingerprint", "Download REALITY fingerprint", c.downloadFingerprint, realityOnly),
 			formular.IntField("scMinPostsIntervalMs", "Minimum POST interval (ms)", c.stream.MinPostIntervalMS, packetOnly),

@@ -96,3 +96,33 @@ test("a failed request clears approval when the preview is no longer visible", a
   await submit();
   assert.deepEqual(calls, ["vless_preview", "vless_import", "vless_preview"]);
 });
+
+test("REALITY server export sends the selected name and an explicit empty short ID", async (t) => {
+  const win = mount(t);
+  let selection;
+  openVlessShare(9, false, "phone", async (_, payload) => { selection = payload; return "link"; });
+  const form = document.querySelector("form");
+  const security = form.querySelector("select");
+  security.value = "reality";
+  security.dispatchEvent(new win.Event("change"));
+  const field = [...form.querySelectorAll("label")].find(label => label.textContent === "REALITY server name");
+  assert.equal(field.hidden, false);
+  field.querySelector("input").value = "two.test";
+  await form.onsubmit(new win.Event("submit"));
+  assert.equal(selection.serverName, "two.test");
+  assert.equal(selection.security, "reality");
+  assert.equal(Object.hasOwn(selection, "shortId"), false);
+  const id = [...form.querySelectorAll("label")].find(label => label.textContent.startsWith("REALITY short ID")).querySelector("input");
+  id.value = '""';
+  await form.onsubmit(new win.Event("submit"));
+  assert.equal(selection.shortId, "");
+  id.value = "ab";
+  await form.onsubmit(new win.Event("submit"));
+  assert.equal(selection.shortId, "ab");
+  security.value = "";
+  security.dispatchEvent(new win.Event("change"));
+  await form.onsubmit(new win.Event("submit"));
+  assert.equal(field.hidden, true);
+  assert.equal(Object.hasOwn(selection, "shortId"), false);
+  assert.equal(Object.hasOwn(selection, "serverName"), false);
+});

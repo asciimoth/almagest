@@ -6,11 +6,14 @@ import (
 	"errors"
 	"io"
 	"net"
+	"reflect"
 	"sync"
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/common/buf"
+	"github.com/metacubex/mihomo/transport/vless/encryption"
 	"github.com/metacubex/mihomo/transport/vless/vision"
+	"github.com/xtls/reality"
 )
 
 // The backend's TLS detector is mutable in both directions. Give the reader
@@ -28,15 +31,39 @@ func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, er
 	if !ok {
 		return nil, errors.New("use a node-owned TLS connection for Vision")
 	}
-	r, err := vision.NewConn(&visionPeerConn{Conn: protocol, prefix: id[:]}, secure, id)
+	descriptor := secure
+	if signed, ok := secure.(*reality.Conn); ok {
+		var err error
+		descriptor, err = signedVisionCarrier(signed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	r, err := vision.NewConn(&visionPeerConn{Conn: protocol, prefix: id[:]}, descriptor, id)
 	if err != nil {
 		return nil, err
 	}
-	w, err := vision.NewConn(protocol, secure, id)
+	w, err := vision.NewConn(protocol, descriptor, id)
 	if err != nil {
 		return nil, err
 	}
 	return &visionStream{Conn: protocol, reader: r, writer: w, secure: secure, raw: carrier.NetConn()}, nil
+}
+
+// Mihomo accepts its CommonConn as a raw carrier descriptor for Vision.
+// Reads after the direct-mode switch must first drain both TLS buffers,
+// in the same order as Mihomo uses for its built-in TLS backends. Keep
+// encrypted I/O on the real connection until the switch.
+func signedVisionCarrier(conn *reality.Conn) (net.Conn, error) {
+	fields := reflect.ValueOf(conn).Elem()
+	input, rawInput := fields.FieldByName("input"), fields.FieldByName("rawInput")
+	if !input.IsValid() || input.Type() != reflect.TypeFor[bytes.Reader]() ||
+		!rawInput.IsValid() || rawInput.Type() != reflect.TypeFor[bytes.Buffer]() {
+		return nil, errors.New("unsupported REALITY connection buffers for Vision")
+	}
+	raw := conn.NetConn()
+	reader := io.MultiReader((*bytes.Reader)(input.Addr().UnsafePointer()), (*bytes.Buffer)(rawInput.Addr().UnsafePointer()), raw)
+	return &encryption.CommonConn{Conn: prefixConn{Conn: raw, reader: reader}}, nil
 }
 
 // The Vision decoder logs the received UUID on a mismatch. Check the prefix
