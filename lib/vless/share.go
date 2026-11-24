@@ -216,8 +216,8 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		if c.runtimeStream().UsesHTTP3() {
 			return c, "", errors.New("HTTP/3 requires built-in TLS")
 		}
-		if !c.tlsEnabled || c.security == "reality" || c.flow != "" {
-			return c, "", errors.New("localEndpoint: external TLS requires ordinary TLS and empty flow")
+		if !c.tlsEnabled || c.security == "reality" || c.flow != "" && c.encryption == "none" {
+			return c, "", errors.New("localEndpoint: external TLS requires ordinary TLS and either empty flow or VLESS Encryption")
 		}
 		if err := validateShareEndpoint(local); err != nil {
 			return c, "", fmt.Errorf("localEndpoint: %w", err)

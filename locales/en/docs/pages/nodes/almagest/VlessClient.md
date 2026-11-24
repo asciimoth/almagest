@@ -50,7 +50,8 @@ Built-in TLS is enabled by default. Select a TLS verification policy. Set
 Set **ALPN** if the peer requires a specific application protocol.
 
 For Vision, set **VLESS flow** to `xtls-rprx-vision` and select the same flow on
-the server user. Vision requires TLS 1.3.
+the server user. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
+Encryption. On an HTTP transport, Vision requires VLESS Encryption.
 
 For REALITY, select `reality` in **Built-in security**. Enter the server's DNS
 name, X25519 public key (unpadded base64url), and short ID. Select a client
@@ -69,8 +70,8 @@ VLESS credential. A share link carries this public key in `pqv`. For an
 independent REALITY download connection, use **Download ML-DSA-65 verification
 key**.
 
-Keep **Built-in TLS** enabled for Vision and REALITY. To use UDP with either
-profile or with both together, enable UDP and select `xudp` on both nodes. The
+Keep **Built-in TLS** enabled for REALITY. To use UDP with Vision or REALITY,
+keep encryption set to `none`, enable UDP, and select `xudp` on both nodes. The
 client flow `xtls-rprx-vision` blocks datagrams to destination port 443. Select
 `xtls-rprx-vision-udp443` to allow them. Both client flows use
 `xtls-rprx-vision` on the server user.
@@ -79,8 +80,8 @@ To use external TLS, disable **Built-in TLS** and connect **out** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. With VLESS
 encryption set to `none`, this link carries the UUID and payload in cleartext.
 Use a bare stream only on an explicitly trusted path. External TLS cannot
-support features that need direct access to the TLS connection, such as Vision
-and REALITY.
+support features that need direct access to the TLS connection, such as REALITY
+and Vision with encryption set to `none`.
 
 Restore either VLESS example from **Snapshots → Examples**, then send a request
 from **HTTP Client**. Each example includes a demo UUID in its database. Only
@@ -88,11 +89,12 @@ from **HTTP Client**. Each example includes a demo UUID in its database. Only
 
 ## HTTP transports and VLESS Encryption
 
-Select the same **Stream transport** on both nodes. Use an empty flow. For UDP
-destinations, enable UDP on both peers and select the same packet encoding. For
-XHTTP with `packetaddr`, use Almagest at both ends. The client first connects
-through **out**, completes TLS, then opens the HTTP stream and sends the VLESS
-request. The HTTP host can differ from the dial address and certificate name.
+Select the same **Stream transport** on both nodes. With encryption set to
+`none`, use an empty flow. For UDP destinations, enable UDP on both peers and
+select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
+both ends. The client first connects through **out**, completes TLS, then opens
+the HTTP stream and sends the VLESS request. The HTTP host can differ from the
+dial address and certificate name.
 
 | Transport | Peer settings                                                                        |
 | --------- | ------------------------------------------------------------------------------------ |
@@ -148,11 +150,13 @@ the peer's stream limit.
 With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or `h2` for HTTP/2.
 
-For VLESS Encryption, select `raw`, use TCP destinations, and leave the flow
-empty. Set **VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`.
-Match the server's mode (`native`, `xorpub`, or `random`). Use its X25519 public
-key or ML-KEM-768 encapsulation key in unpadded base64url. The encryption
-handshake runs after TLS and before UUID authentication.
+For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
+XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.
+Vision keeps the HTTP stream open when it switches to direct transfer. Set
+**VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`. Match the
+server's mode (`native`, `xorpub`, or `random`). Use its X25519 public key or
+ML-KEM-768 encapsulation key in unpadded base64url. The encryption handshake
+runs inside the selected transport before UUID authentication.
 
 Use `1rtt` for a full handshake on every connection. Use `0rtt` to resume after
 the first connection if the server issues a ticket. The client uses a full

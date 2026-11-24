@@ -20,18 +20,34 @@ import (
 // and writer separate state so blocking uploads cannot stall downloads.
 type visionStream struct {
 	net.Conn
-	reader, writer *vision.Conn
-	secure, raw    net.Conn
-	writeMu        sync.Mutex
-	writeClosed    bool
+	reader, writer       *vision.Conn
+	secure, directCloser net.Conn
+	randomWriter         *visionXORWriter
+	writeMu              sync.Mutex
+	writeClosed          bool
 }
 
 func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, error) {
-	carrier, ok := secure.(interface{ NetConn() net.Conn })
-	if !ok {
-		return nil, errors.New("use a node-owned TLS connection for Vision")
-	}
+	v := &visionStream{Conn: protocol, secure: secure}
 	descriptor := secure
+	switch carrier := secure.(type) {
+	case *encryptedStream:
+		// Direct mode removes the encryption records. CommonConn retains
+		// any buffered input and selects the stream below those records,
+		// including HTTP framing, outer TLS and optional XOR processing.
+		descriptor = carrier.CommonConn
+		// Local close and half-close still belong to the encryption layer.
+		// It owns the resumption ticket until the first peer response.
+		v.directCloser = carrier
+		if xor, ok := carrier.Conn.(*encryption.XorConn); ok {
+			v.randomWriter = &visionXORWriter{Conn: xor.Conn, xor: xor}
+			xor.Conn = v.randomWriter
+		}
+	case interface{ NetConn() net.Conn }:
+		v.directCloser = carrier.NetConn()
+	default:
+		return nil, errors.New("use TLS or VLESS Encryption for Vision")
+	}
 	if signed, ok := secure.(*reality.Conn); ok {
 		var err error
 		descriptor, err = signedVisionCarrier(signed)
@@ -39,15 +55,16 @@ func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, er
 			return nil, err
 		}
 	}
-	r, err := vision.NewConn(&visionPeerConn{Conn: protocol, prefix: id[:]}, descriptor, id)
+	var err error
+	v.reader, err = vision.NewConn(&visionPeerConn{Conn: protocol, prefix: id[:]}, descriptor, id)
 	if err != nil {
 		return nil, err
 	}
-	w, err := vision.NewConn(protocol, descriptor, id)
+	v.writer, err = vision.NewConn(protocol, descriptor, id)
 	if err != nil {
 		return nil, err
 	}
-	return &visionStream{Conn: protocol, reader: r, writer: w, secure: secure, raw: carrier.NetConn()}, nil
+	return v, nil
 }
 
 // Mihomo accepts its CommonConn as a raw carrier descriptor for Vision.
@@ -160,7 +177,7 @@ func (c *visionStream) Write(p []byte) (int, error) {
 		clear(frame.FreeBytes())
 		if err := c.writer.WriteBuffer(frame); err != nil {
 			// The encoder has already advanced past this frame.
-			_ = c.raw.Close()
+			_ = c.Close()
 			return written, err
 		}
 		written += n
@@ -168,8 +185,50 @@ func (c *visionStream) Write(p []byte) (int, error) {
 	if written == len(p) {
 		return written, nil
 	}
-	n, err := c.writer.Write(p[written:])
+	remaining := p[written:]
+	if c.randomWriter != nil && c.writer.WriterReplaceable() {
+		n, err := c.randomWriter.writeDirect(remaining)
+		return written + n, err
+	}
+	n, err := c.writer.Write(remaining)
 	return written + n, err
+}
+
+// XorConn changes the caller's buffer and drops the byte count on a write
+// error. Capture the count below XOR, where it still refers to the direct
+// payload. Vision serializes all writes on this carrier.
+type visionXORWriter struct {
+	net.Conn
+	xor *encryption.XorConn
+	n   int
+}
+
+func (w *visionXORWriter) Write(p []byte) (int, error) {
+	n, err := w.Conn.Write(p)
+	w.n = n
+	if n != len(p) && err == nil {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+
+func (w *visionXORWriter) CloseWrite() error { return closeWrite(w.Conn) }
+
+func (w *visionXORWriter) writeDirect(p []byte) (int, error) {
+	scratch := make([]byte, min(len(p), 32*1024))
+	written := 0
+	for written < len(p) {
+		size := copy(scratch, p[written:])
+		_, err := w.xor.Write(scratch[:size])
+		written += w.n
+		if err != nil {
+			// The XOR stream advanced through the whole buffer. A retry
+			// would corrupt the next TLS record.
+			_ = w.Close()
+			return written, err
+		}
+	}
+	return written, nil
 }
 
 func (c *visionStream) CloseWrite() error {
@@ -177,7 +236,7 @@ func (c *visionStream) CloseWrite() error {
 	defer c.writeMu.Unlock()
 	carrier := c.secure
 	if c.writer.WriterReplaceable() {
-		carrier = c.raw
+		carrier = c.directCloser
 	}
 	if err := closeWrite(carrier); err != nil {
 		return err
@@ -186,4 +245,4 @@ func (c *visionStream) CloseWrite() error {
 	return nil
 }
 
-func (c *visionStream) Close() error { return c.raw.Close() }
+func (c *visionStream) Close() error { return c.directCloser.Close() }

@@ -128,8 +128,13 @@ for stream_case in "${stream_cases[@]}"; do
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_socks_listener "$((base+2))"
+ if [[ $mode == encrypted-*-wrong-* ]]; then
+   expect_rejection "$((base+2))" http://target.xray.test:18091/
+   expect_rejection "$((base+3))" http://target.almagest.test:18090/
+   continue
+ fi
  headers=()
- if [[ $mode == packet-up* || $mode == h3-* ]]; then
+ if [[ $mode == *packet-up* || $mode == h3-* ]]; then
    # Cross QUIC packet boundaries and exercise multiple POSTs in packet-up mode.
    headers=(-H "X-Test-Data: $(head -c 24576 tls-target/large.bin | base64 -w0)")
  fi
@@ -151,7 +156,7 @@ for stream_case in "${stream_cases[@]}"; do
      [[ "$(cat "$E2E_RUNTIME/parallel-body")" == "$body" ]] || fail "concurrent response on $port"
    done
  fi
- if [[ $mode == vision || $mode == reality* ]]; then
+ if [[ $mode == *vision || $mode == reality* ]]; then
    for socks in "$((base+2))" "$((base+3))"; do
      check_long_transfer "$socks"
    done

@@ -52,6 +52,29 @@ The original Xray 25.3.6 fixtures exercise the scalar settings and X25519-only
 authentication. The isolated compatibility case, race-enabled VLESS package
 tests, panel share tests, and repository static checks passed on 2026-11-24.
 
+## VLESS Encryption with Vision and HTTP transports
+
+Xray 26.3.27 runs in both roles for `encrypted-raw-vision`, `encrypted-ws`,
+`encrypted-grpc`, `encrypted-xhttp` (stream-one), `encrypted-stream-up`, and
+`encrypted-packet-up`. Each HTTP fixture also runs with the `-vision` suffix.
+The raw fixture uses bare TCP. The HTTP fixtures use built-in TLS, with HTTP/1.1
+for WebSocket and HTTP/2 for gRPC and all three XHTTP modes. The WebSocket
+Vision pair requires TLS 1.2 on the outer connection. All pairs enable tickets.
+The gRPC Vision pair uses ML-KEM-768 and random mode. The other pairs use X25519
+and native mode. Each direction checks the first HTTP response and subsequent
+concurrent requests. Vision fixtures also compare the complete 512 KiB inner TLS
+download.
+
+The `encrypted-ws-vision-wrong-key` and `encrypted-ws-vision-wrong-flow`
+fixtures check rejection in both directions.
+`TestEncryptedVisionRejectsBeforeDial` checks that neither failure opens a
+destination connection. `TestEncryptedVisionDirectTransfer` checks the
+direct-mode switch in both directions during a TLS echo over gRPC, XHTTP
+stream-up, and XHTTP packet-up. `TestStreamProfileReplacement` rotates the key
+on an active XHTTP Vision connection and checks ticket recovery. The isolated
+Xray compatibility case and the race-enabled VLESS package tests passed on
+2026-11-24.
+
 ## XHTTP automatic mode
 
 The `auto` fixture uses Xray 26.3.27 in both roles. Each client selects its mode
@@ -166,8 +189,8 @@ Xray client uses `download.test/receive` for the GET and `vless.test/graph` for
 the POST. Packet-up sends a request larger than its 8192-byte POST limit in each
 direction. Built-in and external TLS both verify `vless.test` and use ALPN `h2`.
 XHTTP also supports built-in REALITY. WebSocket and gRPC use ordinary TLS or an
-external TLS endpoint. All three HTTP transports require empty flow and VLESS
-encryption set to `none`.
+external TLS endpoint. These split fixtures use empty flow and encryption
+`none`.
 
 The `encrypted` and `encrypted-external` fixtures run a separate Xray 26.3.27
 process. They use raw TCP, one X25519 key pair per server, and empty flow. Xray

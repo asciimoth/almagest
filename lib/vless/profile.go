@@ -106,20 +106,12 @@ func (c config) validateProfile() error {
 		}
 	}
 	encrypted := c.encryption != "none" || c.decryption != "none"
-	if encrypted && c.stream.HTTP() {
-		return errors.New("VLESS Encryption requires raw transport")
-	}
 	if encrypted && c.udpEnabled {
 		return errors.New("VLESS Encryption requires TCP destinations")
 	}
 	if c.stream.HTTP() || encrypted {
-		if c.security != "" && c.stream.Network != "xhttp" || c.flow != "" {
-			return errors.New("this profile requires ordinary TLS or external TLS, and empty flow")
-		}
-		for _, u := range c.users {
-			if u.Flow != "" {
-				return errors.New("this profile requires empty flow for each user")
-			}
+		if c.security != "" && c.stream.Network != "xhttp" {
+			return errors.New("this profile requires ordinary TLS or external TLS")
 		}
 		if c.stream.Network == "xhttp" && c.alpn == "h3" && (!c.tlsEnabled || c.security != "") {
 			return errors.New("HTTP/3 requires built-in TLS")
@@ -140,14 +132,18 @@ func (c config) validateProfile() error {
 	if c.server && c.flow != "" {
 		return errors.New("unsupported VLESS flow: select flow on each server user")
 	}
+	visionCarrier := encrypted || c.tlsEnabled && !c.stream.HTTP()
 	checkFlow := func(flow string) error {
-		if c.mux.Enabled() && flow != "" {
+		if flow == "" {
+			return nil
+		}
+		if c.mux.Enabled() {
 			return errors.New("TCP mux requires empty flow")
 		}
-		if flow != "" && (!usesVision(flow) || !c.tlsEnabled || c.server && flow == visionUDP443) {
+		if !usesVision(flow) || !visionCarrier || c.server && flow == visionUDP443 {
 			return errors.New("unsupported VLESS flow for this endpoint or TLS mode")
 		}
-		if flow != "" && c.udpEnabled && c.packetEncoding != "xudp" {
+		if c.udpEnabled && c.packetEncoding != "xudp" {
 			return errors.New("select XUDP for UDP destinations with Vision")
 		}
 		return nil

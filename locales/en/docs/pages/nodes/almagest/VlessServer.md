@@ -61,7 +61,8 @@ external clients the CA's public certificate. Set ALPN to match the client.
 Listener TLS applies only to the connection from the client.
 
 For Vision, select `xtls-rprx-vision` in the user row. Each client must send the
-flow from its own row. Vision requires TLS 1.3.
+flow from its own row. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
+Encryption. On an HTTP transport, Vision requires VLESS Encryption.
 
 For REALITY, select `reality` in **Built-in security**. Enter one DNS name per
 line in **REALITY server names** and one short ID per line in **REALITY short
@@ -94,8 +95,8 @@ the export dialog and enter the name and short ID for that client. Enter `""` to
 select the empty ID. Leave a field blank to use its only configured value. The
 link includes the verification key when signing is enabled.
 
-Keep **Built-in TLS** enabled for Vision and REALITY. To use UDP with either
-profile or with both together, enable UDP and select `xudp` on both nodes. Use
+Keep **Built-in TLS** enabled for REALITY. To use UDP with Vision or REALITY,
+keep decryption set to `none`, enable UDP, and select `xudp` on both nodes. Use
 the server user flow `xtls-rprx-vision` for both Vision client flows. The client
 controls whether it sends datagrams to UDP port 443.
 
@@ -103,7 +104,8 @@ To terminate TLS elsewhere, disable **Built-in TLS** and connect **listen** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted private link
 from an external TLS endpoint. With VLESS decryption set to `none`, this link
 carries the UUID and payload in cleartext. External termination cannot support
-features that need direct TLS access, such as Vision and REALITY. See the
+features that need direct TLS access, such as REALITY and Vision with decryption
+set to `none`. See the
 [VLESS client example setup](@docs/node/almagest/VlessClient).
 
 ## HTTP transports and VLESS Encryption
@@ -111,20 +113,20 @@ features that need direct TLS access, such as Vision and REALITY. See the
 Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
 the request path. For gRPC, set the service name. For XHTTP, match the client
 mode and path, or select `auto` to accept all three HTTP request patterns. XHTTP
-supports built-in TLS and REALITY on the listener. Use empty user flows. For UDP
-destinations, enable UDP on both peers and select the same packet encoding. For
-XHTTP with `packetaddr`, use Almagest at both ends. The server completes TLS,
-checks the HTTP request, then authenticates VLESS on that stream. For XHTTP
-`stream-up` or `packet-up`, route the POST and GET requests to the same node.
-Set **Download HTTP host** and **Download HTTP path** when the GET uses a
-different route. Each GET and each POST occupies an HTTP request slot. Numbered
-packet uploads wait for earlier POSTs. Set **Maximum bytes per POST** to the
-peer's packet size limit (up to 1,000,000 bytes, also the default). Unpaired
-POSTs and POSTs waiting for a missing sequence number expire after 30 seconds.
-Set **Maximum pending POSTs per session** to bound the queue for out-of-order
-requests (default 30). The listener accepts up to 256 carriers and 256 active
-HTTP requests. With external TLS, set the wrapper's server ALPN to `http/1.1`
-for WebSocket or `h2` for gRPC and XHTTP.
+supports built-in TLS and REALITY on the listener. With decryption set to
+`none`, use empty user flows. For UDP destinations, enable UDP on both peers and
+select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
+both ends. The server completes TLS, checks the HTTP request, then authenticates
+VLESS on that stream. For XHTTP `stream-up` or `packet-up`, route the POST and
+GET requests to the same node. Set **Download HTTP host** and **Download HTTP
+path** when the GET uses a different route. Each GET and each POST occupies an
+HTTP request slot. Numbered packet uploads wait for earlier POSTs. Set **Maximum
+bytes per POST** to the peer's packet size limit (up to 1,000,000 bytes, also
+the default). Unpaired POSTs and POSTs waiting for a missing sequence number
+expire after 30 seconds. Set **Maximum pending POSTs per session** to bound the
+queue for out-of-order requests (default 30). The listener accepts up to 256
+carriers and 256 active HTTP requests. With external TLS, set the wrapper's
+server ALPN to `http/1.1` for WebSocket or `h2` for gRPC and XHTTP.
 
 For XHTTP over HTTP/3, use built-in TLS and set **ALPN** to `h3`. The **listen**
 network must support UDP. To use different HTTP versions in a split profile, set
@@ -132,13 +134,15 @@ network must support UDP. To use different HTTP versions in a split profile, set
 listens on the same port over TCP and UDP and shares the limits across both
 listeners.
 
-For VLESS Encryption, select `raw`, use TCP destinations, and leave each user's
-flow empty. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both
-endpoints must use the same mode (`native`, `xorpub`, or `random`). Store one
-X25519 private key or one ML-KEM-768 seed in Secrets as unpadded base64url.
-Grant the node access and select the secret in **VLESS decryption key secret**.
-Give the corresponding public key to the client. A key change closes existing
-connections and clears server tickets.
+For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
+XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.
+Vision keeps the HTTP stream open when it switches to direct transfer. Set
+**VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both endpoints must
+use the same mode (`native`, `xorpub`, or `random`). Store one X25519 private
+key or one ML-KEM-768 seed in Secrets as unpadded base64url. Grant the node
+access and select the secret in **VLESS decryption key secret**. Give the
+corresponding public key to the client. A key change closes existing connections
+and clears server tickets.
 
 Use `0s` to disable tickets. Set a lifetime range in seconds, for example
 `30-60s`, to allow session resumption. The maximum is 65535 seconds. A single

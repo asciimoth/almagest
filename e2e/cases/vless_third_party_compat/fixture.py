@@ -107,11 +107,19 @@ split_modes = ["stream-up", "stream-up-external", "packet-up", "packet-up-extern
 h3_modes = ["h3-" + mode for mode in ("stream-one", "stream-up", "packet-up", "auto")]
 
 
+encrypted_carriers = {f"encrypted-{network}{flow}": network
+                      for network in ("raw", "ws", "grpc", "xhttp", "stream-up", "packet-up") for flow in ("", "-vision")
+                      if network != "raw" or flow}
+encrypted_carriers.update({"encrypted-ws-vision-wrong-key": "ws", "encrypted-ws-vision-wrong-flow": "ws"})
+
+
 def transport_profile(mode):
+    mode = encrypted_carriers.get(mode, mode)
     return "xhttp" if mode in split_modes + h3_modes or mode == "reality-auto" else mode.removesuffix("-external")
 
 
 def xhttp_mode(mode):
+    mode = encrypted_carriers.get(mode, mode)
     if mode in h3_modes:
         return mode.removeprefix("h3-")
     if mode in split_modes:
@@ -138,7 +146,7 @@ def stream(server, mode, wrong_ca=False, download_port=None):
             return {"network": "xhttp", "security": "reality", "realitySettings": settings,
                     "xhttpSettings": {"mode": "stream-one" if server else "auto", "host": "vless.test", "path": "/graph"}}
         return {"network": "tcp", "security": "reality", "realitySettings": settings}
-    if mode == "bare":
+    if mode == "bare" or encrypted_carriers.get(mode) == "raw":
         return {"network": "tcp", "security": "none"}
     if server:
         cert = {"certificateFile": str(directory / "server.pem"), "keyFile": str(directory / "server.key")}
@@ -147,6 +155,9 @@ def stream(server, mode, wrong_ca=False, download_port=None):
         tls = {"serverName": "vless.test", "disableSystemRoot": True}
         if not wrong_ca:
             tls["certificates"] = [{"usage": "verify", "certificateFile": str(directory / "ca.pem")}]
+    if mode == "encrypted-ws-vision":
+        # Vision switches on the VLESS Encryption stream inside WebSocket.
+        tls["minVersion"] = tls["maxVersion"] = "1.2"
     profile = transport_profile(mode)
     transport = {}
     if profile in ("ws", "grpc", "xhttp"):
@@ -194,6 +205,7 @@ groups = [
     (12600, tls_modes(name for name in encryption_profiles if name != "encrypted")),
     (14300, list(custom_profiles)),
     (14700, h3_modes),
+    (19400, list(encrypted_carriers)),
 ]
 mode_ports = {mode: start + 10 * i for start, modes in groups for i, mode in enumerate(modes)}
 Path("stream-cases").write_text("".join(
@@ -205,7 +217,9 @@ for mode, base in mode_ports.items():
     profile = transport_profile(mode)
     flow = "xtls-rprx-vision" if "vision" in mode else ""
     client_flow = flow + "-udp443" if "udp443" in mode else flow
-    builtin = mode not in ("external", "bare") and not mode.endswith("-external")
+    if mode == "encrypted-ws-vision-wrong-flow":
+        client_flow = ""
+    builtin = encrypted_carriers.get(mode) != "raw" and mode not in ("external", "bare") and not mode.endswith("-external")
     reality = {"security": "reality", "shortId": short_id} if mode.startswith("reality") else {}
     client_security = dict(reality, publicKey=peer_public, fingerprint="firefox120" if flow else "chrome120") if reality else {}
     server_security = dict(reality, privateKeySecret="reality-key",
@@ -238,11 +252,18 @@ for mode, base in mode_ports.items():
     if packets:
         client_security.update(udpEnabled=True, packetEncoding="xudp")
         server_security.update(udpEnabled=True, packetEncoding="xudp")
-    if profile in encryption_profiles:
-        appearance, rtt, lifetime, padding, kem = encryption_profiles[profile]
+    encryption_profile = encryption_profiles.get(profile)
+    if mode in encrypted_carriers:
+        encryption_profile = encryption_profiles["encrypted-combined" if mode == "encrypted-grpc-vision" else "encrypted-tickets"]
+    if encryption_profile:
+        appearance, rtt, lifetime, padding, kem = encryption_profile
         enc = f"mlkem768x25519plus.{appearance}.{rtt}{padding}."
         dec = f"mlkem768x25519plus.{appearance}.{lifetime}{padding}"
-        client_security["encryption"] = enc + (peer_kem if kem else peer_encryption)
+        client_key = peer_kem if kem else peer_encryption
+        xray_client_key = graph_kem if kem else graph_encryption
+        if mode == "encrypted-ws-vision-wrong-key":
+            client_key, xray_client_key = xray_client_key, client_key
+        client_security["encryption"] = enc + client_key
         server_security.update(decryption=dec, decryptionSecret="decrypt-seed" if kem else "decrypt-key")
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
@@ -270,7 +291,7 @@ for mode, base in mode_ports.items():
     inbounds.append({"tag": server, "listen": "127.0.0.1", "port": base+1, "protocol": "vless",
                      "settings": {"decryption": "none", "clients": [{"id": peer_id, "flow": flow}]},
                      "streamSettings": stream(True, mode)})
-    if profile in encryption_profiles:
+    if encryption_profile:
         inbounds[-1]["settings"]["decryption"] = dec + "." + (peer_seed if kem else peer_decryption)
     for wrong in ([False, True] if mode == "builtin" else [False]):
         tag = "wrong-ca" if wrong else client
@@ -281,8 +302,8 @@ for mode, base in mode_ports.items():
                           "streamSettings": stream(False, mode, wrong, download_port=base + 5)})
         if packets and not flow:
             outbounds[-1]["mux"] = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1, "xudpProxyUDP443": "allow"}
-        if profile in encryption_profiles:
-            outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = enc + (graph_kem if kem else graph_encryption)
+        if encryption_profile:
+            outbounds[-1]["settings"]["vnext"][0]["users"][0]["encryption"] = enc + xray_client_key
         rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
 # Xray sends the POSTs over HTTP/2 and the GET over HTTP/3 on the same port.

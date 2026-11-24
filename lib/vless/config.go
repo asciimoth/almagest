@@ -647,7 +647,7 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 		return nil, result.EffectiveName, err
 	}
 	cfg := result.Config
-	if usesVision(c.flow) {
+	if usesVision(c.flow) && c.encryption == "none" {
 		if cfg.MinVersion > tls.VersionTLS13 || (cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS13) {
 			return nil, result.EffectiveName, errors.New("the TLS policy must permit TLS 1.3 for Vision")
 		}

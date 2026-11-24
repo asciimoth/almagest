@@ -230,6 +230,16 @@ type encryptedStream struct {
 	pendingTicket atomic.Pointer[encryption.ClientInstance]
 }
 
+func newEncryptedClientStream(carrier net.Conn, client *encryption.ClientInstance) (*encryptedStream, error) {
+	hello := newEncryptionHelloConn(carrier)
+	conn, err := client.Handshake(hello)
+	if err != nil {
+		return nil, err
+	}
+	hello.finish(len(conn.PeerPadding))
+	return &encryptedStream{CommonConn: conn}, nil
+}
+
 func (c *encryptedStream) discardUnconfirmedTicket() {
 	client := c.pendingTicket.Swap(nil)
 	if client == nil {

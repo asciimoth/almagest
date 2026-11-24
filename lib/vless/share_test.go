@@ -25,6 +25,7 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=tcp&security=tls&flow=xtls-rprx-vision",
 		"type=tcp&security=tls&flow=xtls-rprx-vision-udp443",
 		"type=tcp&security=reality&fp=hellochrome_120&sni=s.example&sid=07&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"type=grpc&serviceName=Graph&security=tls&flow=xtls-rprx-vision&encryption=" + encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 		"encryption=" + encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 	} {
 		t.Run(query, func(t *testing.T) {
@@ -83,6 +84,7 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.1"]}}}`), "extra"},
 		{"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"security":"none","xhttpSettings":{"path":"/trimmed "}}}`), "path"},
 		{"type=xhttp&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"serverName":"bad name"},"xhttpSettings":{"host":"down.test"}}}`), "server name"},
+		{"type=ws&security=tls&flow=xtls-rprx-vision", "flow"},
 		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
@@ -132,6 +134,29 @@ func TestShareExternalTLS(t *testing.T) {
 		if _, _, err = p.preview("local:443"); err == nil {
 			t.Fatal("accepted external mode with direct TLS")
 		}
+	}
+}
+
+func TestEncryptedVisionShareExternalTLS(t *testing.T) {
+	p, err := parseShare(shareBase + "security=tls&type=grpc&serviceName=Graph&authority=relay.test&flow=" + visionFlow + "&encryption=" + encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := "127.0.0.1:8443"
+	c, _, err := p.preview(local)
+	if err != nil || c.address != local || c.tlsEnabled {
+		t.Fatal("failed to move TLS to the local forwarder", err)
+	}
+	link, err := (shareProfile{config: c, id: p.id}).export(ShareOptions{
+		Endpoint: p.address, Security: "tls", SNI: "public.example", ALPN: "h2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseShare(link)
+	if err != nil || !got.tlsEnabled || got.address != p.address || got.serverName != "public.example" ||
+		got.flow != p.flow || got.encryption != p.encryption || got.stream != p.stream || got.id != p.id {
+		t.Fatal("external TLS round trip changed the encrypted Vision profile", err)
 	}
 }
 

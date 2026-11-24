@@ -1,16 +1,22 @@
 package vless
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streamtransport"
+	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
 	wire "github.com/sagernet/sing-vmess/vless"
@@ -147,29 +153,41 @@ func TestFailedResumedWritePreservesNewerTicket(t *testing.T) {
 }
 
 func TestClosingResumedStreamKeepsTicket(t *testing.T) {
-	raw, peer := net.Pipe()
-	defer peer.Close() //nolint:errcheck
-	client := &encryption.ClientInstance{PfsKey: make([]byte, 64), Expire: time.Now().Add(time.Minute)}
-	stream := &encryptedStream{CommonConn: &encryption.CommonConn{Conn: raw, UnitedKey: client.PfsKey}}
-	stream.pendingTicket.Store(client)
-	read := make(chan error, 1)
-	go func() {
-		var reply [1]byte
-		_, err := stream.Read(reply[:])
-		read <- err
-	}()
-	// Deliver one byte of the peer confirmation so the read is in progress.
-	if _, err := peer.Write([]byte{0}); err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-read; err == nil {
-		t.Fatal("read succeeded after local close")
-	}
-	if client.Expire.IsZero() {
-		t.Fatal("closing a local stream discarded the shared ticket")
+	for _, flow := range []string{"none", "vision"} {
+		t.Run(flow, func(t *testing.T) {
+			raw, peer := net.Pipe()
+			defer peer.Close() //nolint:errcheck
+			client := &encryption.ClientInstance{PfsKey: make([]byte, 64), Expire: time.Now().Add(time.Minute)}
+			stream := &encryptedStream{CommonConn: &encryption.CommonConn{Conn: raw, UnitedKey: client.PfsKey}}
+			stream.pendingTicket.Store(client)
+			var conn net.Conn = stream
+			if flow == "vision" {
+				var err error
+				conn, err = newVisionStream(stream, stream, uuid.Must(uuid.NewV4()))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := make(chan error, 1)
+			go func() {
+				var reply [1]byte
+				_, err := conn.Read(reply[:])
+				read <- err
+			}()
+			// Deliver one byte of the peer confirmation so the read is in progress.
+			if _, err := peer.Write([]byte{0}); err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-read; err == nil {
+				t.Fatal("read succeeded after local close")
+			}
+			if client.Expire.IsZero() {
+				t.Fatal("closing a local stream discarded the shared ticket")
+			}
+		})
 	}
 }
 
@@ -395,4 +413,178 @@ func TestEncryptionHandshakeOnUnbufferedCarrier(t *testing.T) {
 		_ = c.Close()
 		<-done
 	})
+}
+
+func TestEncryptedVisionRejectsBeforeDial(t *testing.T) {
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := encryption.NewServer(encMethod + ".native.0s." + private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close() //nolint:errcheck
+	id := uuid.Must(uuid.NewV4())
+	for _, tc := range []struct{ name, key, flow string }{
+		{"incorrect key", other, visionFlow},
+		{"incorrect flow", public, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := gonnect.NewLoopbackNetwork()
+			t.Cleanup(func() { _ = transport.Close() })
+			s := inbound{
+				decryption: server, users: map[uuid.UUID]account{id: {Flow: visionFlow}},
+				stream: streamtransport.Profile{Network: "xhttp", Host: "carrier.test", Path: "/stream", Mode: "stream-one"},
+				proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+					t.Error("rejected request reached the destination")
+					return nil, gonnect.ErrUnsupported
+				}},
+			}
+			client := startTestClient(t, transport, s, id)
+			client.flow = tc.flow
+			client.encryption, err = encryption.NewClient(encPrefix + tc.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := client.Dial(t.Context(), "tcp", "target.test:443")
+			if err == nil {
+				defer conn.Close() //nolint:errcheck
+				_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+				_, err = conn.Read(make([]byte, 1))
+			}
+			if err == nil || isTimeout(err) {
+				t.Fatal("expected peer rejection", err)
+			}
+		})
+	}
+}
+
+func TestEncryptedVisionDirectTransfer(t *testing.T) {
+	// Exercise the random-mode XOR stream after Vision removes the AEAD layer.
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := encryption.NewServer(encMethod + ".random.60s." + private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		data, err := io.ReadAll(req.Body)
+		if err == nil {
+			_, _ = w.Write(data)
+		}
+	}))
+	t.Cleanup(site.Close)
+	for _, profile := range []streamtransport.Profile{
+		{Network: "grpc", Host: "carrier.test", ServiceName: "Tunnel"},
+		{Network: "xhttp", Host: "carrier.test", Path: "/stream", Mode: "stream-up"},
+		{Network: "xhttp", Host: "carrier.test", Path: "/stream", Mode: "packet-up", MaxPostBytes: 4096, MinPostIntervalMS: 1},
+	} {
+		t.Run(profile.Network+"/"+profile.Mode, func(t *testing.T) {
+			id := uuid.Must(uuid.NewV4())
+			transport := gonnect.DefaultNetwork(nil)
+			client := startTestClient(t, transport, inbound{
+				decryption: server, users: map[uuid.UUID]account{id: {Flow: visionFlow}},
+				stream: profile,
+				proxy:  transport,
+			}, id)
+			client.flow = visionFlow
+			client.encryption, err = encryption.NewClient(encMethod + ".random.0rtt." + public)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := bytes.Repeat([]byte("inner TLS payload"), 32768)
+			for dial := range 2 {
+				conn, err := client.Dial(t.Context(), "tcp", site.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = conn.Close() })
+				v := conn.(*tcpStream).transport.(*visionStream)
+				resumed := v.secure.(*encryptedStream).pendingTicket.Load() != nil
+				if resumed != (dial == 1) {
+					t.Fatalf("dial %d: resumed = %t", dial, resumed)
+				}
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				conf := site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+				conf.ServerName = "example.com"
+				inner := tls.Client(conn, conf)
+				req := httptest.NewRequest("POST", "/", bytes.NewReader(data))
+				if err := req.Write(inner); err != nil {
+					t.Fatal(err)
+				}
+				// End the direct upload while the echo response is still unread.
+				if err := conn.(*tcpStream).CloseWrite(); profile.Mode == "packet-up" {
+					// Numbered POSTs have no end-of-upload marker.
+					if !errors.Is(err, errors.ErrUnsupported) {
+						t.Fatalf("packet-up half-close returned %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				} else if n, err := conn.Write([]byte("closed")); n != 0 || !errors.Is(err, net.ErrClosed) {
+					t.Fatalf("write after half-close returned %d, %v", n, err)
+				}
+				resp, err := http.ReadResponse(bufio.NewReader(inner), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if err != nil || !bytes.Equal(got, data) {
+					t.Fatal("incomplete inner TLS echo", err)
+				}
+				if !v.reader.ReaderReplaceable() || !v.writer.WriterReplaceable() {
+					t.Fatal("Vision did not switch both directions to direct transfer")
+				}
+				_ = conn.Close()
+			}
+		})
+	}
+}
+
+func TestVisionInterruptedDirectXORWrite(t *testing.T) {
+	raw, peer := net.Pipe()
+	t.Cleanup(func() { _ = raw.Close(); _ = peer.Close() })
+	key := make([]byte, 32)
+	xor := encryption.NewXorConn(raw, encryption.NewCTR(key, key[:16]), nil, 0, 0)
+	stream := &encryptedStream{CommonConn: &encryption.CommonConn{Conn: xor}}
+	v, err := newVisionStream(stream, stream, uuid.Must(uuid.NewV4()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := []byte{23, 3, 3, 0, 32}
+	data := bytes.Repeat(append(record, make([]byte, 32)...), 1024)
+	want := bytes.Clone(data)
+	// Time out partway through a multi-record write.
+	const accepted = 32*1024 + 3
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.CopyN(io.Discard, peer, accepted)
+		if err == nil {
+			err = raw.SetWriteDeadline(time.Now())
+		}
+		done <- err
+	}()
+	_ = raw.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	n, err := v.randomWriter.writeDirect(data)
+	if n != accepted || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("direct write returned %d, %v after peer accepted %d bytes", n, err, accepted)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, want) {
+		t.Fatal("direct write changed the caller's buffer")
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("carrier remained open after the XOR stream advanced: %v", err)
+	}
 }

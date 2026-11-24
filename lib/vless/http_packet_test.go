@@ -10,6 +10,7 @@ import (
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
+	wire "github.com/sagernet/sing-vmess/vless"
 )
 
 func TestHTTPPackets(t *testing.T) {
@@ -29,7 +30,7 @@ func TestHTTPPackets(t *testing.T) {
 				t.Cleanup(func() { _ = proxy.Close() })
 				id := uuid.Must(uuid.NewV4())
 				server := inbound{stream: profile, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, packetEncoding: enc, proxy: proxy}
-				client := httpPacketClient(t, transport, server, id)
+				client := startTestClient(t, transport, server, id)
 				ctx := t.Context()
 				first := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
 				second := first
@@ -77,7 +78,7 @@ func TestHTTPPackets(t *testing.T) {
 	}
 }
 
-func httpPacketClient(t *testing.T, transport gonnect.Network, server inbound, id uuid.UUID) *clientNetwork {
+func startTestClient(t *testing.T, transport gonnect.Network, server inbound, id uuid.UUID) *clientNetwork {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ready := make(chan string, 1)
@@ -90,7 +91,14 @@ func httpPacketClient(t *testing.T, transport gonnect.Network, server inbound, i
 	select {
 	case address := <-ready:
 		t.Cleanup(func() { cancel(); <-done })
-		client := &clientNetwork{upstream: transport, address: address, credential: id, stream: server.stream, udpEnabled: true, packetEncoding: server.packetEncoding}
+		protocol, err := wire.NewClient(id.String(), "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &clientNetwork{
+			upstream: transport, address: address, credential: id, client: protocol,
+			stream: server.stream, udpEnabled: server.udpEnabled, packetEncoding: server.packetEncoding,
+		}
 		initTestHTTPPools(t, client)
 		return client
 	case <-done:
@@ -124,7 +132,8 @@ func TestHTTPPacketRejection(t *testing.T) {
 			if tc.enabled {
 				id = uuid.Must(uuid.NewV4())
 			}
-			client := httpPacketClient(t, transport, server, id)
+			client := startTestClient(t, transport, server, id)
+			client.udpEnabled = true
 			conn, err := client.PacketDial(t.Context(), "udp", "192.0.2.1:53")
 			if err != nil {
 				t.Fatal(err)

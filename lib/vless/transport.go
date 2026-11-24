@@ -91,24 +91,49 @@ func (n *clientNetwork) openVision(stream net.Conn, response *responseConn, comm
 func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *responseConn) (net.Conn, error)) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	raw, stream, err := n.openTransport(ctx)
+	raw, carrier, err := n.openTransport(ctx)
 	if err != nil {
 		return nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
-	defer stop()
-	stopStream := context.AfterFunc(ctx, func() { _ = stream.Close() })
-	defer stopStream()
-	response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
-	conn, err := handshake(stream, response)
-	if !stopStream() || !stop() || ctx.Err() != nil {
+	abort := func() {
 		_ = raw.Close()
-		_ = stream.Close()
+		_ = carrier.Close()
+	}
+	stop := context.AfterFunc(ctx, abort)
+	stream := carrier
+	var encrypted *encryptedStream
+	if n.encryption != nil {
+		encrypted, err = newEncryptedClientStream(carrier, n.encryption)
+		if err == nil {
+			stream = encrypted
+			// Vision applies its deadline above both framed and direct reads.
+			if !usesVision(n.flow) {
+				stream = withReadDeadline(stream)
+			}
+		}
+	}
+	var conn net.Conn
+	if err == nil {
+		response := &responseConn{Conn: stream, reader: bufio.NewReaderSize(stream, 2+255)}
+		conn, err = handshake(stream, response)
+	}
+	if !stop() {
+		return nil, ctx.Err() // Cancellation owns carrier cleanup.
+	}
+	if ctx.Err() != nil {
+		abort()
 		return nil, ctx.Err()
 	}
+	if encrypted != nil {
+		// The request write can fail because the caller canceled the dial.
+		// Only a peer failure should invalidate the shared resumption ticket.
+		encrypted.pendingTicket.Store(encrypted.Client)
+		if err != nil {
+			encrypted.discardUnconfirmedTicket()
+		}
+	}
 	if err != nil {
-		_ = raw.Close()
-		_ = stream.Close()
+		abort()
 		return nil, err
 	}
 	return conn, nil
@@ -132,16 +157,6 @@ func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, 
 			// The WebSocket adapter closes the carrier when a pending
 			// read times out. Keep that read alive across graph deadlines.
 			stream = withReadDeadline(stream)
-		}
-	} else if n.encryption != nil {
-		var encrypted *encryption.CommonConn
-		hello := newEncryptionHelloConn(stream)
-		encrypted, err = n.encryption.Handshake(hello)
-		if err == nil {
-			hello.finish(len(encrypted.PeerPadding))
-			c := &encryptedStream{CommonConn: encrypted}
-			c.pendingTicket.Store(encrypted.Client)
-			stream = withReadDeadline(c)
 		}
 	}
 	if err != nil {
@@ -395,7 +410,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux
 	// internally before our handler could enforce the allowed command.
-	carrier := conn // Vision also needs the underlying TLS connection.
+	carrier := conn // Vision uses the TLS or VLESS Encryption connection for direct transfer.
 	if len(s.fallbacks) > 0 {
 		first := make([]byte, 2048)
 		count, _ := conn.Read(first)

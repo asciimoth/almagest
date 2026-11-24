@@ -664,7 +664,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 }
 
 func TestStreamProfileReplacement(t *testing.T) {
-	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "auto", "encrypted", "encrypted-resumed", "xray", "yamux"} {
+	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "auto", "encrypted", "encrypted-resumed", "encrypted-xhttp-vision", "xray", "yamux"} {
 		t.Run(profile, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
@@ -698,8 +698,18 @@ func TestStreamProfileReplacement(t *testing.T) {
 			}()
 			clientConfig := map[string]any{"address": addr, "tlsEnabled": false, "uuidSecret": "credential"}
 			serverConfig := map[string]any{"address": addr, "tlsEnabled": false, "users": []formular.ArrayElementValue{{ID: "one", Template: "user", Values: map[string]any{"uuidSecret": "credential"}}}}
+			resumed := profile == "encrypted-resumed" || profile == "encrypted-xhttp-vision"
+			if profile == "encrypted-xhttp-vision" {
+				clientConfig["flow"] = "xtls-rprx-vision"
+				serverConfig["users"].([]formular.ArrayElementValue)[0].Values["flow"] = "xtls-rprx-vision"
+				for _, c := range []map[string]any{clientConfig, serverConfig} {
+					c["network"] = "xhttp"
+					c["host"] = "relay.test"
+					c["path"] = "/stream"
+				}
+			}
 			rotate := func() string {
-				if profile == "encrypted-resumed" {
+				if resumed {
 					k, err := mlkem.GenerateKey768()
 					if err != nil {
 						t.Fatal(err)
@@ -715,10 +725,10 @@ func TestStreamProfileReplacement(t *testing.T) {
 				return "mlkem768x25519plus.native.1rtt." + base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())
 			}
 			switch profile {
-			case "encrypted", "encrypted-resumed":
+			case "encrypted", "encrypted-resumed", "encrypted-xhttp-vision":
 				clientConfig["encryption"] = rotate()
 				serverConfig["decryption"] = "mlkem768x25519plus.native.0s"
-				if profile == "encrypted-resumed" {
+				if resumed {
 					serverConfig["decryption"] = "mlkem768x25519plus.random.60s"
 				}
 				serverConfig["decryptionSecret"] = "private"
@@ -831,7 +841,7 @@ func TestStreamProfileReplacement(t *testing.T) {
 			attach(client, "out")
 			out = networktest.ReceivePayload(t, rc.receiver.Events)
 			a = connect()
-			if profile == "encrypted" || profile == "encrypted-resumed" {
+			if profile == "encrypted" || resumed {
 				next := rotate()
 				if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "private", SecretNameNew: "private"}}}) {
 					t.Fatal("missing secret change")
@@ -843,7 +853,7 @@ func TestStreamProfileReplacement(t *testing.T) {
 					c, err := dial()
 					if err == nil {
 						defer c.Close() //nolint:errcheck
-						if profile != "encrypted-resumed" {
+						if !resumed {
 							t.Fatal("full handshake accepted the old key")
 						}
 						// A resumed dial can send its request before the
@@ -859,7 +869,7 @@ func TestStreamProfileReplacement(t *testing.T) {
 				applyConfig(e, client, map[string]any{"encryption": next})
 				out = networktest.ReceivePayload(t, rc.receiver.Events)
 				c := connect()
-				if profile == "encrypted-resumed" {
+				if resumed {
 					// Keep the key and disable tickets on the server. It closes
 					// the next resumed request without a rejection record.
 					applyConfig(e, server, map[string]any{"decryption": "mlkem768x25519plus.random.0s"})

@@ -214,8 +214,8 @@ func TestHandshakeCancellationAndTimeout(t *testing.T) {
 		cancel()
 		select {
 		case err := <-done:
-			if err == nil {
-				t.Fatal("canceled dial succeeded")
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s dial after cancellation returned %v", mode, err)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("handshake remained blocked")
@@ -250,6 +250,39 @@ func TestHandshakeCancellationAndTimeout(t *testing.T) {
 			cancel()
 			_ = a.Close()
 		}
+	}
+}
+
+func TestCanceledResumedDialKeepsTicket(t *testing.T) {
+	_, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := encryption.NewClient(encMethod + ".random.0rtt." + public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A resumed handshake sends its ticket with the first VLESS request.
+	client.PfsKey, client.Ticket = make([]byte, 64), make([]byte, 16)
+	client.Expire = time.Now().Add(time.Minute)
+	raw, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n := clientNetwork{credential: uuid.Must(uuid.NewV4()), flow: visionFlow, encryption: client,
+		upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil }}}
+	done := make(chan error, 1)
+	go func() { _, err := n.Dial(ctx, "tcp", "target.test:443"); done <- err }()
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := io.ReadFull(peer, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled resumed dial returned %v", err)
+	}
+	if client.Expire.IsZero() {
+		t.Fatal("canceling a local dial discarded the shared ticket")
 	}
 }
 
