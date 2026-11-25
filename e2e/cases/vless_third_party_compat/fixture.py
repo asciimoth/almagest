@@ -722,7 +722,7 @@ Path("sing.json").write_text(json.dumps(sing))
 routing_in, routing_rules = [], []
 routing_out = [{"tag": "target", "protocol": "freedom", "settings": {"finalRules": [
     {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": port}
-    for port in (18091, 18094)
+    for port in (18091, 18094, 20190)
 ]}}]
 
 
@@ -833,6 +833,54 @@ for label, socks, peer, service, key, fp in (
 ):
     share_links[label] = import_fixture(label, socks, peer, type="grpc", serviceName=service, security="reality",
                                        sni="vless.test", sid=short_id, fp=fp, pbk=key)
+
+for mode, security, base in (
+    ("packet-up", "cleartext", 20200), ("packet-up", "tls", 20210), ("packet-up", "proxy", 20220),
+    ("stream-up", "cleartext", 20230), ("stream-up", "tls", 20240),
+):
+    name = f"{mode} {security}"
+    tls = security == "tls"
+    xhttp = {"mode": mode, "host": "vless.test", "path": "/packet"}
+    if mode == "packet-up":
+        xhttp["scMaxEachPostBytes"] = 1024
+    transport = {"network": "xhttp", "xhttpSettings": xhttp}
+    xhttp_client = dict(transport)
+    if tls or security == "proxy":
+        xhttp_client.update(security="tls", tlsSettings={
+            "serverName": "vless.test", "alpn": ["http/1.1"],
+            "certificates": [{"certificateFile": str(directory / "ca.pem"), "usage": "verify"}],
+        })
+    routing_client(f"XHTTP HTTP/1.1 {name} client", base + 3, base + (4 if security == "proxy" else 0), xhttp_client)
+    fields = dict(network="xhttp", alpn="http/1.1", host="vless.test", path="/packet",
+                  scMaxEachPostBytes=1024, tlsEnabled=tls, serverName="vless.test")
+    server = f"Server XHTTP HTTP/1.1 {name}"
+    allowed.append(server)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
+         address=f"127.0.0.1:{base}", xhttpMode="auto", users=[{"id": "peer", "uuidSecret": "peer"}], **fields)
+    if security == "proxy":
+        continue
+    xhttp_server = dict(transport)
+    if mode == "stream-up":
+        # Xray's padding flush can block reads of its HTTP/1.1 POST body.
+        xhttp_server["xhttpSettings"] = dict(xhttp, scStreamUpServerSecs=-1)
+    if tls:
+        xhttp_server.update(security="tls", tlsSettings={"alpn": ["http/1.1"], "certificates": [{
+            "certificateFile": str(directory / "server.pem"), "keyFile": str(directory / "server.key"),
+        }]})
+    routing_server(f"XHTTP HTTP/1.1 {name} server", base + 1, xhttp_server)
+    if mode == "packet-up":
+        tls_fields = {"sni": "vless.test", "pcs": cert_pin} if tls else {}
+        share_links[f"xhttp1-{security}"] = import_fixture(
+            f"xhttp1-{security}", base + 2, base + 1, type="xhttp", host="vless.test", path="/packet",
+            mode=mode, security="tls" if tls else "none", alpn="http/1.1",
+            extra=json.dumps({"scMaxEachPostBytes": 1024}), **tls_fields)
+        continue
+    client = f"Client XHTTP HTTP/1.1 {name}"
+    allowed.append(client)
+    node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base + 1}",
+         uuidSecret="peer", xhttpMode=mode, **fields)
+    node(f"SOCKS XHTTP HTTP/1.1 {name}", "LocalProxy", [f"proxy -> [{client}] Network"],
+         socksHost="127.0.0.1", socksPort=base + 2, wsHost="", wsPort=0)
 
 Path("routing-links.json").write_text(json.dumps(share_links))
 Path("xray-routing.json").write_text(json.dumps({"log": {"loglevel": "info"}, "inbounds": routing_in,

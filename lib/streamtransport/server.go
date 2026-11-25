@@ -33,13 +33,7 @@ func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Conf
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	slots := make(chan struct{}, limit)
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(p.ALPN() == "http/1.1")
-	if p.ALPN() == "h2" {
-		protocols.SetHTTP2(cfg != nil)
-		protocols.SetUnencryptedHTTP2(cfg == nil)
-	}
-	srv := &http.Server{Protocols: protocols, TLSConfig: cfg, ReadHeaderTimeout: timeout, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
+	srv := &http.Server{Protocols: p.tcpProtocols(cfg != nil), TLSConfig: cfg, ReadHeaderTimeout: timeout, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler:     p.handler(ctx, endpoint, slots, handle),
 	}
@@ -58,6 +52,19 @@ func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Conf
 		slots <- struct{}{}
 	}
 	return err
+}
+
+func (p Profile) tcpProtocols(tlsEnabled bool) *http.Protocols {
+	up, down := p.ALPN(), p.ALPN()
+	if p.Split() {
+		down = p.downloadProfile().ALPN()
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(up == "http/1.1" || down == "http/1.1")
+	h2 := up == "h2" || down == "h2"
+	protocols.SetHTTP2(h2 && tlsEnabled)
+	protocols.SetUnencryptedHTTP2(h2 && !tlsEnabled)
+	return protocols
 }
 
 func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, handle func(context.Context, net.Conn)) http.Handler {
@@ -102,7 +109,8 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		if p.Network == "http" {
 			method = p.httpMethod()
 		}
-		if r.Method != method || r.ProtoMajor != p.httpMajor() || (p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
+		if r.Method != method || !p.acceptsHTTPVersion(r) || p.HTTP1 ||
+			(p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
 			http.NotFound(w, r)
 			return
 		}

@@ -102,13 +102,14 @@ func (ss *splitSessions) waitUpload(ctx context.Context, s *splitSession, seq ui
 func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, net.Conn)) http.Handler {
 	ss := &splitSessions{sessions: make(map[string]*splitSession)}
 	up, _ := p.endpoint()
-	down, _ := p.downloadProfile().endpoint()
+	downProfile := p.downloadProfile()
+	down, _ := downProfile.endpoint()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		download := r.Method == http.MethodGet
-		major := p.httpMajor()
+		profile := p
 		endpoint := up
 		if download {
-			major = p.downloadProfile().httpMajor()
+			profile = downProfile
 			endpoint = down
 		}
 		suffix, ok := strings.CutPrefix(r.URL.EscapedPath(), endpoint.EscapedPath())
@@ -118,7 +119,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		if endpoint.Port() == "" {
 			host = strings.TrimSuffix(host, ":")
 		}
-		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || !matchesQuery(endpoint, r.URL) || r.ProtoMajor != major ||
+		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || !matchesQuery(endpoint, r.URL) || !profile.acceptsHTTPVersion(r) ||
 			(!download && r.Method != http.MethodPost) || (download && numbered || !download && p.Mode != "auto" && numbered != (p.Mode == "packet-up")) {
 			http.NotFound(w, r)
 			return
@@ -152,8 +153,14 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			handle(s.ctx, conn)
 			return
 		}
+		ctrl := http.NewResponseController(w)
 		if status := ss.waitUpload(r.Context(), s, seq); status != http.StatusOK {
 			finish()
+			if p.HTTP1 {
+				// net/http can drain an unread body before sending the response.
+				w.Header().Set("Connection", "close")
+				_ = ctrl.SetReadDeadline(time.Now())
+			}
 			w.WriteHeader(status)
 			return
 		}
@@ -161,10 +168,26 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		stop := context.AfterFunc(r.Context(), finish)
 		defer stop()
 		body := r.Body
-		closeBody := context.AfterFunc(s.ctx, func() { _ = body.Close() })
-		defer closeBody()
+		bodyClosed := make(chan struct{})
+		closeBody := context.AfterFunc(s.ctx, func() {
+			if p.HTTP1 {
+				_ = ctrl.SetReadDeadline(time.Now())
+			}
+			_ = body.Close()
+			close(bodyClosed)
+		})
+		defer func() {
+			if !closeBody() {
+				<-bodyClosed
+			}
+		}()
 		if !numbered {
-			if http.NewResponseController(w).Flush() != nil {
+			if p.HTTP1 && ctrl.EnableFullDuplex() != nil {
+				finish()
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if ctrl.Flush() != nil {
 				finish()
 				return
 			}

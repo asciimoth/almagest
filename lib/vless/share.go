@@ -110,6 +110,8 @@ func parseShare(raw string) (shareProfile, error) {
 			if v == "" || strings.ReplaceAll(p.alpn, "\n", ",") != v {
 				return p, errors.New("alpn: enter comma-separated protocols")
 			}
+		case key == "alpn" && !p.tlsEnabled && p.stream.Network == "xhttp" && (v == "http/1.1" || v == "h2"):
+			p.alpn = v
 		case key == "allowInsecure" && security == "tls" && (v == "0" || v == "false"):
 		case key == "ech" && security == "tls" && v == "":
 		case key == "fp" && security == "tls":
@@ -312,16 +314,20 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		}
 		summary += "\nExternal TLS: the configured wrapper or forwarder at " + local + " must provide the TLS settings above."
 		if c.effectiveDownloadAddress() != "" && c.downloadSecurity != "" {
-			if c.downloadSecurity != "tls" || c.downloadProfile().downloadSNI() != c.downloadSNI() || c.downloadCertPins != "" || c.downloadVerifyNames != "" ||
+			download := c.downloadProfile()
+			if c.downloadSecurity != "tls" || download.downloadSNI() != c.downloadSNI() || c.downloadCertPins != "" || c.downloadVerifyNames != "" ||
 				c.downloadTLSFingerprint != "" && c.downloadTLSFingerprint != "chrome" {
 				return c, "", errors.New("localEndpoint: independent download security requires a separate forwarder")
+			}
+			if alpn := download.effectiveALPN(); alpn != c.effectiveALPN() {
+				c.stream.DownloadALPN = alpn
 			}
 			c.downloadSecurity, c.downloadServerName = "", ""
 		}
 		c.replaceShareEndpoint(local)
 		alpn := c.effectiveALPN()
 		c.tlsEnabled, c.serverName, c.alpn, c.tlsFingerprint = false, "", "", ""
-		if c.stream.Network == "http" {
+		if c.stream.Network == "http" || c.stream.Network == "xhttp" {
 			c.alpn = alpn
 		}
 	}
@@ -388,6 +394,9 @@ func (c config) shareQuery() url.Values {
 			}
 		}
 		if network == "xhttp" {
+			if !c.tlsEnabled && c.alpn == "http/1.1" {
+				set("alpn", c.alpn)
+			}
 			set("mode", c.stream.Mode)
 			set("extra", c.shareXHTTPExtra())
 		}
@@ -467,6 +476,9 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 			if o.SNI != "" || o.ALPN != "" {
 				return "", errors.New("security: TLS settings require TLS")
 			}
+			if p.stream.Network == "xhttp" && httpALPN == "http/1.1" {
+				p.alpn = httpALPN
+			}
 		case "tls":
 			if o.Endpoint == "" || o.SNI == "" {
 				return "", errors.New("external TLS: enter the public endpoint and SNI")
@@ -479,11 +491,20 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 				}
 				p.alpn = httpALPN
 			}
+			if p.stream.Network == "xhttp" && p.alpn == "" {
+				p.alpn = httpALPN
+			}
 		default:
 			return "", errors.New("security: specify tls or none for the external endpoint")
 		}
 	} else if (o.Security != "" && o.Security != p.security) || o.SNI != "" || o.ALPN != "" {
 		return "", errors.New("security: this profile uses built-in TLS")
+	}
+	if p.hasShareDownload() {
+		leg := p.downloadProfile()
+		if !leg.tlsEnabled && leg.effectiveALPN() != "http/1.1" {
+			return "", errors.New("downloadALPN: a cleartext download uses HTTP/1.1 in Xray share links")
+		}
 	}
 	if p.serverName != "" && !validShareServerName(p.serverName) {
 		return "", errors.New("sni: enter a server name")

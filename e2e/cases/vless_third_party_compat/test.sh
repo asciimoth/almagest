@@ -43,6 +43,12 @@ xray-routing run -config xray-routing.json >"$E2E_RUNTIME/xray-routing.log" 2>&1
 split_forwarders+=("$!")
 sing-box-routing run -c sing-routing.json >"$E2E_RUNTIME/sing-routing.log" 2>&1 &
 split_forwarders+=("$!")
+python3 xhttp_transfer.py serve 20190 >"$E2E_RUNTIME/xhttp-target.log" 2>&1 &
+split_forwarders+=("$!")
+python3 xhttp_transfer.py proxy 20224 20220 >"$E2E_RUNTIME/xhttp-proxy.log" 2>&1 &
+split_forwarders+=("$!")
+retry "$ALMAGEST_E2E_TIMEOUT" 'XHTTP echo target' nc -z 127.0.0.1 20190 || fail 'XHTTP echo target did not bind'
+retry "$ALMAGEST_E2E_TIMEOUT" 'XHTTP TLS proxy' nc -z 127.0.0.1 20224 || fail 'XHTTP TLS proxy did not bind'
 for relay in '20004 19940' '20006 19940' '20010 20011'; do
  read -r port target <<< "$relay"
  socat -r "$E2E_RUNTIME/routing-$port.request" -R "$E2E_RUNTIME/routing-$port.response" \
@@ -72,7 +78,9 @@ done < stream-cases
 gost -L 'udp://127.0.0.1:19306/127.0.0.1:19304' -F 'socks5://127.0.0.1:19305' >"$E2E_RUNTIME/quic-forward.log" 2>&1 &
 split_forwarders+=("$!")
 retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC UDP forwarder' sh -c 'ss -Huln "sport = :19306" | grep -q 19306' || fail "GOST failed to bind"
-start_daemon
+# All TLS peers in this case use the built-in fixture CA or a local pin.
+mkdir -p fixture-ca-dir
+SSL_CERT_FILE="$PWD/system-ca.pem" SSL_CERT_DIR="$PWD/fixture-ca-dir" start_daemon
 wait_socks_listener() {
  retry "$ALMAGEST_E2E_TIMEOUT" "SOCKS listener on $1" nc -z 127.0.0.1 "$1" || fail "SOCKS listener unavailable on $1"
 }
@@ -200,6 +208,48 @@ for port in 20104 20106; do
  wait_socks_listener "$port"
  expect_rejection "$port" http://target.almagest.test:18090/
 done
+xhttp_transfers=0
+check_xhttp_transfer() {
+ local port=$1 label=$2
+ if ! python3 xhttp_transfer.py 20190 "$port"; then
+   tail -n 20 "$E2E_RUNTIME/xray-routing.log" "$E2E_RUNTIME/xhttp-proxy.log" "$E2E_RUNTIME/xhttp-target.log"
+   fail "$label"
+ fi
+ ((xhttp_transfers+=2))
+}
+xhttp_targets_closed() {
+ local closed
+ closed="$(grep -cFx 'partial transfer closed' "$E2E_RUNTIME/xhttp-target.log" || true)"
+ [[ $closed -eq $xhttp_transfers ]]
+}
+for entry in 'packet-up cleartext 20200' 'packet-up tls 20210' 'packet-up proxy 20220' \
+ 'stream-up cleartext 20230' 'stream-up tls 20240'; do
+ read -r mode security base <<< "$entry"
+ wait_node_label "$(node_id_by_name "Server XHTTP HTTP/1.1 $mode $security")" "127.0.0.1:$base" || fail "XHTTP HTTP/1.1 $mode $security listener"
+ wait_socks_listener "$((base+3))"
+ if [[ $security != proxy ]]; then
+   if [[ $mode == packet-up ]]; then
+     profile="xhttp1-$security"
+     id="$(node_id_by_name "Import $profile")"
+     link="$(jq -r --arg profile "$profile" '.[$profile]' routing-links.json)"
+     vless_share import "$id" "$link" >/dev/null
+   fi
+   wait_socks_listener "$((base+2))"
+   check_xhttp_transfer "$((base+2))" "Almagest XHTTP HTTP/1.1 $mode $security client"
+   if [[ $mode == packet-up ]]; then
+     export_security=''
+     if [[ $security == cleartext ]]; then export_security=none; fi
+     export_link="$(vless_share export "$id" '' "$export_security" | jq -r '.')"
+     [[ $export_link == *'alpn=http%2F1.1&'* ]] || fail "XHTTP HTTP/1.1 ALPN missing from $security export"
+     vless_share import "$id" "$export_link" >/dev/null
+     check_xhttp_transfer "$((base+2))" "Almagest XHTTP HTTP/1.1 $mode $security reimport"
+   fi
+ fi
+ check_xhttp_transfer "$((base+3))" "Xray XHTTP HTTP/1.1 $mode $security client"
+done
+retry "$ALMAGEST_E2E_TIMEOUT" 'XHTTP targets closed after cancellation' xhttp_targets_closed || fail 'XHTTP transfers left targets open'
+grep -Eq 'GET /packet/[0-9a-f-]+ http/1\.1 -> HTTP/1\.1 200 chunked$' "$E2E_RUNTIME/xhttp-proxy.log" || fail 'proxy chunked HTTP/1.1 download'
+grep -Eq 'POST /packet/[0-9a-f-]+/2 http/1\.1 -> HTTP/1\.1 200' "$E2E_RUNTIME/xhttp-proxy.log" || fail 'proxy numbered HTTP/1.1 uploads'
 grep -aFq 'GET /escape%2Fpart?z=%2f&a=plus+sign HTTP/1.1' "$E2E_RUNTIME/routing-20010.request" || fail 'escaped upgrade request target'
 id="$(node_id_by_name 'Import escaped')"
 link="$(jq -r '.escaped' routing-links.json)"

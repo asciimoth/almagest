@@ -1,6 +1,7 @@
 package streamtransport
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -543,6 +544,127 @@ func TestUnpairedUploadExpiresAndReleasesSlot(t *testing.T) {
 			t.Fatalf("retry after expiry returned %d", got)
 		}
 	})
+}
+
+func TestXHTTP1RequiresTwoCarriers(t *testing.T) {
+	for _, leg := range []string{"upload", "download"} {
+		t.Run(leg, func(t *testing.T) {
+			p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/", HTTP1: leg == "upload"}
+			if leg == "download" {
+				p.DownloadALPN = "http/1.1"
+			}
+			c, peer := net.Pipe()
+			defer c.Close()    //nolint:errcheck
+			defer peer.Close() //nolint:errcheck
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if conn, err := p.Client(ctx, c); err == nil || !strings.Contains(err.Error(), "separate upload and download") {
+				if conn != nil {
+					_ = conn.Close()
+				}
+				t.Fatalf("expected the split carrier error, got %v", err)
+			}
+			var data [1]byte
+			_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+			if _, err := peer.Read(data[:]); err != io.EOF {
+				t.Fatalf("client retained an unusable carrier: %v", err)
+			}
+		})
+	}
+}
+
+func TestHTTP1CanceledUploadWaitWithIncompleteBody(t *testing.T) {
+	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/", HTTP1: true}
+	handler := p.splitHandler(t.Context(), func(context.Context, net.Conn) {
+		t.Error("opened a stream without a download")
+	})
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Cancel the wait while keeping the HTTP connection and request body open.
+		ctx, cancel := context.WithCancel(r.Context())
+		cancel()
+		handler.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	defer peer.Close()
+	c, err := new(net.Dialer).DialContext(t.Context(), "tcp", peer.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	_, err = io.WriteString(c, "POST /00112233-4455-4677-8899-aabbccddeeff/0 HTTP/1.1\r\nHost: relay.test\r\nContent-Length: 4\r\n\r\na")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(c)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusRequestTimeout || !resp.Close {
+		t.Fatalf("incomplete POST received %s, close=%v", resp.Status, resp.Close)
+	}
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Fatalf("connection remained open after incomplete POST: %v", err)
+	}
+}
+
+func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
+	p := Profile{Network: "xhttp", Mode: "auto", Host: "relay.test", Path: "/", HTTP1: true}
+	postDone := make(chan struct{})
+	endpoint, err := p.endpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 2), func(_ context.Context, conn net.Conn) {
+		_, _ = io.Copy(io.Discard, conn)
+	})
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			defer close(postDone)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer peer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	request := func(ctx context.Context, method string, body io.Reader) *http.Request {
+		req, err := http.NewRequestWithContext(ctx, method, peer.URL+"/00112233-4455-4677-8899-aabbccddeeff", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = p.Host
+		return req
+	}
+	getCtx, closeGET := context.WithCancel(ctx)
+	defer closeGET()
+	get, err := peer.Client().Do(request(getCtx, http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer get.Body.Close() //nolint:errcheck
+	if get.StatusCode != http.StatusOK {
+		t.Fatalf("GET: %s", get.Status)
+	}
+	body, write := io.Pipe()
+	defer write.Close() //nolint:errcheck
+	post, err := peer.Client().Do(request(ctx, http.MethodPost, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer post.Body.Close() //nolint:errcheck
+	if post.StatusCode != http.StatusOK {
+		t.Fatalf("POST: %s", post.Status)
+	}
+	if _, err := io.WriteString(write, "upload remains open"); err != nil {
+		t.Fatal(err)
+	}
+	closeGET()
+	select {
+	case <-postDone:
+	case <-ctx.Done():
+		t.Fatal("canceling the GET left the POST waiting for its body")
+	}
 }
 
 func TestPacketUploadOrderAndLimit(t *testing.T) {

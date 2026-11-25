@@ -19,6 +19,7 @@ type requestConn interface {
 }
 
 // Client takes ownership of one connection after the outer TLS handshake.
+// Use a Pool for split XHTTP with HTTP/1.1, or SplitClient with two TCP carriers.
 // A ClientConn restricts HTTP to this carrier, including on peer errors.
 func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error) {
 	if p.Network == "quic" || p.UsesHTTP3() {
@@ -28,6 +29,10 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 	if err := p.Validate(); err != nil {
 		_ = carrier.Close()
 		return nil, err
+	}
+	if p.HTTP1 || p.Split() && p.DownloadALPN == "http/1.1" {
+		_ = carrier.Close()
+		return nil, errors.New("HTTP/1.1 XHTTP requires separate upload and download connections")
 	}
 	endpoint, err := p.endpoint()
 	if err != nil {
@@ -196,8 +201,9 @@ func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.
 	// A canceled dial must also interrupt that write on an unbuffered carrier.
 	stop := context.AfterFunc(ctx, func() { _ = carrier.Close() })
 	protocols := new(http.Protocols)
-	protocols.SetHTTP1(p.Network == "ws")
-	protocols.SetUnencryptedHTTP2(p.Network != "ws")
+	http1 := p.Network == "ws" || p.HTTP1
+	protocols.SetHTTP1(http1)
+	protocols.SetUnencryptedHTTP2(!http1)
 	transport := http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return carrier, nil }}
 	// Keep net/http from sending "gzip" as early data on an empty upgrade.
 	transport.DisableCompression = p.Network == "ws" && p.MaxEarlyData > 0 && strings.EqualFold(p.EarlyDataHeaderName, "Accept-Encoding")
@@ -205,7 +211,7 @@ func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.
 	if period == 0 {
 		period = 45
 	}
-	if p.Network == "xhttp" && period > 0 {
+	if p.Network == "xhttp" && !http1 && period > 0 {
 		transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: time.Duration(period) * time.Second}
 	}
 	port := endpoint.Port()

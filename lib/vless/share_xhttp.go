@@ -92,8 +92,8 @@ func (c *config) parseXHTTPExtra(value string) error {
 				}
 			}
 			if alpn := d.TLS.ALPN; len(alpn) > 0 {
-				if len(alpn) != 1 || (alpn[0] != "h2" && alpn[0] != "h3") {
-					return errors.New("extra: select h2 or h3 for the download ALPN")
+				if len(alpn) != 1 || (alpn[0] != "http/1.1" && alpn[0] != "h2" && alpn[0] != "h3") {
+					return errors.New("extra: select http/1.1, h2 or h3 for the download ALPN")
 				}
 				c.stream.DownloadALPN = alpn[0]
 			}
@@ -129,8 +129,15 @@ func (c *config) parseXHTTPExtra(value string) error {
 	if c.downloadSecurity == "" {
 		c.downloadSecurity = "none"
 	}
+	if c.downloadSecurity == "none" {
+		c.stream.DownloadALPN = "http/1.1"
+	}
 	if inheritsIdentity {
 		c.downloadSecurity, c.downloadServerName, c.downloadTLSFingerprint, c.downloadCertPins, c.downloadVerifyNames = "", "", "", "", ""
+		// The nested TLS settings select HTTP/2 when they omit ALPN.
+		if c.stream.DownloadALPN == "" {
+			c.stream.DownloadALPN = "h2"
+		}
 	}
 	if strings.TrimSpace(d.HTTP.Path) != d.HTTP.Path {
 		return errors.New("extra: download path has leading or trailing whitespace")
@@ -150,6 +157,11 @@ func (c *config) parseXHTTPExtra(value string) error {
 	return nil
 }
 
+func (c config) hasShareDownload() bool {
+	return c.effectiveDownloadAddress() != "" || c.stream.Split() && c.server &&
+		(c.stream.DownloadALPN != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "")
+}
+
 func (c config) shareXHTTPExtra() string {
 	var x xhttpExtra
 	if c.stream.Xmux != (streamtransport.Xmux{}) {
@@ -158,7 +170,7 @@ func (c config) shareXHTTPExtra() string {
 	if c.stream.Mode == "packet-up" || c.stream.Mode == "auto" {
 		x.PostBytes, x.Interval = c.stream.MaxPostBytes, c.stream.MinPostIntervalMS
 	}
-	if c.effectiveDownloadAddress() != "" || c.stream.Split() && c.server && (c.stream.DownloadALPN != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
+	if c.hasShareDownload() {
 		address := c.downloadAddress
 		if address == "" {
 			address = c.address

@@ -4,6 +4,10 @@ umask 077
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
  -subj /CN=VLESS-test-CA -addext basicConstraints=critical,CA:TRUE \
  -addext keyUsage=critical,keyCertSign,cRLSign -keyout ca.key -out ca.pem
+# Give the daemon one system root, separate from the CA that signs the peers.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+ -subj /CN=VLESS-test-system-CA -addext basicConstraints=critical,CA:TRUE \
+ -addext keyUsage=critical,keyCertSign,cRLSign -keyout /dev/null -out system-ca.pem
 cat ca.pem ca.key > ca-pair.pem
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
  -subj /CN=vless.test -keyout server.key -out server.csr

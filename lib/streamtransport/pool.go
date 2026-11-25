@@ -165,7 +165,8 @@ func newPool(p Profile, download bool) (*Pool, error) {
 	endpoint, _ := p.endpoint()
 	ctx, cancel := context.WithCancel(context.Background())
 	concurrency := p.Xmux.Concurrency.pick()
-	if p.Xmux == (Xmux{}) {
+	if p.Xmux == (Xmux{}) || p.HTTP1 {
+		// An HTTP/1.1 download occupies its connection until the session ends.
 		concurrency = 1
 	}
 	return &Pool{
@@ -235,6 +236,9 @@ func (p *Pool) acquire(ctx context.Context) (*pooledConn, error) {
 				continue
 			}
 			count++
+			if p.profile.HTTP1 && e.pending != 0 {
+				continue // A released session may still be canceling an HTTP/1.1 request.
+			}
 			if (p.concurrency == 0 || e.sessions < p.concurrency) && (best == nil || e.sessions < best.sessions) {
 				best = e
 			}
@@ -355,7 +359,7 @@ func (l *lease) RoundTrip(r *http.Request) (*http.Response, error) {
 			p.mu.Unlock()
 			return nil, net.ErrClosed
 		}
-		if e.acceptsRequest() {
+		if e.acceptsRequest() && (!p.profile.HTTP1 || e.cc.Err() == nil) {
 			break
 		}
 		// Retire a carrier between numbered POSTs without interrupting its open GET.
@@ -394,6 +398,11 @@ func (l *lease) RoundTrip(r *http.Request) (*http.Response, error) {
 		release()
 		return nil, err
 	}
+	if p.profile.HTTP1 && response.Close {
+		p.mu.Lock()
+		e.draining = true
+		p.mu.Unlock()
+	}
 	response.Body = pooledBody{response.Body, release}
 	return response, nil
 }
@@ -404,12 +413,15 @@ func (p *Pool) Open(ctx context.Context, download *Pool) (net.Conn, error) {
 		return nil, errors.New("a separate download pool requires a split XHTTP mode")
 	}
 	if p.profile.Split() {
-		downH3 := p.profile.HTTP3
+		downALPN := p.profile.ALPN()
 		if download != nil {
-			downH3 = download.profile.HTTP3
+			downALPN = download.profile.ALPN()
 		}
-		if downH3 != p.profile.downloadProfile().HTTP3 {
+		if downALPN != p.profile.downloadProfile().ALPN() {
 			return nil, errors.New("download pool does not match the XHTTP download protocol")
+		}
+		if download == nil && p.profile.HTTP1 {
+			download = p // Lease a second connection for the long-lived GET.
 		}
 	}
 	up, err := p.lease(ctx)

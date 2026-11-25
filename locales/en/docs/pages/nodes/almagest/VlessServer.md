@@ -145,7 +145,7 @@ the forwarder sends HTTP/2 to this node, set **ALPN** to `h2`.
 
 Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
 the request path. For gRPC, set the service name. For XHTTP, match the client
-mode and path, or select `auto` to accept all three HTTP request patterns. XHTTP
+mode and path, or select `auto` to accept the modes for the HTTP version. XHTTP
 supports built-in TLS and REALITY on the listener. With decryption set to
 `none`, use empty user flows. For UDP destinations, enable UDP on both peers and
 select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
@@ -158,14 +158,21 @@ bytes per POST** to the peer's packet size limit (up to 1,000,000 bytes, also
 the default). Unpaired POSTs and POSTs waiting for a missing sequence number
 expire after 30 seconds. Set **Maximum pending POSTs per session** to bound the
 queue for out-of-order requests (default 30). The listener accepts up to 256
-carriers and 256 active HTTP requests. With external TLS, set the wrapper's
-server ALPN to `http/1.1` for WebSocket or `h2` for gRPC and XHTTP.
+carriers and 256 active HTTP requests.
+
+For XHTTP over HTTP/1.1, set **ALPN** to `http/1.1`. Use this setting for a
+direct cleartext connection, built-in TLS, or an HTTP/1.1 connection from a
+reverse proxy. With a proxy that terminates TLS, turn off **Built-in TLS** on
+the node and enable streaming of responses on the proxy. Use `packet-up` or
+`stream-up` with Xray 26.11.9. With HTTP/1.1, `auto` accepts both of these
+modes. A packet-up proxy must forward the numbered POSTs and the chunked GET to
+the same node.
 
 For XHTTP over HTTP/3, use built-in TLS and set **ALPN** to `h3`. The **listen**
 network must support UDP. To use different HTTP versions in a split profile, set
-**Download ALPN** to the version for GET requests (`h2` or `h3`). The server
-listens on the same port over TCP and UDP and shares the limits across both
-listeners.
+**Download ALPN** to the version for GET requests (`http/1.1`, `h2`, or `h3`).
+When one leg uses HTTP/3 and the other uses TCP, the server listens on the same
+port over TCP and UDP and shares the limits across both listeners.
 
 For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
 XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.

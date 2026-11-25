@@ -13,7 +13,7 @@ import (
 )
 
 type Profile struct {
-	HTTP2, HTTP3                                      bool
+	HTTP1, HTTP2, HTTP3                               bool
 	Headers, Method, EarlyDataHeaderName, GRPCMode    string
 	MaxEarlyData                                      int
 	DownloadALPN                                      string
@@ -34,13 +34,21 @@ func (p Profile) UsesHTTP3() bool {
 }
 
 func (p Profile) httpMajor() int {
+	if p.HTTP1 {
+		return 1
+	}
 	if p.HTTP3 {
 		return 3
 	}
 	return 2
 }
+
+func (p Profile) acceptsHTTPVersion(r *http.Request) bool {
+	return r.ProtoMajor == p.httpMajor() && (!p.HTTP1 || r.ProtoMinor == 1)
+}
+
 func (p Profile) ALPN() string {
-	if p.Network == "ws" || p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 {
+	if p.Network == "ws" || p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 || p.HTTP1 {
 		return "http/1.1"
 	}
 	if p.Network == "xhttp" && p.HTTP3 {
@@ -53,6 +61,9 @@ func (p Profile) ALPN() string {
 }
 
 func (p Profile) Validate() error {
+	if p.HTTP1 && (p.Network != "xhttp" || p.HTTP3) {
+		return errors.New("HTTP/1.1 selection requires XHTTP without HTTP/3 on the same route")
+	}
 	if p.HTTP3 && p.Network != "xhttp" {
 		return errors.New("HTTP/3 requires XHTTP")
 	}
@@ -96,8 +107,11 @@ func (p Profile) Validate() error {
 		}
 	}
 	if p.Network == "xhttp" {
-		if p.DownloadALPN != "" && p.DownloadALPN != "h2" && p.DownloadALPN != "h3" {
-			return errors.New("select h2 or h3 for the download ALPN")
+		if p.HTTP1 && p.Mode == "stream-one" {
+			return errors.New("XHTTP stream-one requires HTTP/2 or HTTP/3")
+		}
+		if p.DownloadALPN != "" && p.DownloadALPN != "http/1.1" && p.DownloadALPN != "h2" && p.DownloadALPN != "h3" {
+			return errors.New("select http/1.1, h2 or h3 for the download ALPN")
 		}
 		if err := p.Xmux.Validate(); err != nil {
 			return err
@@ -289,6 +303,7 @@ func (p Profile) downloadProfile() Profile {
 	// download route without nested xmux settings uses the defaults.
 	p.Xmux = Xmux{}
 	if p.DownloadALPN != "" {
+		p.HTTP1 = p.DownloadALPN == "http/1.1"
 		p.HTTP3 = p.DownloadALPN == "h3"
 	}
 	if p.DownloadHost != "" {

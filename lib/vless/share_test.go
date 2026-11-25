@@ -38,6 +38,10 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=xhttp&mode=auto",
 		"type=quic&security=tls&sni=server.example",
 		"type=xhttp&mode=stream-up",
+		"type=xhttp&mode=packet-up&security=none&alpn=http%2F1.1",
+		"type=xhttp&mode=packet-up&security=none&alpn=http%2F1.1&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":80,"security":"none","xhttpSettings":{"path":"/read"}}}`),
+		"type=xhttp&mode=stream-up&security=tls&alpn=http%2F1.1",
+		"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.1"]}}}`),
 		"type=xhttp&security=tls&sni=up.test&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":"2-4","hMaxRequestTimes":10},"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"reality","realitySettings":{"serverName":"r.test","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","fingerprint":"chrome","shortId":"01"}}}`),
 		"type=xhttp&mode=auto&security=reality&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sni=r.test&extra=" + url.QueryEscape(`{"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"tls.test","verifyPeerCertByName":"down.test","pinnedPeerCertSha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`),
 		"type=xhttp&mode=packet-up&security=tls&sni=peer.example&extra=" + url.QueryEscape(`{"scMaxEachPostBytes":8192,"scMinPostsIntervalMs":5,"downloadSettings":{"network":"xhttp","address":"download.example","port":8443,"security":"tls","tlsSettings":{"serverName":"peer.example","alpn":["h2"]},"xhttpSettings":{"host":"down.example","path":"/read"}}}`),
@@ -99,8 +103,9 @@ func TestShareRealityFingerprint(t *testing.T) {
 func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 	for _, tc := range []struct{ query, field string }{
 		{"type=xhttp&mode=stream-one&extra=%7B%7D", "extra"},
+		{"type=xhttp&mode=stream-one&security=tls&alpn=http%2F1.1", "stream-one"},
 		{"type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":-8}}`), "extra"},
-		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.1"]}}}`), "extra"},
+		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.0"]}}}`), "extra"},
 		{"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"security":"none","xhttpSettings":{"path":"/trimmed "}}}`), "path"},
 		{"type=xhttp&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"serverName":"bad name"},"xhttpSettings":{"host":"down.test"}}}`), "server name"},
 		{"type=ws&security=tls&flow=xtls-rprx-vision", "flow"},
@@ -308,14 +313,30 @@ func TestShareHTTPAuthorityWithSNI(t *testing.T) {
 }
 
 func TestShareSplitDownloadDefaults(t *testing.T) {
-	for _, tc := range []struct{ security, download, address, host string }{
-		{"tls", `{"network":"xhttp","address":"2001:db8::1","port":8443,"security":"tls"}`, "[2001:db8::1]:8443", "[2001:db8::1]"},
-		{"none", `{"network":"xhttp","address":"fe80::1%eth0","port":8443}`, "[fe80::1%eth0]:8443", "[fe80::1]"},
+	for _, tc := range []struct{ download, address, host, alpn string }{
+		{`{"network":"xhttp","address":"2001:db8::1","port":8443,"security":"tls"}`, "[2001:db8::1]:8443", "[2001:db8::1]", "h2"},
+		{`{"network":"xhttp","address":"fe80::1%eth0","port":8443}`, "[fe80::1%eth0]:8443", "[fe80::1]", "http/1.1"},
 	} {
 		extra := url.QueryEscape(`{"downloadSettings":` + tc.download + `}`)
-		p, err := parseShare(shareBase + "type=xhttp&mode=stream-up&security=" + tc.security + "&extra=" + extra)
-		if err != nil || p.downloadAddress != tc.address || p.stream.DownloadHost != tc.host || p.stream.DownloadPath != "/" {
-			t.Fatalf("download defaults for %s: address=%q host=%q path=%q err=%v", tc.security, p.downloadAddress, p.stream.DownloadHost, p.stream.DownloadPath, err)
+		p, err := parseShare(shareBase + "type=xhttp&mode=stream-up&security=tls&extra=" + extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.downloadAddress != tc.address || p.stream.DownloadHost != tc.host || p.stream.DownloadPath != "/" || p.downloadProfile().effectiveALPN() != tc.alpn {
+			t.Fatalf("download defaults: address=%q host=%q path=%q ALPN=%q", p.downloadAddress, p.stream.DownloadHost, p.stream.DownloadPath, p.downloadProfile().effectiveALPN())
+		}
+		link, err := p.export(ShareOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next, err := parseShare(link); err != nil || !next.sameRuntime(p.config) {
+			t.Fatalf("export changed the split profile: %v", err)
+		}
+		if tc.alpn == "http/1.1" {
+			p.stream.DownloadALPN = "h2"
+			if _, err := p.export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "downloadALPN") {
+				t.Fatalf("export accepted a cleartext HTTP/2 download: %v", err)
+			}
 		}
 	}
 }
@@ -486,7 +507,7 @@ func TestShareDownloadTLSPolicy(t *testing.T) {
 }
 
 func TestShareSplitHTTPVersions(t *testing.T) {
-	for _, pair := range [][2]string{{"h3", "h2"}, {"h2", "h3"}, {"h3", "h3"}} {
+	for _, pair := range [][2]string{{"h3", "h2"}, {"h2", "h3"}, {"h3", "h3"}, {"http/1.1", "h2"}, {"h2", "http/1.1"}} {
 		t.Run(pair[0]+"-"+pair[1], func(t *testing.T) {
 			extra := url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":443,"security":"tls","tlsSettings":{"alpn":["` + pair[1] + `"]}}}`)
 			uri := shareBase + "type=xhttp&mode=stream-up&security=tls&alpn=" + pair[0] + "&extra=" + extra
@@ -507,9 +528,25 @@ func TestShareSplitHTTPVersions(t *testing.T) {
 	}
 }
 
+func TestShareXHTTPDownloadDefaultALPNWithInheritedIdentity(t *testing.T) {
+	pins := strings.Repeat("ab", 32)
+	extra := url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"up.test","port":443,"security":"tls","tlsSettings":{"serverName":"up.test","fingerprint":"chrome","pinnedPeerCertSha256":"` + pins + `"}}}`)
+	p, err := parseShare(shareBase + "type=xhttp&mode=packet-up&security=tls&sni=up.test&alpn=http%2F1.1&pcs=" + pins + "&extra=" + extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.downloadSecurity != "" || p.downloadProfile().certPins != pins {
+		t.Fatal("download certificate policy was not inherited")
+	}
+	if got := p.downloadProfile().effectiveALPN(); got != "h2" {
+		t.Fatalf("download protocol = %q, want h2", got)
+	}
+}
+
 func TestHTTPExternalALPN(t *testing.T) {
-	for _, alpn := range []string{"h2", "http/1.1"} {
-		p, err := parseShare(shareBase + "type=http&security=tls&alpn=" + url.QueryEscape(alpn))
+	for _, tc := range []struct{ network, alpn string }{{"http", "h2"}, {"http", "http/1.1"}, {"xhttp", "h2"}, {"xhttp", "http/1.1"}} {
+		alpn := tc.alpn
+		p, err := parseShare(shareBase + "type=" + tc.network + "&security=tls&alpn=" + url.QueryEscape(alpn))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -518,7 +555,8 @@ func TestHTTPExternalALPN(t *testing.T) {
 			t.Fatalf("external carrier for %s: %v", alpn, err)
 		}
 		p.config = c
-		link, err := p.export(ShareOptions{Security: "tls", Endpoint: "public.test:443", SNI: "public.test"})
+		options := ShareOptions{Security: "tls", Endpoint: "public.test:443", SNI: "public.test"}
+		link, err := p.export(options)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -526,9 +564,45 @@ func TestHTTPExternalALPN(t *testing.T) {
 		if err != nil || next.runtimeStream().ALPN() != alpn {
 			t.Fatalf("reimport changed %s: %v", alpn, err)
 		}
-		if _, err := c.withValues(map[string]any{"alpn": "h3"}, false); err == nil {
-			t.Fatal("accepted HTTP/3 for an external V2Ray HTTP carrier")
+		options.ALPN = "h2"
+		if alpn == "h2" {
+			options.ALPN = "http/1.1"
 		}
+		publicLink, err := p.export(options)
+		if tc.network == "xhttp" {
+			// An HTTP proxy can use a different version on the public side.
+			if err != nil {
+				t.Fatal(err)
+			}
+			public, err := parseShare(publicLink)
+			if err != nil || public.effectiveALPN() != options.ALPN {
+				t.Fatalf("public XHTTP ALPN = %q, want %q: %v", public.effectiveALPN(), options.ALPN, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "alpn") {
+			t.Fatalf("%s accepted different external ALPN %s: %v", tc.network, options.ALPN, err)
+		}
+		if _, err := c.withValues(map[string]any{"alpn": "h3"}, false); err == nil {
+			t.Fatal("accepted HTTP/3 for an external HTTP carrier")
+		}
+		if _, err := c.withValues(map[string]any{"alpn": "http/1.0"}, false); err == nil {
+			t.Fatal("accepted HTTP/1.0 for an external HTTP carrier")
+		}
+	}
+}
+
+func TestShareXHTTPSplitExternalALPN(t *testing.T) {
+	const base = "vless://00112233-4455-4677-8899-aabbccddeeff@up.test:443?"
+	extra := url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"up.test","port":443,"security":"tls","tlsSettings":{"serverName":"up.test"}}}`)
+	p, err := parseShare(base + "type=xhttp&mode=packet-up&security=tls&alpn=http%2F1.1&extra=" + extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := p.preview("127.0.0.1:8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.tlsEnabled || c.effectiveALPN() != "http/1.1" || c.downloadProfile().effectiveALPN() != "h2" {
+		t.Fatalf("external TLS changed the split versions to %q / %q", c.effectiveALPN(), c.downloadProfile().effectiveALPN())
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,24 +31,23 @@ func (r *countedPacketRoute) PacketDial(ctx context.Context, network, address st
 }
 
 func TestHTTP3Graph(t *testing.T) {
-	for _, mode := range []string{"stream-one", "stream-up", "packet-up", "mixed"} {
+	for _, mode := range []string{"stream-one", "stream-up", "packet-up", "mixed", "http1-download", "http1-upload"} {
 		t.Run(mode, func(t *testing.T) {
 			p := Profile{Network: "xhttp", Mode: mode, HTTP3: true, Host: "example.com", Path: "/test"}
-			if mode == "mixed" {
-				p.Mode = "stream-up"
-				p.DownloadALPN = "h2"
+			switch mode {
+			case "mixed":
+				p.Mode, p.DownloadALPN = "stream-up", "h2"
+			case "http1-download":
+				p.Mode, p.DownloadALPN = "packet-up", "http/1.1"
+			case "http1-upload":
+				p.Mode, p.DownloadALPN = "packet-up", "h3"
+				p.HTTP1, p.HTTP3 = true, false
 			}
 			cert := httptest.NewTLSServer(nil)
 			defer cert.Close()
 			roots := x509.NewCertPool()
 			roots.AddCert(cert.Certificate())
-			cfg := &tls.Config{NextProtos: []string{"h3"}, ServerName: "example.com", RootCAs: roots}
-			cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-				if cs.NegotiatedProtocol != "h3" {
-					return errors.New("peer did not negotiate h3")
-				}
-				return nil
-			}
+			cfg := &tls.Config{ServerName: "example.com", RootCAs: roots}
 			route := &countedPacketRoute{Network: new(gonnect.NativeNetwork)}
 			if mode == "stream-up" {
 				// A pending loopback read only wakes when the graph socket closes.
@@ -71,19 +71,34 @@ func TestHTTP3Graph(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			pool, err := NewHTTP3Pool(p, false, route, address, cfg)
+			newRoutePool := func(down bool, cfg *tls.Config) (*Pool, error) {
+				alpn := p.ALPN()
+				if down {
+					alpn = p.downloadProfile().ALPN()
+				}
+				cfg = cfg.Clone()
+				cfg.NextProtos = []string{alpn}
+				cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+					if cs.NegotiatedProtocol != alpn {
+						return errors.New("peer did not negotiate " + alpn)
+					}
+					return nil
+				}
+				if alpn == "h3" {
+					return NewHTTP3Pool(p, down, route, address, cfg)
+				}
+				return NewPool(p, down, func(ctx context.Context) (net.Conn, error) {
+					return (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", address)
+				})
+			}
+			pool, err := newRoutePool(false, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer pool.Close()
 			var down *Pool
-			if mode == "mixed" {
-				down, err = NewPool(p, true, func(ctx context.Context) (net.Conn, error) {
-					cc := cfg.Clone()
-					cc.NextProtos = []string{"h2"}
-					cc.VerifyConnection = nil
-					return (&tls.Dialer{Config: cc}).DialContext(ctx, "tcp", address)
-				})
+			if p.DownloadALPN != "" {
+				down, err = newRoutePool(true, cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -108,7 +123,7 @@ func TestHTTP3Graph(t *testing.T) {
 			}
 			wrong := cfg.Clone()
 			wrong.ServerName = "wrong.invalid"
-			rejected, err := NewHTTP3Pool(p, false, route, address, wrong)
+			rejected, err := newRoutePool(false, wrong)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -311,17 +326,51 @@ func TestHTTP3IdleCarrierClosesWithPeer(t *testing.T) {
 }
 
 type mixedSetupRoute struct {
-	gonnect.NativeNetwork
-	address string
+	gonnect.Network
+	address     string
+	firstUDP    gonnect.PacketConn
+	collideOnce bool
+	tcpAttempts int
 }
 
 func (r *mixedSetupRoute) Listen(ctx context.Context, network, address string) (net.Listener, error) {
 	r.address = address
-	return r.NativeNetwork.Listen(ctx, network, address)
+	r.tcpAttempts++
+	if r.collideOnce && r.tcpAttempts == 1 {
+		return nil, &net.OpError{Op: "listen", Net: network, Err: syscall.EADDRINUSE}
+	}
+	return r.Network.Listen(ctx, network, address)
+}
+
+func (r *mixedSetupRoute) ListenPacket(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
+	c, err := r.Network.ListenPacket(ctx, network, address)
+	if r.firstUDP == nil {
+		r.firstUDP = c
+	}
+	return c, err
+}
+
+func TestMixedListenerRetriesEphemeralPort(t *testing.T) {
+	route := &mixedSetupRoute{Network: gonnect.NewLoopbackNetwork(), collideOnce: true}
+	udp, tcp, err := listenHTTP3Sockets(t.Context(), route, "127.0.0.1:0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close() //nolint:errcheck
+	defer tcp.Close() //nolint:errcheck
+	if route.tcpAttempts != 2 || udp.LocalAddr().String() != tcp.Addr().String() {
+		t.Fatalf("mixed listeners after %d TCP attempts: UDP %s, TCP %s", route.tcpAttempts, udp.LocalAddr(), tcp.Addr())
+	}
+	// The discarded UDP socket must release its port even before shutdown.
+	first, err := route.Network.ListenPacket(t.Context(), "udp", route.firstUDP.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
 }
 
 func TestMixedListenerSetupFailure(t *testing.T) {
-	route := new(mixedSetupRoute)
+	route := &mixedSetupRoute{Network: gonnect.NewLoopbackNetwork()}
 	p := Profile{Network: "xhttp", Mode: "stream-up", Host: "example.com", Path: "/", DownloadALPN: "h3"}
 	var ready atomic.Bool
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -335,7 +384,7 @@ func TestMixedListenerSetupFailure(t *testing.T) {
 	if ready.Load() || route.address == "" {
 		t.Fatal("expected TCP setup to fail before publishing readiness")
 	}
-	replacement, err := route.NativeNetwork.Listen(ctx, "tcp", route.address)
+	replacement, err := route.Network.Listen(ctx, "tcp", route.address)
 	if err != nil {
 		t.Fatalf("could not replace TCP listener: %v", err)
 	}

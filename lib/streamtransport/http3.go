@@ -114,9 +114,13 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 	if err != nil {
 		return err
 	}
-	socket, err := network.ListenPacket(ctx, "udp", address)
+	mixed := p.Split() && p.HTTP3 != p.downloadProfile().HTTP3
+	socket, tcp, err := listenHTTP3Sockets(ctx, network, address, mixed)
 	if err != nil {
 		return err
+	}
+	if tcp != nil {
+		defer tcp.Close() //nolint:errcheck
 	}
 	tls3 := cfg.Clone()
 	tls3.NextProtos = []string{"h3"}
@@ -148,35 +152,28 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 	}()
 	handler := p.handler(ctx, endpoint, requests, handle)
 	srv := &http3.Server{Handler: handler, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
-	if p.Split() && p.HTTP3 != p.downloadProfile().HTTP3 {
-		tcpAddress := address
-		if _, port, _ := net.SplitHostPort(address); port == "0" {
-			tcpAddress = socket.LocalAddr().String()
+	if tcp != nil {
+		tcpTLS := cfg.Clone()
+		tcpALPN := p.ALPN()
+		if p.HTTP3 {
+			tcpALPN = p.downloadProfile().ALPN()
 		}
-		tcp, err := network.Listen(ctx, "tcp", tcpAddress)
-		if err != nil {
-			return err
-		}
-		cfg2 := cfg.Clone()
-		cfg2.NextProtos = []string{"h2"}
-		protocols := new(http.Protocols)
-		protocols.SetHTTP2(true)
-		h2 := &http.Server{
+		tcpTLS.NextProtos = []string{tcpALPN}
+		tcpServer := &http.Server{
 			// Serve calls BaseContext once, after TLS setup and listener registration.
 			BaseContext: func(net.Listener) context.Context {
 				ready(socket.LocalAddr())
 				return ctx
 			},
-			Protocols: protocols, TLSConfig: cfg2, Handler: handler,
+			Protocols: p.tcpProtocols(true), TLSConfig: tcpTLS, Handler: handler,
 			ReadHeaderTimeout: timeout, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
 		}
 		workers.Go(func() {
-			stop := context.AfterFunc(ctx, func() { _ = h2.Close() })
+			stop := context.AfterFunc(ctx, func() { _ = tcpServer.Close() })
 			defer stop()
-			defer tcp.Close() //nolint:errcheck
-			err := h2.ServeTLS(mixedListener{tcp, carriers}, "", "")
+			err := tcpServer.ServeTLS(mixedListener{tcp, carriers}, "", "")
 			cancel(err)
-			_ = h2.Close()
+			_ = tcpServer.Close()
 		})
 	} else {
 		ready(socket.LocalAddr())
@@ -196,5 +193,29 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 			_ = srv.ServeQUICConn(c)
 			closeConn()
 		})
+	}
+}
+
+func listenHTTP3Sockets(ctx context.Context, network gonnect.Network, address string, mixed bool) (gonnect.PacketConn, net.Listener, error) {
+	_, port, _ := net.SplitHostPort(address)
+	for attempt := 1; ; attempt++ {
+		socket, err := network.ListenPacket(ctx, "udp", address)
+		if err != nil || !mixed {
+			return socket, nil, err
+		}
+		tcpAddress := address
+		if port == "0" {
+			tcpAddress = socket.LocalAddr().String()
+		}
+		tcp, err := network.Listen(ctx, "tcp", tcpAddress)
+		if err == nil {
+			return socket, tcp, nil
+		}
+		_ = socket.Close()
+		// UDP and TCP allocate ephemeral ports separately. Try another UDP
+		// port when the selected one cannot also be bound on TCP.
+		if port != "0" || attempt == 8 || ctx.Err() != nil {
+			return nil, nil, err
+		}
 	}
 }

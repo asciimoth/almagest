@@ -2,6 +2,7 @@ package streamtransport
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -166,6 +167,123 @@ func TestXmuxSeparateDownloadPool(t *testing.T) {
 			}
 			if dials != tc.want {
 				t.Fatalf("opened %d connections for two sessions, want %d", dials, tc.want)
+			}
+		})
+	}
+}
+
+func TestXHTTP1SplitPool(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		uploadH1 bool
+		download string
+		useTLS   bool
+	}{
+		{"HTTP1 packet-up", "packet-up", true, "", false},
+		{"HTTP1 upload", "packet-up", true, "h2", false},
+		{"HTTP1 download", "packet-up", false, "http/1.1", false},
+		{"HTTP1 stream-up", "stream-up", true, "", false},
+		{"HTTP1 download with TLS", "stream-up", false, "http/1.1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Profile{Network: "xhttp", Mode: tc.mode, Host: "peer.test", Path: "/test", HTTP1: tc.uploadH1, DownloadALPN: tc.download}
+			p.MaxPostBytes, p.MinPostIntervalMS = 2, 1
+			p.Xmux.Concurrency = LimitRange{4, 4}
+			finished := make(chan struct{}, 2)
+			endpoint, err := p.endpoint()
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle := func(_ context.Context, c net.Conn) {
+				_, _ = io.Copy(c, c)
+				finished <- struct{}{}
+			}
+			var address string
+			var clientTLS *tls.Config
+			if tc.useTLS {
+				cert := httptest.NewTLSServer(nil)
+				defer cert.Close()
+				clientTLS = cert.Client().Transport.(*http.Transport).TLSClientConfig
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				address = listener.Addr().String()
+				ctx, stop := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- p.Serve(ctx, listener, cert.TLS, 16, time.Second, handle) }()
+				defer func() {
+					stop()
+					if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+						t.Error(err)
+					}
+				}()
+			} else {
+				handler := p.handler(t.Context(), endpoint, make(chan struct{}, 16), handle)
+				peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if tc.mode == "packet-up" && r.Method == http.MethodPost && r.ProtoMajor == 1 {
+						w.Header().Set("Connection", "close")
+					}
+					handler.ServeHTTP(w, r)
+				}))
+				peer.Config.Protocols = p.tcpProtocols(false)
+				peer.Start()
+				defer peer.Close()
+				address = peer.Listener.Addr().String()
+			}
+			dial := func(alpn string) func(context.Context) (net.Conn, error) {
+				return func(ctx context.Context) (net.Conn, error) {
+					if clientTLS == nil {
+						return new(net.Dialer).DialContext(ctx, "tcp", address)
+					}
+					cfg := clientTLS.Clone()
+					cfg.NextProtos = []string{alpn}
+					cfg.VerifyConnection = func(state tls.ConnectionState) error {
+						if state.NegotiatedProtocol != alpn {
+							return errors.New("peer did not negotiate " + alpn)
+						}
+						return nil
+					}
+					return (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", address)
+				}
+			}
+			up := newTestPool(t, p, false, dial(p.ALPN()))
+			defer up.Close()
+			var down *Pool
+			if tc.download != "" {
+				down = newTestPool(t, p, true, dial(tc.download))
+				defer down.Close()
+			}
+			for range 2 {
+				c, err := up.Open(t.Context(), down)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close() //nolint:errcheck
+				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+				for _, want := range []string{"abcdef", "ghijkl"} {
+					written := make(chan error, 1)
+					go func() {
+						_, err := io.WriteString(c, want)
+						written <- err
+					}()
+					got := make([]byte, len(want))
+					if _, err := io.ReadFull(c, got); err != nil || string(got) != want {
+						t.Fatalf("echo %q: %v", got, err)
+					}
+					if err := <-written; err != nil {
+						t.Fatal(err)
+					}
+				}
+				_ = c.Close()
+			}
+			for range 2 {
+				select {
+				case <-finished:
+				case <-time.After(3 * time.Second):
+					t.Fatal("download remained active after closing the stream")
+				}
 			}
 		})
 	}

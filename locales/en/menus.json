@@ -1846,8 +1846,8 @@
             "label": "XHTTP mode"
           },
           "downloadALPN": {
-            "label": "Download ALPN (h2 or h3)",
-            "help": "Enter h2 or h3 for GET requests. With inherited security, an empty value uses the upload protocol. Independent download security defaults to h2."
+            "label": "Download ALPN",
+            "help": "Enter http/1.1, h2, or h3 for GET requests. Leave empty to use the upload protocol with inherited security, or h2 with independent security."
           },
           "downloadHost": {
             "label": "Download HTTP host",
@@ -2035,8 +2035,8 @@
             "label": "XHTTP mode"
           },
           "downloadALPN": {
-            "label": "Download ALPN (h2 or h3)",
-            "help": "Leave empty to use the upload protocol. HTTP/3 requires built-in TLS and a UDP listener."
+            "label": "Download ALPN",
+            "help": "Enter http/1.1, h2, or h3 for GET requests. Leave empty to use the upload protocol. HTTP/3 requires built-in TLS and a UDP listener."
           },
           "downloadHost": {
             "label": "Download HTTP host",

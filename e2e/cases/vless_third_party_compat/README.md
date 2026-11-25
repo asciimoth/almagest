@@ -24,8 +24,9 @@ Go test `TestRealityHandshakeCancellation` cancels each client during its
 handshake.
 
 Setup generates a UUID, four X25519 key pairs, two ML-KEM-768 key pairs, two
-ML-DSA-65 key pairs, and a CA for each run. The signed REALITY target uses a
-separate, larger certificate. Custom ID fixtures generate separate credentials.
+ML-DSA-65 key pairs, and a CA that signs the peer certificates for each run. The
+daemon loads one separate test CA as its system root. The signed REALITY target
+uses a larger certificate. Custom ID fixtures generate separate credentials.
 
 ## REALITY listener policy and ML-DSA-65
 
@@ -345,3 +346,31 @@ Almagest.
 
 The compatibility case and the VLESS and stream transport race tests passed on
 2026-11-25.
+
+## XHTTP over HTTP/1.1
+
+The HTTP/1.1 fixtures use Xray 26.11.9 with empty flow, host `vless.test`, and
+path `/packet`. The cleartext Xray client uses its default HTTP version. The TLS
+clients select `http/1.1` with ALPN. Almagest selects `http/1.1` for both
+cleartext and TLS.
+
+| Mode and transport               | Port base    | Direction and checks                                                                                                  |
+| -------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `packet-up`, cleartext and TLS   | 20200, 20210 | Both peer roles. The 1024-byte POST limit forces multiple numbered uploads.                                           |
+| `packet-up`, TLS through a proxy | 20220        | Xray client to Almagest. The proxy selects HTTP/1.1 and checks the backend's chunked GET response and numbered POSTs. |
+| `stream-up`, cleartext and TLS   | 20230, 20240 | Both peer roles. Read the GET while the POST remains open. The Xray server sets `scStreamUpServerSecs` to `-1`.       |
+
+Each fixture cancels a transfer after receiving a partial response, checks that
+the target connection closes, and opens another session. The Almagest
+`packet-up` clients also transfer data after importing and reimporting a share
+link. An upstream loopback probe passed all three modes. With an Almagest client
+and an Xray server, HTTP/1.1 `stream-one` stalled before the first VLESS
+response. `stream-up` also stalled with Xray's default upload-response
+keepalive. Disabling that keepalive let `stream-up` transfer data. Almagest
+requires HTTP/2 or HTTP/3 for `stream-one`.
+
+The Go tests also cover split sessions with one HTTP/2 or HTTP/3 leg and
+replacement of HTTP/1.1 upload connections after a `Connection: close` response.
+
+The isolated compatibility case and the VLESS and stream transport race tests
+passed on 2026-11-25.

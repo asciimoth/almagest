@@ -377,7 +377,7 @@ func (n *settings) block() formular.Block {
 	for i := start; i < len(items); i++ {
 		condition := formular.FieldEquals("tlsEnabled", false)
 		if items[i].ID == "alpn" {
-			condition = formular.AllStateConditions(condition, formular.FieldNotEquals("network", "http"))
+			condition = formular.AllStateConditions(condition, formular.FieldNotEquals("network", "http"), formular.FieldNotEquals("network", "xhttp"))
 		}
 		if c.server || items[i].ID != "serverName" {
 			condition = formular.AnyStateConditions(condition, formular.FieldEquals("security", "reality"))
@@ -427,7 +427,7 @@ func (n *settings) streamFields() []formular.Item {
 	splitOnly := formular.ReadonlyWhen(splitInactive)
 	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.AllStateConditions(formular.FieldNotEquals("xhttpMode", "auto"), formular.FieldNotEquals("xhttpMode", "packet-up"))))
 	items = append(items,
-		formular.TextField("downloadALPN", "Download ALPN (h2 or h3)", c.stream.DownloadALPN, splitOnly, formular.AllowedValues("", "h2", "h3")),
+		formular.TextField("downloadALPN", "Download ALPN", c.stream.DownloadALPN, splitOnly, formular.AllowedValues("", "http/1.1", "h2", "h3")),
 		formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly),
 		formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),
 		formular.IntField("scMaxEachPostBytes", "Maximum bytes per POST", c.stream.MaxPostBytes, packetOnly))

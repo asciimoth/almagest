@@ -158,11 +158,19 @@ dial address and certificate name.
 | `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and match the gRPC mode. |
 | `xhttp`   | Match the host, path, mode, and HTTP version.                                  |
 
-XHTTP uses HTTP/2 by default. For HTTP/3, set **ALPN** to `h3` and use built-in
-TLS. The **out** network must support UDP to the peer. For a split profile, set
-**Download ALPN** to `h2` or `h3` to select the version for GET requests. Leave
-it empty to use the upload version with inherited security, or HTTP/2 with
-independent download security.
+XHTTP uses HTTP/2 by default. Set **ALPN** to `http/1.1` to use `packet-up` with
+a cleartext Xray peer or with ordinary TLS. When you import a cleartext Xray
+link without an `alpn` field, add `alpn=http%2F1.1` to the link to select
+HTTP/1.1. To use `stream-up` with an HTTP/1.1 Xray 26.11.9 server, set
+`scStreamUpServerSecs` to `-1` on the server. `stream-one` requires HTTP/2 or
+HTTP/3.
+
+For HTTP/3, set **ALPN** to `h3` and use built-in TLS. The **out** network must
+support UDP to the peer. For a split profile, set **Download ALPN** to
+`http/1.1`, `h2`, or `h3` to select the version for GET requests. Leave it empty
+to use the upload version with inherited security, or HTTP/2 with independent
+download security. An imported Xray link with separate cleartext download
+settings uses HTTP/1.1 for the download.
 
 For XHTTP, `stream-one` uses one POST for both directions. In `stream-up`, one
 POST carries the upload and a GET carries the download. In `packet-up`, numbered
@@ -199,12 +207,14 @@ reuse lifetime in seconds. Each accepts an integer or an inclusive range such as
 value disables pings. With all settings at zero the pool allows one session per
 carrier and selects limits of 600–900 requests and 1800–3000 seconds. These
 controls apply to the upload connection and any GET that shares it. A separate
-download route uses its own pool with the default limits. When GET and POST
-share a connection, allow two concurrent HTTP requests per active session within
-the peer's stream limit.
+download route uses its own pool with the default limits. An HTTP/1.1 split
+session uses separate connections for its GET and POST requests. Each HTTP/1.1
+connection serves one session at a time. When GET and POST share an HTTP/2 or
+HTTP/3 connection, allow two concurrent requests per active session within the
+peer's stream limit.
 
 With external TLS, configure the wrapper's client ALPN to match the transport.
-Use `http/1.1` for WebSocket or `h2` for HTTP/2.
+Use `http/1.1` for WebSocket or HTTP/1.1 XHTTP, or `h2` for HTTP/2.
 
 For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
 XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.

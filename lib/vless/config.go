@@ -170,8 +170,9 @@ func (c config) configuredStream() streamtransport.Profile {
 	if c.server {
 		stream.Headers = ""
 	}
+	stream.HTTP1 = stream.Network == "xhttp" && c.alpn == "http/1.1"
 	stream.HTTP3 = stream.Network == "xhttp" && c.alpn == "h3"
-	if stream.HTTP3 && c.downloadSecurity != "" && stream.DownloadALPN == "" {
+	if (stream.HTTP1 || stream.HTTP3) && c.downloadSecurity != "" && stream.DownloadALPN == "" {
 		stream.DownloadALPN = "h2"
 	}
 	return stream
