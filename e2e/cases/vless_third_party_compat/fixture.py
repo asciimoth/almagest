@@ -845,6 +845,32 @@ share_links = {
     "vision": import_fixture("vision", 20052, mode_ports["vision"] + 1, type="tcp", security="tls",
                               sni="vless.test", pcs=cert_pin, flow="xtls-rprx-vision"),
 }
+
+def raw_header(*paths):
+    return {"network": "raw", "rawSettings": {"header": {"type": "http", "request": {
+        "path": list(paths), "headers": {"Host": ["route.test"]},
+    }}}}
+
+
+allowed.append("Server RAW HTTP")
+node("Server RAW HTTP", "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+     address="127.0.0.1:20320", tlsEnabled=False, network="raw", headerType="http",
+     host="route.test", path="/raw-header", users=[{"id": "peer", "uuidSecret": "peer"}])
+routing_client("RAW HTTP client", 20323, 20324, raw_header("/raw-header"))
+# Accept both paths at the backend so the wrong-path check tests the frontend.
+routing_server("RAW HTTP backend", 20322, raw_header("/raw-header", "/wrong"))
+routing_server("RAW HTTP fallback", 20321, {
+    "network": "raw", "security": "tls", "tlsSettings": {"alpn": ["http/1.1"], "certificates": [
+        {"certificateFile": str(directory / "server.pem"), "keyFile": str(directory / "server.key")},
+    ]},
+})
+# The front listener must send this path to the RAW HTTP backend. Its own
+# credential is independent of the one in the tunneled VLESS request.
+routing_in[-1]["settings"].update(clients=[{"id": str(uuid4())}], fallbacks=[{"path": "/raw-header", "dest": 20322}])
+share_links["raw-header"] = import_fixture("raw-header", 20325, 20321,
+    type="tcp", headerType="http", host="route.test", path="/raw-header", security="tls",
+    sni="vless.test", alpn="http/1.1", fp="unsafe", pcs=cert_pin)
+
 for label, service, base in (("empty", "", 20020), ("escaped", "graph/雪", 20030)):
     name = "Server routing " + label
     allowed.append(name)

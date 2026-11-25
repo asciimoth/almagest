@@ -17,6 +17,7 @@ type Profile struct {
 	HTTP1, HTTP2, HTTP3                               bool
 	Headers, Method, EarlyDataHeaderName, GRPCMode    string
 	MaxEarlyData                                      int
+	HeaderType                                        string
 	DownloadALPN                                      string
 	Xmux                                              Xmux
 	XHTTP, DownloadXHTTP                              XHTTPLayout
@@ -26,7 +27,8 @@ type Profile struct {
 	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
 }
 
-func (p Profile) Raw() bool { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
+func (p Profile) Raw() bool     { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
+func (p Profile) RawHTTP() bool { return p.Raw() && p.HeaderType == "http" }
 func (p Profile) HTTP() bool {
 	return p.Network == "ws" || p.Network == "grpc" || p.Network == "xhttp" || p.Network == "httpupgrade" || p.Network == "http"
 }
@@ -71,7 +73,17 @@ func (p Profile) Validate() error {
 		return errors.New("HTTP/3 requires XHTTP")
 	}
 	switch p.Network {
-	case "raw", "tcp", "quic":
+	case "raw", "tcp":
+		switch p.HeaderType {
+		case "", "none":
+			return nil
+		case "http":
+			_, err := p.rawHTTPHeader()
+			return err
+		default:
+			return errors.New("select RAW header type none or http")
+		}
+	case "quic":
 		return nil
 	case "ws", "xhttp", "grpc", "httpupgrade", "http":
 	default:
@@ -244,10 +256,18 @@ func (p Profile) Active() Profile {
 	if p.Network == "quic" {
 		return Profile{Network: "quic"}
 	}
+	if p.RawHTTP() {
+		active := Profile{Network: "raw", HeaderType: "http", Host: p.Host, Path: p.Path}
+		if u, err := p.endpoint(); err == nil {
+			active.Host, active.Path = strings.ToLower(u.Host), u.RequestURI()
+		}
+		return active
+	}
 	if !p.HTTP() {
 		return Profile{}
 	}
 	down := p.downloadProfile()
+	p.HeaderType = ""
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
 		p.Path = u.RequestURI()

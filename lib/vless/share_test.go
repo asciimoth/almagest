@@ -15,6 +15,8 @@ const shareBase = "vless://00112233-4455-4677-8899-aabbccddeeff@[2001:db8::1]:84
 func TestShareProfileRoundTrip(t *testing.T) {
 	for _, query := range []string{
 		"type=tcp&security=tls&sni=server.example&alpn=h2%2Chttp%2F1.1",
+		"type=tcp&headerType=http&security=tls&sni=server.example",
+		"type=raw&headerType=http&host=relay.test%3A8080&path=%2Fgraph%252Fpart%3Fq%3D%252F",
 		"type=ws&security=tls&path=%2Fwith%20space&host=ws.example",
 		"type=grpc&authority=grpc.example&serviceName=Graph&mode=gun",
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
@@ -115,6 +117,8 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
+		{"type=ws&headerType=http", "headerType"}, {"type=tcp&headerType=other", "headerType"},
+		{"type=tcp&headerType=http&security=tls&flow=xtls-rprx-vision", "flow"},
 		{"security=tls&fp=random", "fp"}, {"security=reality&fp=random", "fp"}, {"type=xhttp&mode=bad", "mode"},
 		{"security=tls&fp=", "fp"}, {"security=tls&pcs=bad", "pcs"}, {"security=tls&vcn=bad%20name", "vcn"},
 		{"security=tls&ech=required", "ech"}, {"security=reality&fp=chrome&spx=relative", "spx"},
@@ -156,6 +160,7 @@ func TestShareOptionalTLSFields(t *testing.T) {
 
 func TestShareTLSSettingsSurviveSave(t *testing.T) {
 	for _, query := range []string{
+		"type=tcp&headerType=http&security=tls&host=relay.test&path=%2Fgraph%3Froute%3D1",
 		"type=grpc&serviceName=%20graph%20&security=tls&fp=firefox&vcn=alternate.test&pcs=" + strings.Repeat("ab", 32),
 		"security=reality&fp=chrome&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&spx=%2Ffallback%3Fq%3D%252F",
 	} {

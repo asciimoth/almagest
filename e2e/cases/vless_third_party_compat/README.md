@@ -445,3 +445,19 @@ independent Almagest download layout, header uploads over HTTP/3, and share link
 import, export, and saved settings.
 
 The isolated compatibility case and the selected Go tests passed on 2026-11-25.
+
+## RAW TCP with an HTTP header
+
+The `raw-header` fixture uses Xray 26.11.9, empty flow, and encryption `none`.
+The Xray client sends `Host: route.test` and `/raw-header` over a cleartext
+loopback route. A relay splits the request header across writes and sends the
+last byte with the VLESS request. The Almagest server returns the HTTP target
+response through the relay.
+
+The Almagest client imports a TLS link for an Xray frontend. Xray selects the
+RAW HTTP backend by `/raw-header`. The fixture transfers data, exports the link,
+rejects a different path, and transfers data again after reimport. The RAW
+regression fixtures exercise TCP without a header in both roles.
+
+The isolated compatibility case and the VLESS and stream transport race tests
+passed on 2026-11-26.

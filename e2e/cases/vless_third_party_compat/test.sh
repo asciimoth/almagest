@@ -132,6 +132,27 @@ vless_share() {
  cli raw --surface secrets --method "vless_$method" --payload \
    "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
 }
+log 'checking RAW TCP with an HTTP header in both peer roles'
+python3 raw_http_relay.py >"$E2E_RUNTIME/raw-http-relay.log" 2>&1 &
+split_forwarders+=("$!")
+retry "$ALMAGEST_E2E_TIMEOUT" 'RAW HTTP relay' nc -z 127.0.0.1 20324 || fail 'RAW HTTP relay did not bind'
+wait_node_label "$(node_id_by_name 'Server RAW HTTP')" '127.0.0.1:20320' || fail 'RAW HTTP listener unavailable'
+wait_socks_listener 20323
+reverse_get 20323 http://127.0.0.1:18090/ 'Almagest target' || fail 'fragmented Xray RAW HTTP request'
+raw_http_node="$(node_id_by_name 'Import raw-header')"
+raw_http_link="$(jq -r '."raw-header"' routing-links.json)"
+preview="$(vless_share preview "$raw_http_node" "$raw_http_link" | jq -r '.')"
+[[ $preview == *'headerType: http'* && $preview == *'host: route.test'* && $preview == *'path: /raw-header'* ]] || fail 'RAW HTTP preview'
+vless_share import "$raw_http_node" "$raw_http_link" >/dev/null
+wait_socks_listener 20325
+retry "$ALMAGEST_E2E_TIMEOUT" 'imported RAW HTTP profile' reverse_get 20325 http://127.0.0.1:18091/ 'Xray target' || fail 'RAW HTTP through Xray path fallback'
+raw_http_export="$(vless_share export "$raw_http_node" | jq -r '.')"
+[[ $raw_http_export == *'headerType=http'* && $raw_http_export == *'host=route.test'* && $raw_http_export == *'path=%2Fraw-header'* ]] || fail 'RAW HTTP export'
+vless_share import "$raw_http_node" "${raw_http_export/path=%2Fraw-header/path=%2Fwrong}" >/dev/null
+expect_rejection 20325 http://127.0.0.1:18091/
+grep -Fq 'realPath = /wrong' "$E2E_RUNTIME/xray-routing.log" || fail 'wrong RAW HTTP path did not reach Xray fallback'
+vless_share import "$raw_http_node" "$raw_http_export" >/dev/null
+retry "$ALMAGEST_E2E_TIMEOUT" 'reimported RAW HTTP profile' reverse_get 20325 http://127.0.0.1:18091/ 'Xray target' || fail 'reimported RAW HTTP profile'
 wait_node_label "$(node_id_by_name 'Server httpupgrade')" 127.0.0.1:19940 || fail 'HTTPUpgrade listener unavailable'
 for port in 20003 20005; do
  wait_socks_listener "$port"

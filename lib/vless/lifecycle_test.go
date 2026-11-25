@@ -40,10 +40,9 @@ func requireClosedConnection(t *testing.T, conn net.Conn) {
 	t.Helper()
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	var b [1]byte
-	var timeout net.Error
 	if _, err := conn.Read(b[:]); err == nil {
 		t.Fatal("old connection remained open")
-	} else if errors.As(err, &timeout) && timeout.Timeout() {
+	} else if gonnect.IsTimeout(err) {
 		t.Fatal("old connection timed out instead of closing")
 	}
 }
@@ -669,7 +668,7 @@ func TestRealityKeyRotationAndProxyReplacement(t *testing.T) {
 }
 
 func TestStreamProfileReplacement(t *testing.T) {
-	for _, profile := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "auto", "encrypted", "encrypted-resumed", "encrypted-xhttp-vision", "xray", "yamux"} {
+	for _, profile := range []string{"raw-http", "ws", "grpc", "xhttp", "stream-up", "packet-up", "auto", "encrypted", "encrypted-resumed", "encrypted-xhttp-vision", "xray", "yamux"} {
 		t.Run(profile, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
@@ -740,6 +739,12 @@ func TestStreamProfileReplacement(t *testing.T) {
 			case "xray", "yamux":
 				clientConfig["muxProtocol"] = profile
 				serverConfig["muxProtocol"] = profile
+			case "raw-http":
+				for _, c := range []map[string]any{clientConfig, serverConfig} {
+					c["headerType"] = "http"
+					c["host"] = "relay.test"
+					c["path"] = "/stream"
+				}
 			default:
 				for _, c := range []map[string]any{clientConfig, serverConfig} {
 					c["udpEnabled"] = true
@@ -797,7 +802,7 @@ func TestStreamProfileReplacement(t *testing.T) {
 			// extend the deadline and continue on the same connection.
 			var reply [2]byte
 			_ = a.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
-			if _, err := a.Read(reply[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			if _, err := a.Read(reply[:]); !gonnect.IsTimeout(err) {
 				t.Fatalf("idle read deadline: %v", err)
 			}
 			_ = a.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -846,6 +851,13 @@ func TestStreamProfileReplacement(t *testing.T) {
 			attach(client, "out")
 			out = networktest.ReceivePayload(t, rc.receiver.Events)
 			a = connect()
+			if profile == "raw-http" {
+				applyConfig(e, server, map[string]any{"headerType": "none"})
+				requireClosedConnection(t, a)
+				applyConfig(e, client, map[string]any{"headerType": "none"})
+				out = networktest.ReceivePayload(t, rc.receiver.Events)
+				connect()
+			}
 			if profile == "encrypted" || resumed {
 				next := rotate()
 				if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "private", SecretNameNew: "private"}}}) {

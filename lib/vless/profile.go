@@ -162,7 +162,7 @@ func (c config) validateProfile() error {
 	if c.server && c.flow != "" {
 		return errors.New("unsupported VLESS flow: select flow on each server user")
 	}
-	visionCarrier := encrypted || c.tlsEnabled && c.stream.Raw()
+	visionCarrier := !c.stream.RawHTTP() && (encrypted || c.tlsEnabled && c.stream.Raw())
 	checkFlow := func(flow string) error {
 		if flow == "" {
 			return nil

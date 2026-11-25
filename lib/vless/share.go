@@ -85,6 +85,9 @@ func parseShare(raw string) (shareProfile, error) {
 	if p.stream.Network == "tcp" {
 		p.stream.Network = "raw"
 	}
+	if p.stream.Raw() && q.Has("headerType") {
+		p.stream.HeaderType = q.Get("headerType")
+	}
 	p.flow = q.Get("flow")
 	if q.Has("encryption") {
 		p.encryption = q.Get("encryption")
@@ -99,7 +102,7 @@ func parseShare(raw string) (shareProfile, error) {
 		}
 		switch {
 		case key == "type" || key == "security" || key == "flow" || key == "encryption":
-		case key == "headerType" && p.stream.Network == "raw" && v == "none":
+		case key == "headerType" && p.stream.Raw() && (v == "none" || v == "http"):
 		case key == "sni" && p.tlsEnabled:
 			if !validShareServerName(v) {
 				return p, errors.New("sni: enter a server name")
@@ -147,9 +150,9 @@ func parseShare(raw string) (shareProfile, error) {
 			if err != nil {
 				return p, err
 			}
-		case key == "host" && p.stream.HTTP() && p.stream.Network != "grpc":
+		case key == "host" && (p.stream.RawHTTP() || p.stream.HTTP() && p.stream.Network != "grpc"):
 			p.stream.Host = v
-		case key == "path" && p.stream.HTTP() && p.stream.Network != "grpc":
+		case key == "path" && (p.stream.RawHTTP() || p.stream.HTTP() && p.stream.Network != "grpc"):
 			p.stream.Path = v
 		case key == "authority" && p.stream.Network == "grpc":
 			p.stream.Host = v
@@ -212,7 +215,7 @@ func parseShare(raw string) (shareProfile, error) {
 	if p.stream.Network == "xhttp" && !q.Has("mode") {
 		p.stream.Mode = "auto"
 	}
-	if p.stream.HTTP() && p.stream.Host == "" {
+	if (p.stream.HTTP() || p.stream.RawHTTP()) && p.stream.Host == "" {
 		p.stream.Host = p.defaultHTTPHost(u)
 	}
 	if q.Has("extra") {
@@ -368,6 +371,12 @@ func (c config) shareQuery() url.Values {
 		}
 	}
 	switch network {
+	case "tcp":
+		if c.stream.RawHTTP() {
+			q.Set("headerType", "http")
+			set("host", c.stream.Host)
+			set("path", c.stream.Path)
+		}
 	case "grpc":
 		set("authority", c.stream.Host)
 		set("serviceName", c.stream.ServiceName)

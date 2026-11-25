@@ -216,7 +216,7 @@ func defaults(server bool) config {
 	c := config{
 		mux:        streammux.Config{Protocol: "none", Connections: 4, Streams: 8},
 		profile:    profile{fingerprint: "chrome120"},
-		stream:     streamtransport.Profile{Network: "raw", Path: "/", Mode: "stream-one"},
+		stream:     streamtransport.Profile{Network: "raw", HeaderType: "none", Path: "/", Mode: "stream-one"},
 		encryption: "none", decryption: "none",
 		server: server, address: "127.0.0.1:8443",
 		tlsEnabled: true,
@@ -246,7 +246,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
 		{"httpMethod", &c.stream.Method},
 		{"earlyDataHeaderName", &c.stream.EarlyDataHeaderName}, {"grpcMode", &c.stream.GRPCMode},
-		{"network", &c.stream.Network}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
+		{"network", &c.stream.Network}, {"headerType", &c.stream.HeaderType}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
 		{"downloadSecurity", &c.downloadSecurity},
 		{"downloadServerName", &c.downloadServerName},
 		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
@@ -361,6 +361,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 	}
 	if c.stream.Network == "tcp" {
 		c.stream.Network = "raw"
+	}
+	if c.stream.HeaderType == "" {
+		c.stream.HeaderType = "none"
 	}
 	if c.downloadTLSConfig == nodekit.DefaultTLSConfigName {
 		c.downloadTLSConfig = ""
@@ -513,6 +516,7 @@ func (c config) values() map[string]any {
 	v["muxPadding"] = c.mux.Padding
 	v["muxProtocol"], v["muxMaxConnections"], v["muxMaxStreams"] = c.mux.Protocol, c.mux.Connections, c.mux.Streams
 	v["network"] = c.stream.Network
+	v["headerType"] = c.stream.HeaderType
 	v["host"] = c.stream.Host
 	v["path"] = c.stream.Path
 	v["httpMethod"] = c.stream.Method

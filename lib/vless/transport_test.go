@@ -182,6 +182,31 @@ func TestServerChecksBeforeDial(t *testing.T) {
 	}
 }
 
+func TestServerChecksRawHTTPRouteBeforeDial(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	profile := streamtransport.Profile{Network: "raw", HeaderType: "http", Host: "route.test", Path: "/relay"}
+	server := inbound{stream: profile, users: map[uuid.UUID]account{id: {}}, proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		t.Error("request on a different HTTP route dialed the proxy")
+		return nil, gonnect.ErrUnsupported
+	}}}
+	conn, peer := net.Pipe()
+	defer conn.Close() //nolint:errcheck
+	done := make(chan struct{})
+	go func() { defer close(done); server.serve(t.Context(), peer, time.Second) }()
+	wireRequest := bytes.NewBufferString("GET /wrong HTTP/1.1\r\nHost: route.test\r\n\r\n")
+	if err := wire.WriteRequest(wireRequest, wire.Request{UUID: id, Command: vmess.CommandTCP, Destination: M.ParseSocksaddr("private.test:443")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(wireRequest.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	var response [1]byte
+	if _, err := conn.Read(response[:]); err != io.EOF {
+		t.Fatalf("response to mismatched route: %v", err)
+	}
+	<-done
+}
+
 func TestHandshakeCancellationAndTimeout(t *testing.T) {
 	private, public, _, err := encryption.GenX25519("")
 	if err != nil {

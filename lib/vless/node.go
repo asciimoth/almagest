@@ -409,7 +409,8 @@ func (n *settings) policySelector(name string) formular.Item {
 func (n *settings) streamFields() []formular.Item {
 	c := n.config
 	host := formular.TextField("host", "HTTP host", c.stream.Host)
-	noHTTP := formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "quic"))
+	noHTTP := formular.AnyStateConditions(formular.FieldEquals("network", "quic"),
+		formular.AllStateConditions(formular.FieldEquals("network", "raw"), formular.FieldNotEquals("headerType", "http")))
 	formular.ReadonlyWhen(noHTTP)(&host)
 	path := formular.TextField("path", "HTTP path and query", c.stream.Path)
 	formular.ReadonlyWhen(formular.AnyStateConditions(noHTTP, formular.FieldEquals("network", "grpc")))(&path)
@@ -419,6 +420,7 @@ func (n *settings) streamFields() []formular.Item {
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	items := []formular.Item{
 		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic")),
+		formular.TextField("headerType", "RAW header type", c.stream.HeaderType, formular.AllowedValues("none", "http"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "raw"))),
 		host, path, service, mode,
 	}
 	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))

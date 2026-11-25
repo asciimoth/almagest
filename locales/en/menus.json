@@ -1813,6 +1813,10 @@
           "network": {
             "label": "Stream transport"
           },
+          "headerType": {
+            "label": "RAW header type",
+            "help": "Select http for an Xray RAW profile that uses an HTTP header. Enter the peer's HTTP host and path."
+          },
           "host": {
             "label": "HTTP host"
           },
@@ -2013,6 +2017,10 @@
         "items": {
           "network": {
             "label": "Stream transport"
+          },
+          "headerType": {
+            "label": "RAW header type",
+            "help": "Select http to check the host and path in the client's RAW HTTP header."
           },
           "host": {
             "label": "HTTP host"

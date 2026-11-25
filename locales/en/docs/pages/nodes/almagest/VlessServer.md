@@ -5,6 +5,14 @@ Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
 node publishes its bound address after the listener opens. By default, it
 accepts VLESS version 0 TCP connections with decryption `none`.
 
+For clients with `headerType=http`, select `raw` and set **RAW header type** to
+`http`. Set **HTTP host** and **HTTP path and query** to match the client's
+request. The server compares the host without regard to case and compares the
+decoded path. If you enter a query, it also checks the query as sent. The server
+accepts headers up to 8192 bytes and sends an HTTP `200` header with the VLESS
+reply. Use empty VLESS flow. A VLESS fallback listener uses the RAW header type
+`none`.
+
 To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
 padding** to require padded carriers. With padding off, the server accepts both

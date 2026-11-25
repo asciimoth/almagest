@@ -32,6 +32,12 @@ bytes for IPv4 or 65,516 for IPv6.
 The transport selects the connection to the server. HTTP/3 and V2Ray QUIC use
 UDP on **out**. Other transports use TCP.
 
+For an Xray profile with `headerType=http`, select `raw` and set **RAW header
+type** to `http`. Enter the peer's **HTTP host** and **HTTP path and query**.
+The client sends a `GET` header before its VLESS request and accepts an HTTP
+`200` header before the VLESS reply. Use empty VLESS flow. The host and path are
+included when you import or export a share link.
+
 Select a secret that contains a UUID in the standard 36-character form or a
 custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with
 the zero namespace. The custom ID and its mapped UUID authenticate as the same

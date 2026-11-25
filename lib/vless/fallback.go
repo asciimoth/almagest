@@ -105,6 +105,9 @@ func (c config) validateFallbacks() error {
 	if len(c.fallbacks) == 0 {
 		return nil
 	}
+	if c.stream.RawHTTP() {
+		return errors.New("VLESS fallback routing requires RAW header type none")
+	}
 	if !c.server || !c.tlsEnabled || c.security != "" || !c.stream.Raw() || c.decryption != "none" {
 		return errors.New("fallback routing requires a server with raw transport, built-in TLS, and decryption none")
 	}

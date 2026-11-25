@@ -158,7 +158,9 @@ func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, 
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	if n.stream.HTTP() {
+	if n.stream.RawHTTP() {
+		stream, err = n.stream.RawHTTPClient(stream)
+	} else if n.stream.HTTP() {
 		stream, err = n.stream.Client(ctx, stream)
 		if err == nil && n.stream.Network == "ws" {
 			// The WebSocket adapter closes the carrier when a pending
@@ -424,6 +426,13 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			return
 		}
 		conn = secure
+	}
+	if s.stream.RawHTTP() {
+		var err error
+		conn, err = s.stream.RawHTTPServer(conn)
+		if err != nil {
+			return
+		}
 	}
 	if s.decryption != nil {
 		hello := newEncryptionHelloConn(conn)
