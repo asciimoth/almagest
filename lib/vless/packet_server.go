@@ -124,7 +124,7 @@ func (r *packetRelay) handleFrame(ctx context.Context, f packetFrame) error {
 	}
 	if err := r.forward(a, f); err != nil {
 		switch r.encoding {
-		case "packetaddr":
+		case "packetaddr", singPacketEncoding:
 			// A graph socket can fail to open or send for one destination.
 			// Drop that datagram while the shared association is active.
 			return a.ctx.Err()

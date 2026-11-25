@@ -1942,7 +1942,7 @@
             "label": "Server address"
           },
           "muxProtocol": {
-            "label": "TCP mux protocol"
+            "label": "Mux protocol"
           },
           "muxMaxConnections": {
             "label": "Maximum mux connections"
@@ -2080,7 +2080,7 @@
             "label": "Listen address"
           },
           "muxProtocol": {
-            "label": "TCP mux protocol"
+            "label": "Mux protocol"
           },
           "muxMaxConnections": {
             "label": "Maximum mux connections"

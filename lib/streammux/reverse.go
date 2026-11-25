@@ -22,7 +22,7 @@ func ServeReverseBridge(ctx context.Context, conn net.Conn, dial DialFunc, drain
 	if draining == nil {
 		draining = make(chan struct{})
 	}
-	(Config{Protocol: Xray, Streams: reverseStreams}).serve(ctx, conn, dial, draining)
+	(Config{Protocol: Xray, Streams: reverseStreams}).serve(ctx, conn, dial, nil, draining)
 }
 
 // Xray sends one protobuf Control per datagram. A DRAIN retires the

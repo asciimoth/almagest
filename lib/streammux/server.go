@@ -2,6 +2,7 @@ package streammux
 
 import (
 	"context"
+	"encoding/binary"
 	"io"
 	"net"
 	"sync"
@@ -16,11 +17,20 @@ const drainTimeout = 5 * time.Second
 
 type DialFunc func(context.Context, string, string) (net.Conn, error)
 
+// PacketRelayFunc handles one UDP substream after its request has been accepted.
+type PacketRelayFunc func(ctx context.Context, stream net.Conn, dst M.Socksaddr, addressed bool)
+
 func (c Config) Serve(ctx context.Context, conn net.Conn, dial DialFunc) {
-	c.serve(ctx, conn, dial, nil)
+	c.ServePackets(ctx, conn, dial, nil)
 }
 
-func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, draining chan<- struct{}) {
+// ServePackets relays TCP and dispatches sing-box UDP substreams to packets.
+// A nil packets handler rejects UDP substreams.
+func (c Config) ServePackets(ctx context.Context, conn net.Conn, dial DialFunc, packets PacketRelayFunc) {
+	c.serve(ctx, conn, dial, packets, nil)
+}
+
+func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, packets PacketRelayFunc, draining chan<- struct{}) {
 	_ = conn.SetDeadline(time.Now().Add(setupTimeout))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -99,12 +109,12 @@ func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, drainin
 				}
 				mu.Unlock()
 			}()
-			c.relay(ctx, stream, dst, dial)
+			c.relay(ctx, stream, dst, dial, packets)
 		})
 	}
 }
 
-func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dial DialFunc) {
+func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dial DialFunc, packets PacketRelayFunc) {
 	defer stream.Close() //nolint:errcheck
 	ctx, cancelRelay := RelayContext(ctx, stream)
 	defer cancelRelay()
@@ -113,12 +123,29 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 	if c.Sing() {
 		_ = stream.SetDeadline(time.Now().Add(setupTimeout))
 		var flags [2]byte
-		if _, err := io.ReadFull(stream, flags[:]); err != nil || flags != [2]byte{} {
+		if _, err := io.ReadFull(stream, flags[:]); err != nil {
 			return
 		}
 		var err error
 		dst, err = M.SocksaddrSerializer.ReadAddrPort(stream)
-		if err != nil || !dst.IsValid() || dst.Port == 0 {
+		mode := streamFlags(binary.BigEndian.Uint16(flags[:]))
+		if err != nil || !dst.IsValid() || (dst.Port == 0 && mode != streamUDPAddressed) {
+			return
+		}
+		switch mode {
+		case streamTCP:
+		case streamUDP, streamUDPAddressed:
+			if packets == nil {
+				_, _ = stream.Write([]byte{1, 0})
+				return
+			}
+			if _, err := stream.Write([]byte{0}); err != nil {
+				return
+			}
+			_ = stream.SetDeadline(time.Time{})
+			packets(ctx, stream, dst.Unwrap(), mode == streamUDPAddressed)
+			return
+		default:
 			return
 		}
 	}

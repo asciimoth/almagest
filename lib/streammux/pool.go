@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
 )
 
-var errLimit = errors.New("TCP mux capacity reached")
+var errLimit = errors.New("mux capacity reached")
 
 type Pool struct {
 	cfg     Config
@@ -144,6 +145,12 @@ func (p *Pool) release(c *carrier) {
 	if _, ok := p.entries[c]; !ok || c.active != 0 {
 		return
 	}
+	select {
+	case <-c.CloseChan():
+		delete(p.entries, c)
+		return
+	default:
+	}
 	var timer *time.Timer
 	timer = time.AfterFunc(p.idle, func() {
 		p.mu.Lock()
@@ -159,18 +166,39 @@ func (p *Pool) release(c *carrier) {
 }
 
 func (p *Pool) Dial(ctx context.Context, dst M.Socksaddr) (net.Conn, error) {
+	stream, _, err := p.open(ctx, dst, streamTCP)
+	return stream, err
+}
+
+// OpenPacket opens a fixed-destination stream or an addressed stream when dst is empty.
+// The returned channel closes when the carrier closes.
+func (p *Pool) OpenPacket(ctx context.Context, dst M.Socksaddr) (net.Conn, <-chan struct{}, error) {
+	if !p.cfg.Sing() {
+		return nil, nil, errors.ErrUnsupported
+	}
+	flags := streamUDP
+	if !dst.IsValid() {
+		flags = streamUDPAddressed
+		// Sing-box uses this address to select the outbound socket. An
+		// unspecified IP lets it open a dual-stack socket without a lookup.
+		dst = M.Socksaddr{Addr: netip.IPv4Unspecified()}
+	}
+	return p.open(ctx, dst, flags)
+}
+
+func (p *Pool) open(ctx context.Context, dst M.Socksaddr, flags streamFlags) (net.Conn, <-chan struct{}, error) {
 	ctx, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()
 	c, err := p.acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	stream, err := c.open(ctx, dst)
+	stream, err := c.open(ctx, dst, flags)
 	if err != nil {
 		p.release(c)
-		return nil, err
+		return nil, nil, err
 	}
-	return &leasedStream{Conn: stream, release: sync.OnceFunc(func() { p.release(c) })}, nil
+	return &leasedStream{Conn: stream, release: sync.OnceFunc(func() { p.release(c) })}, c.CloseChan(), nil
 }
 
 type leasedStream struct {

@@ -573,6 +573,15 @@ for base in 14000 14010 14020 14030 14040 14050 14060 14070 14080; do
  done
 done
 
+for base in 14110 14120 14130; do
+ log "checking shared TCP and UDP mux on $base with sing-box 1.14.4"
+ for direction in 0 1; do
+   port=$((base+2+direction))
+   wait_socks_listener "$port"
+   python3 mux_packets.py "$port" "$((base+4+direction))" "$((base+1-direction))"
+ done
+done
+
 log 'checking sing-box V2Ray QUIC in both roles'
 quic_mapping="$(node_id_by_name 'QUIC route mapping')"
 quic_client="$(node_id_by_name 'Client quic')"

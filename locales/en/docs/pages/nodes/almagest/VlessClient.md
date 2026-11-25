@@ -5,27 +5,32 @@ Connect applications to [Network](@port/left/Network). Connect
 sends the requested destination hostname to the server for resolution. The
 default profile uses VLESS version 0 over raw TCP with encryption `none`.
 
-To share TCP connections, select **TCP mux protocol** on both peers. Select
-`xray` for Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable
-**Sing-box mux padding** to send padded carriers. Use raw transport, empty flow,
-and encryption `none`. The default protocol is `none`. Set the maximum number of
-mux connections (1 to 256, default 4) and streams per connection (1 to 64,
-default 8). An empty carrier closes after one minute. Yamux supports closing the
-write side of a stream while reading the reply. H2mux, smux, and Xray support a
-full stream close. Smux shares a receive buffer across streams. If one stream
-fills the buffer, reads on the other streams can stall. If an Xray reader falls
-behind and fills its receive queue, that stream closes. Other streams can
-continue.
+To share a carrier, select **Mux protocol** on both peers. Select `xray` for
+Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
+padding** to send padded carriers. Use raw transport, empty flow, and encryption
+`none`. The default protocol is `none`. Set the maximum number of mux
+connections (1 to 256, default 4) and streams per connection (1 to 64, default
+8). An empty carrier closes after one minute. Yamux supports closing the write
+side of a stream while reading the reply. H2mux, smux, and Xray support a full
+stream close. Smux shares a receive buffer across streams. If one stream fills
+the buffer, reads on the other streams can stall. If an Xray reader falls behind
+and fills its receive queue, that stream closes. Other streams can continue.
 
-To send datagrams, select **Enable UDP** and choose a **Packet encoding** that
-the server supports. The default encoding, `native`, sends packets to one
-destination per VLESS stream. Select `xudp` for a packet socket that can send to
-several destinations and report the source of each reply. Select `packetaddr`
-for sing-box peers that use addressed packets with IPv4 or IPv6 destinations.
-Supply an IP address without a zone for each destination. A `packetaddr` frame
-can carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The transport
-selects the connection to the server. HTTP/3 and V2Ray QUIC use UDP on **out**.
-Other transports use TCP.
+Select **Enable UDP** to send datagrams. With `h2mux`, `smux`, or `yamux`, UDP
+substreams share the carrier pool and stream limits with TCP. A connected UDP
+socket uses one destination. An unconnected packet socket carries the
+destination of each datagram and the source of each reply. The **Packet
+encoding** setting is inactive with these mux protocols.
+
+For UDP on a separate VLESS stream, choose a **Packet encoding** that the server
+supports. The default encoding, `native`, uses one destination per stream.
+Select `xudp` for several destinations or `packetaddr` for peers that use
+addressed packets with IPv4 or IPv6 destinations. For `packetaddr`, supply an IP
+address without a zone. A `packetaddr` frame can carry up to 65,528 payload
+bytes for IPv4 or 65,516 for IPv6.
+
+The transport selects the connection to the server. HTTP/3 and V2Ray QUIC use
+UDP on **out**. Other transports use TCP.
 
 Select a secret that contains a UUID in the standard 36-character form or a
 custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with

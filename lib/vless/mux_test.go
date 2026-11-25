@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/asciimoth/almagest/lib/streammux"
@@ -43,6 +46,14 @@ func TestTCPMuxConfig(t *testing.T) {
 			changed.mux.Padding = !changed.mux.Padding
 			if next.sameRuntime(changed) == next.mux.Sing() {
 				t.Fatalf("incorrect runtime comparison for %s padding", protocol)
+			}
+			if !server {
+				next.udpEnabled = true
+				changed = next
+				changed.packetEncoding = "packetaddr"
+				if next.sameRuntime(changed) != next.mux.Sing() {
+					t.Fatalf("incorrect runtime comparison for %s packet encoding", protocol)
+				}
 			}
 			if uri, err := (shareProfile{config: next}).export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "muxProtocol") || uri != "" {
 				t.Fatalf("exported %s without its mux settings: %v", protocol, err)
@@ -225,4 +236,155 @@ func TestMuxCarrierRejectsMalformedOpening(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSingMuxUDP(t *testing.T) {
+	for _, protocol := range []string{streammux.H2mux, streammux.Smux, streammux.Yamux} {
+		t.Run(protocol, func(t *testing.T) {
+			proxy := gonnect.NewLoopbackNetwork()
+			t.Cleanup(func() { _ = proxy.Close() })
+			target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+			target6 := targetSocket(t, proxy, "udp6", "[::1]:0")
+			id := uuid.Must(uuid.NewV4())
+			cfg := streammux.Config{Protocol: protocol, Connections: 1, Streams: 2}
+			server := inbound{
+				mux: cfg, muxSlots: make(chan struct{}, 1), proxy: packetProxy{proxy},
+				users: map[uuid.UUID]account{id: {}}, udpEnabled: true,
+			}
+			carriers := make(chan net.Conn, 1)
+			up := dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+				a, b := net.Pipe()
+				select {
+				case carriers <- b:
+				default:
+					_ = a.Close()
+					_ = b.Close()
+					return nil, errors.New("unexpected second carrier")
+				}
+				go server.serve(t.Context(), b, handshakeTimeout)
+				return a, nil
+			}}
+			n := clientNetwork{
+				mux: cfg, credential: id, upstream: &up, udpEnabled: true, packetEncoding: "packetaddr",
+			}
+			if protocol == streammux.H2mux {
+				site := httptest.NewTLSServer(nil)
+				t.Cleanup(site.Close)
+				server.tls = site.TLS
+				n.tls = site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+				n.tls.ServerName = "example.com"
+			}
+			n.pool = streammux.NewPool(cfg, n.openMux)
+			t.Cleanup(n.pool.Close)
+			udp, err := n.PacketDial(t.Context(), "udp4", target.LocalAddr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = udp.Close() })
+			if protocol == streammux.H2mux {
+				// A deadline on the HTTP/2 stream leaves the TLS carrier usable.
+				_ = udp.SetWriteDeadline(time.Now())
+				if _, err := udp.Write([]byte("expired")); !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("expired stream write = %v", err)
+				}
+			}
+			_ = udp.SetDeadline(time.Now().Add(3 * time.Second))
+			send(t, udp, target.LocalAddr(), "fixed")
+			sender := receive(t, target, "fixed")
+			send(t, target, sender, "reply")
+			if source := receive(t, udp, "reply"); source.String() != target.LocalAddr().String() {
+				t.Fatalf("reply source %s, want %s", source, target.LocalAddr())
+			}
+
+			// An addressed association can send to both families and use the
+			// graph resolver for a domain destination.
+			addressed, err := n.ListenPacket(t.Context(), "udp", ":0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = addressed.Close() })
+			_ = addressed.SetDeadline(time.Now().Add(3 * time.Second))
+			_, port, err := net.SplitHostPort(target.LocalAddr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			send(t, addressed, M.ParseSocksaddr(net.JoinHostPort("backend.test", port)), "domain")
+			send(t, addressed, target6.LocalAddr(), "IPv6")
+			sender4 := receive(t, target, "domain")
+			sender6 := receive(t, target6, "IPv6")
+			send(t, target6, sender6, "IPv6 reply")
+			send(t, target, sender4, "IPv4 reply")
+			wantSources := map[string]string{
+				"IPv4 reply": target.LocalAddr().String(),
+				"IPv6 reply": target6.LocalAddr().String(),
+			}
+			for range 2 {
+				var buf [16]byte
+				size, source, err := addressed.ReadFrom(buf[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload := string(buf[:size])
+				if want := wantSources[payload]; source.String() != want {
+					t.Fatalf("reply %q from %s, want %s", payload, source, want)
+				}
+				delete(wantSources, payload)
+			}
+
+			// Carrier loss must release both associations without another read.
+			_ = (<-carriers).Close()
+			for _, socket := range []gonnect.PacketConn{addressed, udp} {
+				select {
+				case <-socket.(*packetSocket).done:
+				case <-time.After(3 * time.Second):
+					t.Fatal("UDP association remained open after carrier loss")
+				}
+			}
+			if count := n.packetCount.Load(); count != 0 {
+				t.Fatalf("carrier loss left %d UDP associations open", count)
+			}
+		})
+	}
+}
+
+func TestSmuxPacketWriteTimeoutReleasesSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raw, peer := net.Pipe()
+		defer peer.Close() //nolint:errcheck
+		cfg := streammux.Config{Protocol: streammux.Smux, Connections: 1, Streams: 1}
+		n := clientNetwork{udpEnabled: true, mux: cfg}
+		n.pool = streammux.NewPool(cfg, func(context.Context) (net.Conn, error) { return raw, nil })
+		defer n.pool.Close()
+
+		// Consume the mux preface, SYN, and IPv4 stream request. Stall the
+		// first datagram after one byte of its smux header reaches the peer.
+		go func() {
+			const preface = 2
+			const smuxHeader = 8
+			const request = 2 + 1 + 4 + 2 // flags and SOCKS address
+			_, _ = io.CopyN(io.Discard, peer, preface+2*smuxHeader+request+1)
+			time.Sleep(2 * time.Second)
+			_, _ = io.Copy(io.Discard, peer)
+		}()
+		socket, err := n.PacketDial(t.Context(), "udp", "127.0.0.1:53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer socket.Close() //nolint:errcheck
+		deadline := time.Now().Add(time.Second)
+		_ = socket.SetWriteDeadline(deadline)
+		if size, err := socket.Write(make([]byte, maxDatagram)); size != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("stalled datagram write = %d, %v", size, err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("write deadline waited for smux FIN")
+		}
+		if _, err := socket.Write([]byte("retry")); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("retry after partial frame: %v", err)
+		}
+		<-socket.(*packetSocket).done
+		if n.packetCount.Load() != 0 {
+			t.Fatal("timed-out smux datagram retained its association")
+		}
+	})
 }

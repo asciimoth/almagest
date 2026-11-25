@@ -329,7 +329,7 @@ func (n *settings) block() formular.Block {
 	items = append(items, n.streamFields()...)
 	muxOff := formular.ReadonlyWhen(formular.FieldEquals("muxProtocol", "none"))
 	items = append(items,
-		formular.TextField("muxProtocol", "TCP mux protocol", c.mux.Protocol, formular.AllowedValues("none", "xray", "yamux", "smux", "h2mux")),
+		formular.TextField("muxProtocol", "Mux protocol", c.mux.Protocol, formular.AllowedValues("none", "xray", "yamux", "smux", "h2mux")),
 		formular.IntField("muxMaxConnections", "Maximum mux connections", c.mux.Connections, muxOff),
 		formular.CheckboxField("muxPadding", "Sing-box mux padding", c.mux.Padding, formular.ReadonlyWhen(formular.AnyStateConditions(
 			formular.FieldEquals("muxProtocol", "none"), formular.FieldEquals("muxProtocol", "xray")))),
@@ -338,7 +338,9 @@ func (n *settings) block() formular.Block {
 	items = append(items, formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled))
 	if !c.server {
 		items = append(items, formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding,
-			formular.AllowedValues("native", "xudp", "packetaddr"), formular.ReadonlyWhen(formular.FieldEquals("udpEnabled", false))))
+			formular.AllowedValues("native", "xudp", "packetaddr"), formular.ReadonlyWhen(formular.AnyStateConditions(
+				formular.FieldEquals("udpEnabled", false), formular.FieldEquals("muxProtocol", "h2mux"),
+				formular.FieldEquals("muxProtocol", "smux"), formular.FieldEquals("muxProtocol", "yamux")))))
 	}
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
 	toggle.Help = "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need the TLS connection require built-in TLS."

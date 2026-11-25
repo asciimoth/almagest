@@ -5,19 +5,19 @@ Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
 node publishes its bound address after the listener opens. By default, it
 accepts VLESS version 0 TCP connections with decryption `none`.
 
-To share TCP connections, select **TCP mux protocol** on both peers. Select
-`xray` for Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable
-**Sing-box mux padding** to require padded carriers. With padding off, the
-server accepts both padded and unpadded carriers. Use raw transport, empty flow,
-and encryption `none`. The default protocol is `none`. Set the maximum number of
-mux connections (1 to 256, default 4) and streams per connection (1 to 64,
-default 8). An empty carrier closes after one minute. Yamux supports closing the
-write side of a stream while reading the reply. H2mux, smux, and Xray support a
-full stream close. Smux shares a receive buffer across streams. If one stream
-fills the buffer, reads on the other streams can stall. If an Xray reader falls
-behind and fills its receive queue, that stream closes. Other streams can
-continue. After a clean Xray stream close, the server gives the destination up
-to five seconds to accept pending data.
+To share a carrier, select **Mux protocol** on both peers. Select `xray` for
+Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
+padding** to require padded carriers. With padding off, the server accepts both
+padded and unpadded carriers. Use raw transport, empty flow, and encryption
+`none`. The default protocol is `none`. Set the maximum number of mux
+connections (1 to 256, default 4) and streams per connection (1 to 64, default
+8). An empty carrier closes after one minute. Yamux supports closing the write
+side of a stream while reading the reply. H2mux, smux, and Xray support a full
+stream close. Smux shares a receive buffer across streams. If one stream fills
+the buffer, reads on the other streams can stall. If an Xray reader falls behind
+and fills its receive queue, that stream closes. Other streams can continue.
+After a clean Xray stream close, the server gives the destination up to five
+seconds to accept pending data.
 
 To accept datagrams, select **Enable UDP**. The server reads the encoding from
 each authenticated request. One listener accepts `native` for one destination
@@ -32,6 +32,11 @@ Other transports use TCP. The server uses **proxy** for UDP traffic to
 destinations and for destination lookups. The server closes idle packet
 associations after one minute. It accepts up to 256 carrier connections, with up
 to 16 XUDP associations per carrier.
+
+With `h2mux`, `smux`, or `yamux`, **Enable UDP** also accepts UDP substreams.
+Each substream counts against the same stream limit as TCP. Fixed-destination
+substreams use the address in the request. Addressed substreams carry a
+destination per datagram and the source address and port on each reply.
 
 The server ignores **Packet encoding** in older server profiles and removes it
 when it saves the profile.

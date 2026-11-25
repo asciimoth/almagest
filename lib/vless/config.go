@@ -63,7 +63,7 @@ func (c config) sameRuntime(next config) bool {
 		(c.mux.Sing() && c.mux.Padding != next.mux.Padding) {
 		return false
 	}
-	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && c.packetEncoding != next.packetEncoding) {
+	if c.udpEnabled != next.udpEnabled || (c.udpEnabled && !c.mux.Sing() && c.packetEncoding != next.packetEncoding) {
 		return false
 	}
 	if c.effectiveDownloadAddress() != next.effectiveDownloadAddress() {

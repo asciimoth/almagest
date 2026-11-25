@@ -765,7 +765,7 @@ func TestV2RayQUICProfile(t *testing.T) {
 			{map[string]any{"udpEnabled": true}, "V2Ray QUIC requires"},
 			{map[string]any{"security": "reality"}, "V2Ray QUIC requires"},
 			{encryption, "V2Ray QUIC requires"},
-			{map[string]any{"muxProtocol": "yamux"}, "TCP mux requires raw"},
+			{map[string]any{"muxProtocol": "yamux"}, "mux requires raw"},
 			{reverse, "reverse requires raw"},
 			{flow, "unsupported VLESS flow"},
 		} {

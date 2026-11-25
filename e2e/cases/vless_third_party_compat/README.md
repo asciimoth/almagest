@@ -243,10 +243,11 @@ when the server offers tickets.
 The Go ticket lifecycle test checks which connections used a full handshake,
 resumed with a ticket, or failed because the server discarded the ticket.
 
-## TCP multiplexing
+## Forward multiplexing
 
-Each fixture runs Almagest as both client and server with raw TCP, empty flow,
-encryption `none`, one mux connection, and eight streams per connection.
+Each TCP-only fixture runs Almagest as both client and server with raw TCP,
+empty flow, encryption `none`, one mux connection, and eight streams per
+connection.
 
 | Fixtures                                                   | Peer            | Peer outbound settings                                                             |
 | ---------------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------- |
@@ -260,6 +261,14 @@ rejects an unpadded client when it requires padding. In each successful fixture,
 the client sends data to two TCP listeners at the same time. The probe counts
 established connections to the VLESS listener and checks the replies in reverse
 order.
+
+The UDP mux fixtures use sing-box 1.14.4 in both roles with h2mux, smux, and
+yamux. Each Almagest endpoint uses one carrier with two stream slots. The probe
+keeps a TCP stream open while one UDP association sends to two destinations. It
+checks that the streams share a carrier and that the UDP replies carry the
+correct source addresses. It closes the association, checks that the UDP socket
+closed, and sends more TCP data. It then reuses the freed slot for a new UDP
+association, drops the carrier, and checks that both relays close.
 
 ## Fallback routing
 

@@ -80,7 +80,7 @@ func (c config) validateProfile() error {
 		return errors.New("V2Ray QUIC requires built-in TLS, TCP destinations and encryption none")
 	}
 	if c.mux.Enabled() && (!c.stream.Raw() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
-		return errors.New("TCP mux requires raw transport with ordinary TLS or external TLS")
+		return errors.New("mux requires raw transport with ordinary TLS or external TLS")
 	}
 	if err := c.configuredStream().Validate(); err != nil {
 		return err
@@ -168,7 +168,7 @@ func (c config) validateProfile() error {
 			return nil
 		}
 		if c.mux.Enabled() {
-			return errors.New("TCP mux requires empty flow")
+			return errors.New("mux requires empty flow")
 		}
 		if !usesVision(flow) || !visionCarrier || c.server && flow == visionUDP443 {
 			return errors.New("unsupported VLESS flow for this endpoint or TLS mode")

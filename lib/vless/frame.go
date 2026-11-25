@@ -56,7 +56,7 @@ func parseDestination(network, address string) (M.Socksaddr, error) {
 	return dst.Unwrap(), nil
 }
 
-// Keep the IPv6 zone until validation. Neither addressed encoding can carry it.
+// Keep the IPv6 zone until validation. The wire formats cannot carry it.
 func packetDestination(network string, addr net.Addr) (M.Socksaddr, error) {
 	if udp, ok := addr.(*net.UDPAddr); ok {
 		if udp == nil || udp.Port <= 0 || udp.Port > 65535 || udp.Zone != "" {
@@ -87,11 +87,52 @@ func peekFull(r *bufio.Reader, n int) ([]byte, error) {
 	return b, err
 }
 
+// A sing-box addressed datagram starts with a SOCKS address before its length.
+const singPacketEncoding = "sing-mux"
+
+func peekSingAddress(r *bufio.Reader) (M.Socksaddr, int, error) {
+	header, err := peekFull(r, 1)
+	if err != nil {
+		return M.Socksaddr{}, 0, err
+	}
+	var size int
+	switch header[0] {
+	case 1: // IPv4
+		size = 1 + 4 + 2
+	case 4: // IPv6
+		size = 1 + 16 + 2
+	case 3: // Domain
+		header, err = peekFull(r, 2)
+		if err != nil {
+			return M.Socksaddr{}, 0, err
+		}
+		size = 2 + int(header[1]) + 2
+	default:
+		return M.Socksaddr{}, 0, errPacketFrame
+	}
+	header, err = peekFull(r, size)
+	if err != nil {
+		return M.Socksaddr{}, 0, err
+	}
+	dst, err := M.SocksaddrSerializer.ReadAddrPort(bytes.NewReader(header))
+	if err != nil || !validDestination(dst) {
+		return M.Socksaddr{}, 0, errPacketFrame
+	}
+	return dst.Unwrap(), size, nil
+}
+
 // Peek before consuming any bytes so a read deadline can interrupt a partial
 // frame. The payload remains valid until the next read from r.
 func readFrame(r *bufio.Reader, encoding string) (packetFrame, error) {
 	var f packetFrame
 	offset := 0
+	if encoding == singPacketEncoding {
+		var err error
+		f.destination, offset, err = peekSingAddress(r)
+		if err != nil {
+			return f, err
+		}
+	}
 	if encoding == "xudp" {
 		prefix, err := peekFull(r, 2)
 		if err != nil {
@@ -170,6 +211,14 @@ func writeFrame(w io.Writer, encoding string, f packetFrame) (int64, error) {
 		frame.WriteByte(vmess.OptionData)
 		frame.WriteByte(vmess.NetworkUDP)
 		if err := vmess.AddressSerializer.WriteAddrPort(&frame, f.destination); err != nil {
+			return 0, err
+		}
+	}
+	if encoding == singPacketEncoding {
+		if !validDestination(f.destination) {
+			return 0, errPacketFrame
+		}
+		if err := M.SocksaddrSerializer.WriteAddrPort(&frame, f.destination); err != nil {
 			return 0, err
 		}
 	}

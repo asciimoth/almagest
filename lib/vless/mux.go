@@ -99,5 +99,17 @@ func (s inbound) serveMux(ctx context.Context, conn net.Conn) {
 	default:
 		return
 	}
-	s.mux.Serve(ctx, &muxResponse{Conn: conn}, s.proxy.Dial)
+	var packets streammux.PacketRelayFunc
+	if s.udpEnabled && s.mux.Sing() {
+		packets = s.serveMuxPackets
+	}
+	s.mux.ServePackets(ctx, &muxResponse{Conn: conn}, s.proxy.Dial, packets)
+}
+
+func (s inbound) serveMuxPackets(ctx context.Context, stream net.Conn, dst M.Socksaddr, addressed bool) {
+	encoding := "native"
+	if addressed {
+		encoding = singPacketEncoding
+	}
+	s.servePackets(ctx, nil, stream, encoding, dst)
 }

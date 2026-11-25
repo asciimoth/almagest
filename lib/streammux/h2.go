@@ -13,7 +13,7 @@ import (
 )
 
 type h2Session struct {
-	conn      net.Conn
+	net.Conn
 	client    *http.ClientConn
 	incoming  chan net.Conn
 	done      chan struct{}
@@ -21,7 +21,7 @@ type h2Session struct {
 }
 
 func newH2Session(conn net.Conn, server bool, limit int) (session, error) {
-	s := &h2Session{conn: conn, incoming: make(chan net.Conn), done: make(chan struct{})}
+	s := &h2Session{Conn: conn, incoming: make(chan net.Conn), done: make(chan struct{})}
 	if server {
 		cfg := &http.Server{Handler: s, HTTP2: &http.HTTP2Config{MaxConcurrentStreams: limit}}
 		go func() {
@@ -32,7 +32,7 @@ func newH2Session(conn net.Conn, server bool, limit int) (session, error) {
 	} else {
 		protocols := new(http.Protocols)
 		protocols.SetUnencryptedHTTP2(true)
-		transport := &http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
+		transport := &http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return s, nil }}
 		c, err := transport.NewClientConn(context.Background(), "http", "localhost:80")
 		if err != nil {
 			return nil, err
@@ -43,7 +43,7 @@ func newH2Session(conn net.Conn, server bool, limit int) (session, error) {
 }
 
 func (s *h2Session) Close() error {
-	s.closeOnce.Do(func() { close(s.done); _ = s.conn.Close() })
+	s.closeOnce.Do(func() { close(s.done); _ = s.Conn.Close() })
 	return nil
 }
 
@@ -77,7 +77,7 @@ type h2Stream struct {
 
 func (c *h2Stream) Close() error { c.cancel(); return c.Conn.Close() }
 
-func (s *h2Session) open(ctx context.Context, dst M.Socksaddr) (net.Conn, error) {
+func (s *h2Session) open(ctx context.Context, dst M.Socksaddr, flags streamFlags) (net.Conn, error) {
 	lifetime, cancel := context.WithCancel(context.Background())
 	app, body := net.Pipe()
 	stream := &h2Stream{app, cancel}
@@ -93,7 +93,7 @@ func (s *h2Session) open(ctx context.Context, dst M.Socksaddr) (net.Conn, error)
 			_, _ = io.Copy(body, resp.Body)
 		}
 	}()
-	return openSing(ctx, dst, stream, stream.Close)
+	return openSing(ctx, dst, flags, stream, stream.Close)
 }
 
 // The request context reports a peer reset even while the relay is blocked

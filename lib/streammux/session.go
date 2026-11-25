@@ -1,9 +1,10 @@
-// Package streammux carries independent TCP connections over a shared stream.
+// Package streammux carries independent streams over a shared stream.
 package streammux
 
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -46,8 +47,16 @@ func (c Config) Validate() error {
 	return nil
 }
 
+type streamFlags uint16
+
+const (
+	streamTCP          streamFlags = 0
+	streamUDP          streamFlags = 1
+	streamUDPAddressed streamFlags = 3
+)
+
 type session interface {
-	open(context.Context, M.Socksaddr) (net.Conn, error)
+	open(context.Context, M.Socksaddr, streamFlags) (net.Conn, error)
 	accept() (net.Conn, M.Socksaddr, error)
 	Close() error
 	IsClosed() bool
@@ -97,18 +106,18 @@ func (s *singSession) accept() (net.Conn, M.Socksaddr, error) {
 	return c, M.Socksaddr{}, err
 }
 
-func (s *singSession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, error) {
+func (s *singSession) open(ctx context.Context, dst M.Socksaddr, flags streamFlags) (net.Conn, error) {
 	c, err := s.OpenStream(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return openSing(ctx, dst, c, c.Reset)
+	return openSing(ctx, dst, flags, c, c.Reset)
 }
 
-func openSing(ctx context.Context, dst M.Socksaddr, c net.Conn, reset func() error) (net.Conn, error) {
+func openSing(ctx context.Context, dst M.Socksaddr, flags streamFlags, c net.Conn, reset func() error) (net.Conn, error) {
 	stop := context.AfterFunc(ctx, func() { _ = reset() })
 	var header bytes.Buffer
-	header.Write([]byte{0, 0}) // TCP flags
+	header.Write(binary.BigEndian.AppendUint16(nil, uint16(flags)))
 	err := M.SocksaddrSerializer.WriteAddrPort(&header, dst)
 	if err == nil {
 		_, err = c.Write(header.Bytes())

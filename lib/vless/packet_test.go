@@ -679,7 +679,7 @@ func TestPacketReadAfterPartialDatagramDeadline(t *testing.T) {
 }
 
 func TestPacketFrameEOF(t *testing.T) {
-	for _, encoding := range []string{"native", "xudp", "packetaddr"} {
+	for _, encoding := range []string{"native", "xudp", "packetaddr", singPacketEncoding} {
 		t.Run(encoding, func(t *testing.T) {
 			var frame bytes.Buffer
 			if _, err := writeFrame(&frame, encoding, packetFrame{
@@ -699,6 +699,35 @@ func TestPacketFrameEOF(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSingMuxPacketFrameAfterAddressDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer client.Close() //nolint:errcheck
+		defer peer.Close()   //nolint:errcheck
+		want := packetFrame{
+			destination: M.ParseSocksaddr("backend.test:53"),
+			payload:     bytes.Repeat([]byte{0x5a}, maxDatagram),
+		}
+		var frame bytes.Buffer
+		if _, err := writeFrame(&frame, singPacketEncoding, want); err != nil {
+			t.Fatal(err)
+		}
+		const split = 3 // Address type, name length, and the first name byte.
+		go func() { _, _ = peer.Write(frame.Bytes()[:split]) }()
+		reader := packetReader(client)
+		_ = client.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := readFrame(reader, singPacketEncoding); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("partial address: %v", err)
+		}
+		_ = client.SetReadDeadline(time.Now().Add(time.Second))
+		go func() { _, _ = peer.Write(frame.Bytes()[split:]) }()
+		got, err := readFrame(reader, singPacketEncoding)
+		if err != nil || got.destination != want.destination || !bytes.Equal(got.payload, want.payload) {
+			t.Fatalf("retried frame: destination %v, payload length %d, error %v", got.destination, len(got.payload), err)
+		}
+	})
 }
 
 func TestClosedPacketSocketDiscardsBufferedReplies(t *testing.T) {

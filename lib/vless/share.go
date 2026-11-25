@@ -436,7 +436,7 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 		return "", errors.New("reverseEnabled: reverse bridge settings cannot be represented")
 	}
 	if p.mux.Enabled() {
-		return "", errors.New("muxProtocol: TCP mux settings cannot be represented")
+		return "", errors.New("muxProtocol: mux settings cannot be represented")
 	}
 	if p.udpEnabled {
 		return "", errors.New("udpEnabled: packet settings cannot be represented")

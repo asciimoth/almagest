@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"sync"
 	"time"
 
 	mux "github.com/sagernet/sing-mux"
@@ -120,6 +121,30 @@ type smuxSession struct {
 	opening chan struct{}
 }
 
+// Smux reports transport errors through its I/O calls. Close the session
+// on a transport error so idle UDP substreams can also observe carrier loss.
+type smuxCarrier struct {
+	net.Conn
+	failed chan struct{}
+	fail   sync.Once
+}
+
+func (c *smuxCarrier) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.fail.Do(func() { close(c.failed) })
+	}
+	return n, err
+}
+
+func (c *smuxCarrier) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		c.fail.Do(func() { close(c.failed) })
+	}
+	return n, err
+}
+
 func newSmuxSession(conn net.Conn, server bool) (session, error) {
 	cfg := smux.DefaultConfig()
 	cfg.KeepAliveDisabled = true
@@ -127,14 +152,30 @@ func newSmuxSession(conn net.Conn, server bool) (session, error) {
 	if server {
 		start = smux.Server
 	}
-	s, err := start(conn, cfg)
+	carrier := &smuxCarrier{Conn: conn, failed: make(chan struct{})}
+	s, err := start(carrier, cfg)
 	if err != nil {
 		return nil, err
+	}
+	go func() {
+		select {
+		case <-carrier.failed:
+			_ = s.Close()
+		case <-s.CloseChan():
+		}
+	}()
+	if !server {
+		// AcceptStream also reports protocol errors that do not cause an
+		// underlying I/O error. Only the client can open streams.
+		go func() {
+			_, _ = s.AcceptStream()
+			_ = s.Close()
+		}()
 	}
 	return &smuxSession{s, make(chan struct{}, 1)}, nil
 }
 
-func (s *smuxSession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, error) {
+func (s *smuxSession) open(ctx context.Context, dst M.Socksaddr, flags streamFlags) (net.Conn, error) {
 	// OpenStream uses a fixed control-frame timeout. Allow callers to cancel
 	// sooner and bound the number of pending opens on a stalled carrier.
 	select {
@@ -154,7 +195,7 @@ func (s *smuxSession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, erro
 		if err == nil {
 			// A blocked smux write only checks the deadline set before it starts.
 			_ = c.SetWriteDeadline(time.Now().Add(setupTimeout))
-			stream, err = openSing(ctx, dst, c, c.Close)
+			stream, err = openSing(ctx, dst, flags, c, c.Close)
 			_ = c.SetWriteDeadline(time.Time{})
 		}
 		select {

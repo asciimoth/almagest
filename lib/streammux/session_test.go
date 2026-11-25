@@ -73,6 +73,11 @@ func TestMuxStreamLifecycle(t *testing.T) {
 			if _, err := pool.Dial(t.Context(), M.ParseSocksaddr("full.test:1")); !errors.Is(err, errLimit) {
 				t.Fatalf("capacity: %v", err)
 			}
+			if cfg.Sing() {
+				if _, _, err := pool.OpenPacket(t.Context(), M.Socksaddr{}); !errors.Is(err, errLimit) {
+					t.Fatalf("UDP bypassed the shared stream limit: %v", err)
+				}
+			}
 			if dials.Load() != 1 {
 				t.Fatal("streams used separate carriers")
 			}
@@ -99,6 +104,19 @@ func TestMuxStreamLifecycle(t *testing.T) {
 				}
 			case <-time.After(time.Second):
 				t.Fatal("blocked writer survived close")
+			}
+			if cfg.Sing() {
+				_ = first.Close()
+				udp, _, err := pool.OpenPacket(t.Context(), M.Socksaddr{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer udp.Close() //nolint:errcheck
+				_ = udp.SetReadDeadline(time.Now().Add(time.Second))
+				if _, err := udp.Read(buf); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("UDP was not rejected by the TCP-only server: %v", err)
+				}
+				_ = udp.Close()
 			}
 			go func() { _, _ = second.Write([]byte("still open")) }()
 			if _, err := io.ReadFull(b, buf[:10]); err != nil || string(buf[:10]) != "still open" {
@@ -535,11 +553,11 @@ func TestReverseControlDrain(t *testing.T) {
 			return service, nil
 		}, nil)
 	}()
-	stream, err := portal.open(t.Context(), M.ParseSocksaddr("app.test:80"))
+	stream, err := portal.open(t.Context(), M.ParseSocksaddr("app.test:80"), streamTCP)
 	if err != nil {
 		t.Fatal(err)
 	}
-	control, err := portal.open(t.Context(), reverseControl)
+	control, err := portal.open(t.Context(), reverseControl, streamTCP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +633,7 @@ func TestReverseBridgeHeartbeatTimeout(t *testing.T) {
 			defer close(done)
 			ServeReverseBridge(t.Context(), b, nil, nil)
 		}()
-		control, err := portal.open(t.Context(), reverseControl)
+		control, err := portal.open(t.Context(), reverseControl, streamTCP)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -669,7 +687,7 @@ func TestSmuxCancelBlockedOpen(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				result := make(chan error, 1)
 				go func() {
-					_, err := s.open(ctx, M.ParseSocksaddr("one.example:80"))
+					_, err := s.open(ctx, M.ParseSocksaddr("one.example:80"), streamTCP)
 					result <- err
 				}()
 				if stage == "destination" {
@@ -692,6 +710,28 @@ func TestSmuxCancelBlockedOpen(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSmuxClosesCarrierOnProtocolError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer peer.Close() //nolint:errcheck
+		s, err := newSmuxSession(client, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close() //nolint:errcheck
+		// An unsupported version stops the smux reader before another I/O call.
+		if _, err := peer.Write([]byte{0xff, 0, 0, 0, 0, 0, 0, 0}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case <-s.CloseChan():
+		default:
+			t.Fatal("protocol error did not close the carrier")
+		}
+	})
 }
 
 func TestSingMuxPaddingPreface(t *testing.T) {

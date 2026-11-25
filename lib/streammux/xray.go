@@ -199,7 +199,7 @@ func (s *xraySession) upload(ctx context.Context, st *xrayStream, opened chan<- 
 	_ = s.send(context.Background(), st.id, vmess.StatusEnd, flags, M.Socksaddr{}, nil)
 }
 
-func (s *xraySession) open(ctx context.Context, dst M.Socksaddr) (net.Conn, error) {
+func (s *xraySession) open(ctx context.Context, dst M.Socksaddr, _ streamFlags) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -779,6 +779,27 @@ new_sing["inbounds"].append({"type": "socks", "tag": "packetaddr", "listen": "12
 new_sing["outbounds"].append({"type": "vless", "tag": "packetaddr", "server": "127.0.0.1", "server_port": 20301,
                              "uuid": identity, "packet_encoding": "packetaddr"})
 new_sing["route"]["rules"].append({"inbound": "packetaddr", "action": "route", "outbound": "packetaddr"})
+# The probe forwards each mux carrier through a socket it can close on demand.
+for protocol, base in (("h2mux", 14110), ("smux", 14120), ("yamux", 14130)):
+    client, server = f"Client UDP mux {protocol}", f"Server UDP mux {protocol}"
+    allowed.extend((client, server))
+    settings = dict(tlsEnabled=False, udpEnabled=True, muxProtocol=protocol, muxMaxConnections=1, muxMaxStreams=2)
+    node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+4}",
+         uuidSecret="peer", **settings)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+         address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
+    node("SOCKS " + client, "LocalProxy", [f"proxy -> [{client}] Network"], socksHost="127.0.0.1",
+         socksPort=base+2, wsHost="", wsPort=0, commands={"cmdUDPAssoc": True})
+    new_sing["inbounds"].extend([
+        {"type": "vless", "tag": server, "listen": "127.0.0.1", "listen_port": base+1,
+         "users": [{"uuid": identity}], "multiplex": {"enabled": True}},
+        {"type": "socks", "tag": client, "listen": "127.0.0.1", "listen_port": base+3},
+    ])
+    new_sing["outbounds"].append({
+        "type": "vless", "tag": client, "server": "127.0.0.1", "server_port": base+5, "uuid": identity,
+        "multiplex": {"enabled": True, "protocol": protocol, "max_connections": 1},
+    })
+    new_sing["route"]["rules"].append({"inbound": client, "action": "route", "outbound": client})
 Path("sing-routing.json").write_text(json.dumps(new_sing))
 Path("v2fly-packetaddr.json").write_text(json.dumps({
     "log": {"loglevel": "info"},
