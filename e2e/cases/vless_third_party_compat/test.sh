@@ -508,6 +508,9 @@ PYTHON
    stop_udp_capture
  done
 done
+log 'checking Xray XUDP association recovery across carriers'
+wait_node_label "$(node_id_by_name 'Server XUDP recovery')" '127.0.0.1:20310' || fail 'XUDP recovery listener unavailable'
+python3 xudp_recovery.py
 mapfile -t packet_cases < packet-cases
 for packet_case in "${packet_cases[@]}"; do
  read -r mode base <<< "$packet_case"

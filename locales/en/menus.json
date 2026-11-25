@@ -2090,7 +2090,7 @@
           },
           "udpEnabled": {
             "label": "Enable UDP",
-            "help": "Accept native UDP, XUDP, and packetaddr. Vision users use XUDP."
+            "help": "Accept native UDP, XUDP, and packetaddr. Vision users use XUDP. XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
           },
           "tlsEnabled": {
             "label": "Built-in TLS",

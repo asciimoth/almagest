@@ -3,8 +3,8 @@ import hashlib
 import socket
 import struct
 import sys
-from pathlib import Path
 from contextlib import ExitStack
+from pathlib import Path
 
 
 def read(sock, size):

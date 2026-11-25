@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/asciimoth/almagest/lib/streammux"
+	"github.com/gofrs/uuid/v5"
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
@@ -111,5 +112,5 @@ func (s inbound) serveMuxPackets(ctx context.Context, stream net.Conn, dst M.Soc
 	if addressed {
 		encoding = singPacketEncoding
 	}
-	s.servePackets(ctx, nil, stream, encoding, dst)
+	s.servePackets(ctx, nil, stream, encoding, dst, uuid.Nil)
 }

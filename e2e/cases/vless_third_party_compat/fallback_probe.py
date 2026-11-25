@@ -9,7 +9,6 @@ import threading
 from pathlib import Path
 from uuid import UUID, uuid4
 
-
 fallback_open = threading.Event()
 
 

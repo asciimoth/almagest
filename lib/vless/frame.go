@@ -22,6 +22,7 @@ const maxMuxHeader = 4 + 1 + 1 + 2 + 1 + 255 + 8
 
 type packetFrame struct {
 	id          uint16
+	globalID    [8]byte
 	status      byte
 	failed      bool
 	destination M.Socksaddr
@@ -154,11 +155,15 @@ func readFrame(r *bufio.Reader, encoding string) (packetFrame, error) {
 			if header[6] != vmess.NetworkUDP {
 				return f, errPacketFrame
 			}
-			f.destination, err = vmess.AddressSerializer.ReadAddrPort(bytes.NewReader(header[7:]))
+			address := bytes.NewReader(header[7:])
+			f.destination, err = vmess.AddressSerializer.ReadAddrPort(address)
 			if err != nil || !validDestination(f.destination) {
 				return f, errPacketFrame
 			}
 			f.destination = f.destination.Unwrap()
+			if f.status == vmess.StatusNew && flags&vmess.OptionData != 0 && address.Len() >= len(f.globalID) {
+				_, _ = address.Read(f.globalID[:])
+			}
 		}
 		f.failed = flags&vmess.OptionError != 0
 		if f.failed && f.status != vmess.StatusEnd {
@@ -204,6 +209,10 @@ func writeFrame(w io.Writer, encoding string, f packetFrame) (int64, error) {
 	var frame bytes.Buffer
 	if encoding == "xudp" {
 		size := 5 + vmess.AddressSerializer.AddrPortLen(f.destination)
+		hasGlobalID := f.status == vmess.StatusNew && f.globalID != [8]byte{}
+		if hasGlobalID {
+			size += len(f.globalID)
+		}
 		frame.Grow(2 + size + 2 + len(f.payload))
 		frame.Write(binary.BigEndian.AppendUint16(nil, uint16(size)))
 		frame.Write(binary.BigEndian.AppendUint16(nil, f.id))
@@ -212,6 +221,9 @@ func writeFrame(w io.Writer, encoding string, f packetFrame) (int64, error) {
 		frame.WriteByte(vmess.NetworkUDP)
 		if err := vmess.AddressSerializer.WriteAddrPort(&frame, f.destination); err != nil {
 			return 0, err
+		}
+		if hasGlobalID {
+			frame.Write(f.globalID[:])
 		}
 	}
 	if encoding == singPacketEncoding {

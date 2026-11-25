@@ -33,6 +33,14 @@ destinations and for destination lookups. The server closes idle packet
 associations after one minute. It accepts up to 256 carrier connections, with up
 to 16 XUDP associations per carrier.
 
+For clients that send a nonzero XUDP global ID, the server can retain the UDP
+socket after a normal XUDP session end or carrier closure. Reconnect within one
+minute with the same ID and authenticated user on the same listener route to
+keep the source port. A second carrier cannot use an ID while the original
+session is active. Each listener supports up to 256 recoverable associations,
+including those with an active carrier. Stopping the listener or replacing its
+route closes these sockets.
+
 With `h2mux`, `smux`, or `yamux`, **Enable UDP** also accepts UDP substreams.
 Each substream counts against the same stream limit as TCP. Fixed-destination
 substreams use the address in the request. Addressed substreams carry a

@@ -1007,10 +1007,11 @@ func TestPacketDestinationValidatesUDPAddrBeforeConversion(t *testing.T) {
 	defer peer.Close() //nolint:errcheck
 	idle := time.AfterFunc(packetIdleTimeout, cancel)
 	defer idle.Stop()
-	relay := packetRelay{encoding: "packetaddr", stream: stream, cancel: cancel, idle: idle}
+	relay := packetRelay{encoding: "packetaddr", stream: stream, ctx: ctx, cancel: cancel, idle: idle}
+	b := newPacketAssociation(ctx, &relay, packetFrame{}, nil)
 	go func() {
 		defer stream.Close() //nolint:errcheck
-		relay.readReplies(&packetAssociation{ctx: ctx, cancel: cancel, idle: idle}, sources)
+		b.association.readReplies(sources)
 	}()
 	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
 	// A lost zone or truncated port would make one of the first two replies
@@ -1055,11 +1056,11 @@ func TestPacketAddrDropsFirstOversizeReplyWithoutWriting(t *testing.T) {
 		stream, peer := net.Pipe()
 		defer stream.Close() //nolint:errcheck
 		defer peer.Close()   //nolint:errcheck
-		relay := packetRelay{stream: stream, headerWriter: stream, encoding: "packetaddr"}
+		relay := packetRelay{stream: stream, headerWriter: stream, encoding: "packetaddr", ctx: t.Context()}
 		// The client has not started reading. Dropping a datagram must not
 		// block on the initial VLESS response or hit its write deadline.
 		f := packetFrame{destination: M.ParseSocksaddr("[::1]:53"), payload: make([]byte, maxDatagram-19+1)}
-		if err := relay.reply(f); !errors.Is(err, errPacketFrame) {
+		if err := relay.reply(f, nil); !errors.Is(err, errPacketFrame) {
 			t.Fatalf("oversize first reply: %v", err)
 		}
 	})

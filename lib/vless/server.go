@@ -422,6 +422,10 @@ const maxSessions = 256
 
 func (s inbound) listen(ctx context.Context, network gonnect.Network, address string, ready func(string)) error {
 	ctx, cancel := context.WithCancel(ctx)
+	if s.udpEnabled {
+		s.xudp = newXUDPAssociations(ctx)
+		defer s.xudp.close()
+	}
 	var workers sync.WaitGroup
 	defer func() {
 		cancel()

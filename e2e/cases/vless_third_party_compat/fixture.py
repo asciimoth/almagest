@@ -775,6 +775,23 @@ routing_out.append({"tag": "select-udp", "protocol": "vless", "settings": {
     "address": "127.0.0.1", "port": 20301, "id": identity, "encryption": "none"}})
 routing_rules.append({"type": "field", "inboundTag": udp_selection_sources, "outboundTag": "select-udp"})
 
+recovery_server = "Server XUDP recovery"
+allowed.append(recovery_server)
+node(recovery_server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+     address="127.0.0.1:20310", tlsEnabled=False, udpEnabled=True,
+     users=[{"id": "peer", "uuidSecret": "peer"}])
+# SOCKS supplies the packet destination that makes Xray emit a global ID.
+# Two listeners give Xray independent carriers for one client source.
+recovery_sources = []
+for port in (20312, 20313):
+    tag = f"recover-udp-{port}"
+    recovery_sources.append(tag)
+    routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": port, "protocol": "socks",
+                       "settings": {"auth": "noauth", "udp": True}})
+routing_out.append({"tag": "recover-udp", "protocol": "vless", "settings": {
+    "address": "127.0.0.1", "port": 20311, "id": identity, "encryption": "none"}})
+routing_rules.append({"type": "field", "inboundTag": recovery_sources, "outboundTag": "recover-udp"})
+
 new_sing["inbounds"].append({"type": "socks", "tag": "packetaddr", "listen": "127.0.0.1", "listen_port": 20305})
 new_sing["outbounds"].append({"type": "vless", "tag": "packetaddr", "server": "127.0.0.1", "server_port": 20301,
                              "uuid": identity, "packet_encoding": "packetaddr"})
@@ -783,7 +800,10 @@ new_sing["route"]["rules"].append({"inbound": "packetaddr", "action": "route", "
 for protocol, base in (("h2mux", 14110), ("smux", 14120), ("yamux", 14130)):
     client, server = f"Client UDP mux {protocol}", f"Server UDP mux {protocol}"
     allowed.extend((client, server))
-    settings = dict(tlsEnabled=False, udpEnabled=True, muxProtocol=protocol, muxMaxConnections=1, muxMaxStreams=2)
+    settings = {
+        "tlsEnabled": False, "udpEnabled": True, "muxProtocol": protocol,
+        "muxMaxConnections": 1, "muxMaxStreams": 2,
+    }
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+4}",
          uuidSecret="peer", **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],

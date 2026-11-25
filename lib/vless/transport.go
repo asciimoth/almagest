@@ -393,6 +393,7 @@ type inbound struct {
 	users      map[uuid.UUID]account
 	proxy      gonnect.Network
 	udpEnabled bool
+	xudp       *xudpAssociations
 }
 
 func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration) {
@@ -533,7 +534,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			if useTCPMux {
 				s.serveMux(ctx, conn)
 			} else {
-				s.servePackets(ctx, conn, payload, encoding, req.Destination)
+				s.servePackets(ctx, conn, payload, encoding, req.Destination, req.UUID)
 			}
 		}
 		return

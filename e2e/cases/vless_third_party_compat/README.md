@@ -149,6 +149,18 @@ for a Vision user, and concurrent UDP encodings alongside TCP mux.
 Validation passed on 2026-11-25 in the isolated compatibility case and in the
 selected `just check` run. The Go checks used the race detector.
 
+The `Server XUDP recovery` fixture uses Xray 26.11.9 as a client with SOCKS5 UDP
+ingress, empty VLESS flow, and cone UDP enabled. The Almagest server uses raw
+TCP with UDP enabled. `xudp_recovery.py` replaces the carrier, checks the same
+nonzero global ID in both requests, and verifies the source port and delivery of
+a delayed reply. The server retains a detached association for one minute within
+the same authenticated UUID and listener route. A second carrier that uses an
+active ID receives an XUDP error. Each listener allows up to 256 recoverable
+associations. Go tests cover expiration, simultaneous reuse, isolation by UUID
+and route, and cleanup when the route stops.
+
+The isolated compatibility case and the Go race tests passed on 2026-11-25.
+
 A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The
 test sends replies in reverse order and checks each source address.
