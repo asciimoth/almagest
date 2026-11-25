@@ -381,19 +381,18 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
-	portal         *streammux.ReversePortal
-	fallbacks      fallbackTable
-	fallback       gonnect.Network
-	mux            streammux.Config
-	muxSlots       chan struct{}
-	stream         streamtransport.Profile
-	decryption     *encryption.ServerInstance
-	reality        *realityProfile
-	tls            *tls.Config
-	users          map[uuid.UUID]account
-	proxy          gonnect.Network
-	udpEnabled     bool
-	packetEncoding string
+	portal     *streammux.ReversePortal
+	fallbacks  fallbackTable
+	fallback   gonnect.Network
+	mux        streammux.Config
+	muxSlots   chan struct{}
+	stream     streamtransport.Profile
+	decryption *encryption.ServerInstance
+	reality    *realityProfile
+	tls        *tls.Config
+	users      map[uuid.UUID]account
+	proxy      gonnect.Network
+	udpEnabled bool
 }
 
 func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration) {
@@ -487,19 +486,31 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 		req.Destination = req.Destination.Unwrap()
 	}
+	var encoding string
+	var useTCPMux bool
 	switch req.Command {
 	case vmess.CommandTCP:
 	case vmess.CommandUDP:
-		encoding := "native"
+		if !s.udpEnabled || flow != "" {
+			return
+		}
+		encoding = "native"
 		if packetAddrRequest {
 			encoding = "packetaddr"
 		}
-		if !s.udpEnabled || flow != "" || s.packetEncoding != encoding {
-			return
-		}
 	case vmess.CommandMux:
-		if s.mux.Protocol != streammux.Xray && (!s.udpEnabled || s.packetEncoding != "xudp") {
-			return
+		useTCPMux = flow == "" && s.mux.Protocol == streammux.Xray
+		if useTCPMux && s.udpEnabled {
+			conn, useTCPMux, err = muxCarrier(conn)
+			if err != nil {
+				return
+			}
+		}
+		if !useTCPMux {
+			if !s.udpEnabled {
+				return
+			}
+			encoding = "xudp"
 		}
 	default:
 		return
@@ -518,19 +529,11 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		return
 	}
 	if req.Command != vmess.CommandTCP {
-		useTCPMux := req.Command == vmess.CommandMux && s.mux.Protocol == streammux.Xray
-		if useTCPMux && s.udpEnabled && s.packetEncoding == "xudp" {
-			conn, useTCPMux, err = muxCarrier(conn)
-			if err != nil {
-				return
-			}
-			payload = conn
-		}
 		if finishHandshake() {
 			if useTCPMux {
 				s.serveMux(ctx, conn)
 			} else {
-				s.servePackets(ctx, conn, payload, req)
+				s.servePackets(ctx, conn, payload, encoding, req.Destination)
 			}
 		}
 		return

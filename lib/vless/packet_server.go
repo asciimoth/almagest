@@ -43,11 +43,11 @@ func (a *packetAssociation) close() {
 	a.idle.Stop()
 }
 
-func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, req *wire.Request) {
+func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, encoding string, destination M.Socksaddr) {
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
-		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: s.packetEncoding,
+		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: encoding,
 		cancel: cancel, idle: time.AfterFunc(packetIdleTimeout, cancel),
 		sessions: make(map[uint16]*packetAssociation),
 	}
@@ -67,7 +67,7 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 			return
 		}
 		if relay.encoding == "native" {
-			f.destination = req.Destination
+			f.destination = destination
 		}
 		if relay.handleFrame(ctx, f) != nil {
 			return

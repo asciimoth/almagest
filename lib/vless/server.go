@@ -354,7 +354,7 @@ func (n *serverNode) start() {
 		n.runtimeError = err.Error()
 		return
 	}
-	service := inbound{portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.runtimeStream(), decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	service := inbound{portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.runtimeStream(), decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		if dec != nil {
 			defer dec.Close() //nolint:errcheck

@@ -266,7 +266,7 @@ for mode, base in mode_ports.items():
             server_security.update(xhttpMode="stream-one", realityTarget="handshake.graph.test:18095")
     if packets:
         client_security.update(udpEnabled=True, packetEncoding="xudp")
-        server_security.update(udpEnabled=True, packetEncoding="xudp")
+        server_security.update(udpEnabled=True)
     encryption_profile = encryption_profiles.get(profile)
     if mode in encrypted_carriers:
         encryption_profile = encryption_profiles["encrypted-combined" if mode == "encrypted-grpc-vision" else "encrypted-tickets"]
@@ -503,7 +503,7 @@ rules.append({"type": "field", "inboundTag": ["frontend"], "outboundTag": "front
 # The reverse path has a separate target on the reference peer's network.
 for name, network, port in (
     ("graph", "Backend", 18100), ("peer", "Transport", 18101),
-    ("graph443", "Backend", 443), ("graph2", "Backend", 18102),
+    ("graph53", "Backend", 53), ("graph443", "Backend", 443), ("graph2", "Backend", 18102),
 ):
     node("UDP target " + name, "UDPPingServer", [f"Network -> [{network}] Network"],
          network="udp4", local_host="127.0.0.1", local_port=port)
@@ -530,13 +530,13 @@ for mode, base in packet_ports.items():
     tls = transport == "tls" or http and not use_sing
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
-    settings = {"udpEnabled": True, "packetEncoding": encoding, "tlsEnabled": tls}
+    settings = {"udpEnabled": True, "tlsEnabled": tls}
     if http:
         settings.update(network=transport_profile(transport), host="vless.test", path="/graph", serviceName="GraphTunnel")
         if settings["network"] == "xhttp":
             settings["xhttpMode"] = "stream-one" if transport == "xhttp" else transport
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
-         uuidSecret="peer", serverName="vless.test", **settings)
+         uuidSecret="peer", serverName="vless.test", packetEncoding=encoding, **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
          address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
     node("Ping " + mode, "UDPPingClient", [f"Network -> [{client}] Network"],
@@ -757,7 +757,36 @@ new_sing = {
                    "uuid": identity, "transport": new_upgrade}],
     "route": {"rules": [{"inbound": "keyless", "action": "route", "outbound": "upgrade"}]},
 }
+
+# Capture the VLESS requests from all three peers before they reach the same
+# graph listener.
+udp_selection = "Server UDP encoding selection"
+allowed.append(udp_selection)
+node(udp_selection, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+     address="127.0.0.1:20300", tlsEnabled=False, udpEnabled=True, muxProtocol="xray",
+     users=[{"id": "peer", "uuidSecret": "peer"}])
+udp_selection_sources = []
+for port, target in ((20302, 53), (20303, 443), (20304, 18100)):
+    tag = f"select-udp-{target}"
+    udp_selection_sources.append(tag)
+    routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": port, "protocol": "dokodemo-door",
+                       "settings": {"address": "127.0.0.1", "port": target, "network": "udp"}})
+routing_out.append({"tag": "select-udp", "protocol": "vless", "settings": {
+    "address": "127.0.0.1", "port": 20301, "id": identity, "encryption": "none"}})
+routing_rules.append({"type": "field", "inboundTag": udp_selection_sources, "outboundTag": "select-udp"})
+
+new_sing["inbounds"].append({"type": "socks", "tag": "packetaddr", "listen": "127.0.0.1", "listen_port": 20305})
+new_sing["outbounds"].append({"type": "vless", "tag": "packetaddr", "server": "127.0.0.1", "server_port": 20301,
+                             "uuid": identity, "packet_encoding": "packetaddr"})
+new_sing["route"]["rules"].append({"inbound": "packetaddr", "action": "route", "outbound": "packetaddr"})
 Path("sing-routing.json").write_text(json.dumps(new_sing))
+Path("v2fly-packetaddr.json").write_text(json.dumps({
+    "log": {"loglevel": "info"},
+    "inbounds": [{"protocol": "socks", "listen": "127.0.0.1", "port": 20306,
+                  "settings": {"auth": "noauth", "udp": True, "ip": "127.0.0.1", "packetEncoding": "Packet"}}],
+    "outbounds": [{"protocol": "vless", "settings": {"vnext": [{"address": "127.0.0.1", "port": 20301,
+                   "users": [{"id": identity, "encryption": "none"}]}]}}],
+}))
 
 
 def import_fixture(tag, socks, peer, **fields):

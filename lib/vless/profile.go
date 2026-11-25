@@ -173,7 +173,7 @@ func (c config) validateProfile() error {
 		if !usesVision(flow) || !visionCarrier || c.server && flow == visionUDP443 {
 			return errors.New("unsupported VLESS flow for this endpoint or TLS mode")
 		}
-		if c.udpEnabled && c.packetEncoding != "xudp" {
+		if !c.server && c.udpEnabled && c.packetEncoding != "xudp" {
 			return errors.New("select XUDP for UDP destinations with Vision")
 		}
 		return nil
@@ -187,7 +187,7 @@ func (c config) validateProfile() error {
 		}
 	}
 	if c.security == "reality" {
-		if c.udpEnabled && c.packetEncoding != "xudp" {
+		if !c.server && c.udpEnabled && c.packetEncoding != "xudp" {
 			return errors.New("REALITY requires XUDP for UDP destinations")
 		}
 		if c.server {

@@ -268,6 +268,18 @@ RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
         && chmod 0755 /usr/local/bin/mihomo && rm /tmp/mihomo.gz; \
     fi
 
+RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
+        case "$(dpkg --print-architecture)" in \
+            amd64) asset=64; sha=6bbb8aee65a57d0b12599b4b7c842b3ad0daca4436e661d94015c447cb31b4fa ;; \
+            arm64) asset=arm64-v8a; sha=2bda03a3d6b93122cb418504dc1c9ada10f99ae6be58a1fcc4a5ca1a01e12a30 ;; \
+            *) exit 1 ;; \
+        esac \
+        && curl -fsSL --retry 3 "https://github.com/v2fly/v2ray-core/releases/download/v5.53.0/v2ray-linux-$asset.zip" -o /tmp/v2ray.zip \
+        && echo "$sha  /tmp/v2ray.zip" | sha256sum -c - \
+        && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/v2ray.zip").extract("v2ray", "/usr/local/bin")' \
+        && chmod 0755 /usr/local/bin/v2ray && rm /tmp/v2ray.zip; \
+    fi
+
 ARG CHUTNEY_COMMIT=6cc158868d722e652975cb4efd5b278d95ff2fbb
 RUN if [ "$E2E_TOR_PRIVATE" = "1" ]; then \
 		git init /opt/chutney \

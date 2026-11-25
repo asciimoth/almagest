@@ -10,7 +10,16 @@ encryption_pid=''
 frontend_pid=''
 sing_pid=''
 tls_target_pid=''
+udp_capture_pid=''
+stop_udp_capture() {
+ if [[ -n "$udp_capture_pid" ]]; then
+   kill "$udp_capture_pid" 2>/dev/null || true
+   wait "$udp_capture_pid" 2>/dev/null || true
+   udp_capture_pid=''
+ fi
+}
 cleanup() {
+ stop_udp_capture
  if [[ -n "$reverse_pid" ]]; then kill "$reverse_pid" 2>/dev/null || true; wait "$reverse_pid" 2>/dev/null || true; fi
  for pid in "${split_forwarders[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
  if [[ -n "$tls_target_pid" ]]; then kill "$tls_target_pid" 2>/dev/null || true; wait "$tls_target_pid" 2>/dev/null || true; fi
@@ -39,9 +48,11 @@ xray-encryption run -config encryption.json >"$E2E_RUNTIME/encryption.log" 2>&1 
 encryption_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
 sing_pid=$!
-xray-routing run -config xray-routing.json >"$E2E_RUNTIME/xray-routing.log" 2>&1 &
+XRAY_CONE_DISABLED=false xray-routing run -config xray-routing.json >"$E2E_RUNTIME/xray-routing.log" 2>&1 &
 split_forwarders+=("$!")
 sing-box-routing run -c sing-routing.json >"$E2E_RUNTIME/sing-routing.log" 2>&1 &
+split_forwarders+=("$!")
+v2ray run -c v2fly-packetaddr.json >"$E2E_RUNTIME/v2fly-packetaddr.log" 2>&1 &
 split_forwarders+=("$!")
 python3 xhttp_transfer.py serve 20190 >"$E2E_RUNTIME/xhttp-target.log" 2>&1 &
 split_forwarders+=("$!")
@@ -437,6 +448,66 @@ retry "$ALMAGEST_E2E_TIMEOUT" 'Xray certificate verification failure' \
  grep -Fq 'certificate signed by unknown authority' "$E2E_RUNTIME/xray.log" || fail 'missing certificate rejection from Xray'
 wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18100' || fail 'missing graph UDP target'
 wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18101' || fail 'missing peer UDP target'
+start_udp_capture() {
+ local capture=$1
+ socat -r "$capture" TCP-LISTEN:20301,bind=127.0.0.1,reuseaddr TCP:127.0.0.1:20300 \
+   2>"${capture%.request}.log" &
+ udp_capture_pid=$!
+ retry "$ALMAGEST_E2E_TIMEOUT" "UDP command capture" \
+   sh -c 'ss -Hltn "sport = :20301" | grep -q LISTEN' || fail 'UDP command capture did not bind'
+}
+log 'checking native UDP, XUDP, and packetaddr on one VLESS listener'
+wait_node_label "$(node_id_by_name 'Server UDP encoding selection')" '127.0.0.1:20300' || fail 'UDP selection listener unavailable'
+for port in 53 443; do
+ wait_log_contains almagest/UDPPingServer "udp server listening on 127.0.0.1:$port" || fail "missing graph UDP target on $port"
+done
+for probe in '20302 53 2' '20303 443 2' '20304 18100 3'; do
+ read -r port target command <<< "$probe"
+ capture="$E2E_RUNTIME/udp-selection-$target.request"
+ start_udp_capture "$capture"
+ python3 - "$port" "$target" "$command" "$capture" <<'PYTHON'
+import socket
+import sys
+from pathlib import Path
+
+port, target, command = map(int, sys.argv[1:4])
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.settimeout(5)
+    for data in (f"target {target}".encode(), b"second datagram"):
+        sock.sendto(data, ("127.0.0.1", port))
+        assert sock.recv(256) == b"pong:" + data, (target, data)
+
+request = Path(sys.argv[4]).read_bytes()
+assert len(request) >= 19 and request[0] == 0 and request[17:19] == bytes([0, command]), (target, request[17:19])
+if command == 2:
+    assert int.from_bytes(request[19:21], "big") == target, target
+else:
+    assert len(request) >= 28 and request[23] == 1 and request[25] == 2, "expected an XUDP New frame"
+    assert int.from_bytes(request[26:28], "big") == target, target
+PYTHON
+ stop_udp_capture
+done
+for probe in 'sing-box 20305' 'v2fly 20306'; do
+ read -r peer port <<< "$probe"
+ wait_socks_listener "$port"
+ for family in 4 6; do
+   capture="$E2E_RUNTIME/udp-selection-$peer-$family.request"
+   start_udp_capture "$capture"
+   python3 xudp_association.py "$port" graph skip443 --family "$family"
+   python3 - "$capture" <<'PYTHON'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+request = path.read_bytes()
+endpoint = b"sp.packet-addr.v2fly.arpa"
+# Empty add-ons, UDP command, port zero, and the reserved domain.
+header = bytes([0, 2, 0, 0, 2, len(endpoint)]) + endpoint
+assert request[:1] == b"\x00" and request[17:].startswith(header), f"expected packetaddr in {path.name}"
+PYTHON
+   stop_udp_capture
+ done
+done
 mapfile -t packet_cases < packet-cases
 for packet_case in "${packet_cases[@]}"; do
  read -r mode base <<< "$packet_case"

@@ -78,8 +78,8 @@ func TestSecureProfileEditsAndRestore(t *testing.T) {
 			if _, err = readConfig(configer.NewMemory(invalid), server); err == nil {
 				t.Fatal("loaded external TLS profile")
 			}
-			if _, err = cfg.withValues(map[string]any{"udpEnabled": true}, false); err == nil {
-				t.Fatal("enabled native UDP on a Vision profile")
+			if _, err = cfg.withValues(map[string]any{"udpEnabled": true}, false); (err == nil) != server {
+				t.Fatal("incorrect UDP validation for a Vision profile", err)
 			}
 			cfg, err = cfg.withValues(map[string]any{"udpEnabled": true, "packetEncoding": "xudp"}, false)
 			if err != nil {

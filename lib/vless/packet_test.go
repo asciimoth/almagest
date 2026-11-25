@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streammux"
+	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	vmess "github.com/sagernet/sing-vmess"
@@ -42,7 +44,7 @@ func packetFixture(t *testing.T, encoding string) (*clientNetwork, *gonnect.Loop
 	client, _ := wire.NewClient(id.String(), "", nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	server := inbound{proxy: packetProxy{proxy}, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, packetEncoding: encoding}
+	server := inbound{proxy: packetProxy{proxy}, users: map[uuid.UUID]account{id: {}}, udpEnabled: true}
 	upstream := &dialNetwork{dial: func(_ context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" || address != "carrier.test:443" {
 			return nil, gonnect.ErrUnsupported
@@ -251,8 +253,23 @@ func TestXUDPRejectsMuxTCP(t *testing.T) {
 }
 
 func TestPacketEncodingConfig(t *testing.T) {
-	for _, server := range []bool{true, false} {
-		c := defaults(server)
+	t.Run("form", func(t *testing.T) {
+		for _, server := range []bool{false, true} {
+			n := settings{config: defaults(server)}
+			var hasEncoding bool
+			for _, item := range n.block().Items {
+				if item.ID == "packetEncoding" {
+					hasEncoding = true
+					break
+				}
+			}
+			if hasEncoding == server {
+				t.Errorf("server=%t: packetEncoding present=%t, want %t", server, hasEncoding, !server)
+			}
+		}
+	})
+	t.Run("client", func(t *testing.T) {
+		c := defaults(false)
 		if c.udpEnabled || c.packetEncoding != "native" {
 			t.Fatal("invalid defaults")
 		}
@@ -275,12 +292,35 @@ func TestPacketEncodingConfig(t *testing.T) {
 			if err != nil || active.sameRuntime(next) {
 				t.Fatal("active packet encoding did not replace runtime", encoding, err)
 			}
-			restored, err := defaults(server).withValues(next.values(), true)
+			restored, err := readConfig(configer.NewMemory(next.values()), false)
 			if err != nil || !next.sameRuntime(restored) {
 				t.Fatal("lost packet profile", err)
 			}
 		}
-	}
+	})
+	t.Run("server", func(t *testing.T) {
+		active, err := defaults(true).withValues(map[string]any{"udpEnabled": true}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, encoding := range []string{"native", "xudp", "packetaddr"} {
+			doc := configer.NewMemory(map[string]any{"udpEnabled": true, "packetEncoding": encoding})
+			legacy, err := readConfig(doc, true)
+			if err != nil || !active.sameRuntime(legacy) {
+				t.Fatalf("legacy server with %s: %v", encoding, err)
+			}
+			if err := (&settings{config: legacy}).OnSave(doc); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := doc.Snapshot().(map[string]any)["packetEncoding"]; ok {
+				t.Fatalf("saved legacy server field with %s", encoding)
+			}
+			restored, err := readConfig(doc, true)
+			if err != nil || !active.sameRuntime(restored) {
+				t.Fatalf("restored server with %s: %v", encoding, err)
+			}
+		}
+	})
 }
 
 func TestPacketDomainDestination(t *testing.T) {
@@ -317,40 +357,71 @@ func TestPacketDomainDestination(t *testing.T) {
 }
 
 func TestServerRejectsPacketCommand(t *testing.T) {
+	site := httptest.NewTLSServer(nil)
+	defer site.Close()
 	for _, tt := range []struct {
-		name, clientEncoding, serverEncoding string
-		udpEnabled                           bool
+		name, encoding, requestFlow, userFlow string
+		udpEnabled, tcpMux                    bool
 	}{
-		{"native disabled", "native", "native", false},
-		{"packetaddr disabled", "packetaddr", "packetaddr", false},
-		{"packetaddr to native", "packetaddr", "native", true},
-		{"native to packetaddr", "native", "packetaddr", true},
-		{"packetaddr to xudp", "packetaddr", "xudp", true},
-		{"xudp to packetaddr", "xudp", "packetaddr", true},
-		{"xudp disabled", "xudp", "xudp", false},
-		{"native sent to xudp server", "native", "xudp", true},
-		{"xudp sent to native server", "xudp", "native", true},
+		{name: "native disabled", encoding: "native"},
+		{name: "packetaddr disabled", encoding: "packetaddr"},
+		{name: "xudp disabled", encoding: "xudp"},
+		{name: "xudp disabled with TCP mux", encoding: "xudp", tcpMux: true},
+		{name: "native with Vision", encoding: "native", requestFlow: visionFlow, userFlow: visionFlow, udpEnabled: true},
+		{name: "packetaddr with Vision", encoding: "packetaddr", requestFlow: visionFlow, userFlow: visionFlow, udpEnabled: true},
+		{name: "missing Vision flow", encoding: "xudp", userFlow: visionFlow, udpEnabled: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			id := uuid.Must(uuid.NewV4())
-			client, _ := wire.NewClient(id.String(), "", nil)
 			a, b := net.Pipe()
 			defer a.Close() //nolint:errcheck
-			// No proxy is present. Any attempt at UDP egress fails the test.
-			server := inbound{users: map[uuid.UUID]account{id: {}}, udpEnabled: tt.udpEnabled, packetEncoding: tt.serverEncoding}
+			proxy := &packetProxyProbe{}
+			server := inbound{tls: site.TLS, users: map[uuid.UUID]account{id: {Flow: tt.userFlow}}, udpEnabled: tt.udpEnabled, proxy: proxy}
+			if tt.tcpMux {
+				server.mux = streammux.Config{Protocol: streammux.Xray, Connections: 1, Streams: 1}
+				server.muxSlots = make(chan struct{}, 1)
+			}
 			done := make(chan struct{})
 			go func() { server.serve(t.Context(), b, time.Second); close(done) }()
-			n := clientNetwork{client: client, credential: id, udpEnabled: true, packetEncoding: tt.clientEncoding, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return a, nil }}}
-			c, err := n.PacketDial(t.Context(), "udp", "192.0.2.1:53")
-			if err != nil {
+			cfg := site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			cfg.ServerName = "example.com"
+			secure := tls.Client(a, cfg)
+			_ = secure.SetDeadline(time.Now().Add(time.Second))
+			command := byte(vmess.CommandUDP)
+			dst := M.ParseSocksaddr("192.0.2.1:53")
+			frame := packetFrame{destination: dst, status: vmess.StatusNew, payload: []byte("probe")}
+			switch tt.encoding {
+			case "packetaddr":
+				dst = packetAddrEndpoint
+			case "xudp":
+				command = vmess.CommandMux
+			}
+			if err := secure.HandshakeContext(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			defer c.Close() //nolint:errcheck
-			_ = c.SetDeadline(time.Now().Add(time.Second))
-			if _, err = c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			c := wire.NewConn(secure, id, command, dst, tt.requestFlow)
+			var upload net.Conn = c
+			if tt.requestFlow == visionFlow {
+				vision, err := newVisionStream(c, secure, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				upload = vision
+			}
+			var body bytes.Buffer
+			if _, err := writeFrame(&body, tt.encoding, frame); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := upload.Write(body.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 				t.Fatal("server did not close the rejected carrier", err)
 			}
 			<-done
+			if proxy.called.Load() {
+				t.Fatal("rejected carrier reached the proxy Network")
+			}
 		})
 	}
 }
@@ -385,7 +456,7 @@ func TestServerExpiresIdlePacketRelay(t *testing.T) {
 			id := uuid.Must(uuid.NewV4())
 			a, b := net.Pipe()
 			defer a.Close() //nolint:errcheck
-			s := inbound{proxy: network, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, packetEncoding: encoding}
+			s := inbound{proxy: network, users: map[uuid.UUID]account{id: {}}, udpEnabled: true}
 			done := make(chan struct{})
 			go func() { s.serve(t.Context(), b, handshakeTimeout); close(done) }()
 			dst := M.ParseSocksaddr(target.LocalAddr().String())
@@ -419,7 +490,7 @@ func TestXUDPAssociationLimit(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close() //nolint:errcheck
 	_ = a.SetDeadline(time.Now().Add(time.Second))
-	server := inbound{udpEnabled: true, packetEncoding: "xudp", users: map[uuid.UUID]account{id: {}}}
+	server := inbound{udpEnabled: true, users: map[uuid.UUID]account{id: {}}}
 	go server.serve(t.Context(), b, handshakeTimeout)
 	if err := wire.WriteRequest(a, wire.Request{UUID: id, Command: vmess.CommandMux}, nil); err != nil {
 		t.Fatal(err)
@@ -501,7 +572,7 @@ func TestXUDPLatePacketKeepsOtherAssociation(t *testing.T) {
 		target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
 		_ = target.SetDeadline(time.Time{})
 		id := uuid.Must(uuid.NewV4())
-		server := inbound{proxy: proxy, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, packetEncoding: "xudp"}
+		server := inbound{proxy: proxy, users: map[uuid.UUID]account{id: {}}, udpEnabled: true}
 		peer, raw := net.Pipe()
 		defer peer.Close() //nolint:errcheck
 		go server.serve(t.Context(), raw, handshakeTimeout)
@@ -714,7 +785,7 @@ func TestVisionXUDPDatagramAfterBlockedWrite(t *testing.T) {
 	client.tls = site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 	client.tls.ServerName = "example.com"
 	server := inbound{tls: site.TLS, users: map[uuid.UUID]account{client.credential: {Flow: visionFlow}},
-		proxy: proxy, udpEnabled: true, packetEncoding: "xudp"}
+		proxy: proxy, udpEnabled: true}
 	go server.serve(t.Context(), peer, handshakeTimeout)
 	c, err := client.ListenPacket(t.Context(), "udp4", "")
 	if err != nil {

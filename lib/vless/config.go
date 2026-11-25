@@ -219,10 +219,12 @@ func defaults(server bool) config {
 		stream:     streamtransport.Profile{Network: "raw", Path: "/", Mode: "stream-one"},
 		encryption: "none", decryption: "none",
 		server: server, address: "127.0.0.1:8443",
-		tlsEnabled: true, packetEncoding: "native",
+		tlsEnabled: true,
 	}
 	if server {
 		c.serverName = "127.0.0.1"
+	} else {
+		c.packetEncoding = "native"
 	}
 	return c
 }
@@ -400,7 +402,8 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.udpEnabled = v
 	}
-	if raw, ok := values["packetEncoding"]; ok {
+	// Older server profiles can still include this outbound-only field.
+	if raw, ok := values["packetEncoding"]; ok && !c.server {
 		v, ok := formular.StringValue(raw)
 		if !ok || (v != "native" && v != "xudp" && v != "packetaddr") {
 			return c, errors.New("select native, xudp, or packetaddr packet encoding")
@@ -506,7 +509,7 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 }
 
 func (c config) values() map[string]any {
-	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "packetEncoding": c.packetEncoding, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
+	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
 	v["muxPadding"] = c.mux.Padding
 	v["muxProtocol"], v["muxMaxConnections"], v["muxMaxStreams"] = c.mux.Protocol, c.mux.Connections, c.mux.Streams
 	v["network"] = c.stream.Network
@@ -525,6 +528,7 @@ func (c config) values() map[string]any {
 	v["downloadHost"], v["downloadPath"] = c.stream.DownloadHost, c.stream.DownloadPath
 	v["scMaxEachPostBytes"] = c.stream.MaxPostBytes
 	if !c.server {
+		v["packetEncoding"] = c.packetEncoding
 		v["downloadCertPins"], v["downloadVerifyNames"] = c.downloadCertPins, c.downloadVerifyNames
 		v["downloadSecurity"] = c.downloadSecurity
 		v["downloadServerName"] = c.downloadServerName

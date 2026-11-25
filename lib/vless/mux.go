@@ -3,6 +3,7 @@ package vless
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"net"
 	"sync"
 
@@ -38,17 +39,33 @@ func (c *bufferedMuxConn) Read(p []byte) (int, error) { return c.reader.Read(p) 
 func muxCarrier(conn net.Conn) (net.Conn, bool, error) {
 	reader := packetReader(conn)
 	for {
-		header, err := reader.Peek(6)
+		prefix, err := peekFull(reader, 2)
+		if err != nil {
+			return nil, false, err
+		}
+		size := binary.BigEndian.Uint16(prefix)
+		if size < 4 {
+			return nil, false, errPacketFrame
+		}
+		header, err := peekFull(reader, 6)
 		if err != nil {
 			return nil, false, err
 		}
 		switch header[4] {
 		case vmess.StatusNew:
-			header, err = reader.Peek(7)
+			if size < 5 {
+				return nil, false, errPacketFrame
+			}
+			header, err = peekFull(reader, 7)
 			if err != nil {
 				return nil, false, err
 			}
-			return &bufferedMuxConn{Conn: conn, reader: reader}, header[6] == vmess.NetworkTCP, nil
+			switch header[6] {
+			case vmess.NetworkTCP, vmess.NetworkUDP:
+				return &bufferedMuxConn{Conn: conn, reader: reader}, header[6] == vmess.NetworkTCP, nil
+			default:
+				return nil, false, errPacketFrame
+			}
 		case vmess.StatusKeepAlive:
 			if _, err := readFrame(reader, "xudp"); err != nil {
 				return nil, false, err

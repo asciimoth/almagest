@@ -19,17 +19,22 @@ behind and fills its receive queue, that stream closes. Other streams can
 continue. After a clean Xray stream close, the server gives the destination up
 to five seconds to accept pending data.
 
-To accept datagrams, select **Enable UDP** and match **Packet encoding** to the
-client. Choose `native` for one destination per stream or `xudp` for addressed
-datagrams. Select `packetaddr` for sing-box clients that send an IPv4 or IPv6
-address with each datagram. If the graph cannot send a datagram to one
-destination, the association can still serve other destinations. Each reply
-carries the source address and port. The server drops replies that need an IPv6
+To accept datagrams, select **Enable UDP**. The server reads the encoding from
+each authenticated request. One listener accepts `native` for one destination
+per stream, `xudp` for addressed datagrams, and `packetaddr` for IPv4 and IPv6
+destinations. A Vision user must use XUDP for UDP traffic. With Xray TCP mux
+enabled, the network in the first stream frame selects TCP mux or XUDP for that
+connection. With `packetaddr`, a send failure for one destination can leave the
+association available for other destinations. Replies in `xudp` and `packetaddr`
+carry the source address and port. The server drops replies that need an IPv6
 zone or exceed the frame size. HTTP/3 and V2Ray QUIC use UDP on **listen**.
 Other transports use TCP. The server uses **proxy** for UDP traffic to
 destinations and for destination lookups. The server closes idle packet
 associations after one minute. It accepts up to 256 carrier connections, with up
 to 16 XUDP associations per carrier.
+
+The server ignores **Packet encoding** in older server profiles and removes it
+when it saves the profile.
 
 Add one row per user. Enter a display name and select a secret containing a
 canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's
@@ -102,9 +107,9 @@ select the empty ID. Leave a field blank to use its only configured value. The
 link includes the verification key when signing is enabled.
 
 Keep **Built-in TLS** enabled for REALITY. To use UDP with Vision or REALITY,
-keep decryption set to `none`, enable UDP, and select `xudp` on both nodes. Use
-the server user flow `xtls-rprx-vision` for both Vision client flows. The client
-controls whether it sends datagrams to UDP port 443.
+keep decryption set to `none` and enable UDP. Almagest clients use `xudp` with
+these profiles. Use the server user flow `xtls-rprx-vision` for both Vision
+client flows. The client controls whether it sends datagrams to UDP port 443.
 
 To terminate TLS elsewhere, disable **Built-in TLS** and connect **listen** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted private link
@@ -147,18 +152,18 @@ Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
 the request path. For gRPC, set the service name. For XHTTP, match the client
 mode and path, or select `auto` to accept the modes for the HTTP version. XHTTP
 supports built-in TLS and REALITY on the listener. With decryption set to
-`none`, use empty user flows. For UDP destinations, enable UDP on both peers and
-select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
-both ends. The server completes TLS, checks the HTTP request, then authenticates
-VLESS on that stream. For XHTTP `stream-up` or `packet-up`, route the upload
-requests and the download GET to the same node. Set **Download HTTP host** and
-**Download HTTP path** when the GET uses a different route. Each request
-occupies an HTTP request slot. Numbered packet uploads wait for earlier uploads.
-Set **Maximum bytes per POST** to the peer's packet size limit (up to 1,000,000
-bytes, also the default). Unpaired uploads and uploads waiting for a missing
-sequence number expire after 30 seconds. Set **Maximum pending POSTs per
-session** to bound the queue for out-of-order requests (default 30). The
-listener accepts up to 256 carriers and 256 active HTTP requests.
+`none`, use empty user flows. For UDP destinations, enable UDP on both peers.
+For XHTTP with `packetaddr`, use Almagest at both ends. The server completes
+TLS, checks the HTTP request, then authenticates VLESS on that stream. For XHTTP
+`stream-up` or `packet-up`, route the upload requests and the download GET to
+the same node. Set **Download HTTP host** and **Download HTTP path** when the
+GET uses a different route. Each request occupies an HTTP request slot. Numbered
+packet uploads wait for earlier uploads. Set **Maximum bytes per POST** to the
+peer's packet size limit (up to 1,000,000 bytes, also the default). Unpaired
+uploads and uploads waiting for a missing sequence number expire after 30
+seconds. Set **Maximum pending POSTs per session** to bound the queue for
+out-of-order requests (default 30). The listener accepts up to 256 carriers and
+256 active HTTP requests.
 
 Set **XHTTP request layout (JSON)** to match the peer's upload method, session
 and sequence fields, upload data placement, and padding. Use Xray's layout keys

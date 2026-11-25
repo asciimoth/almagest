@@ -2,6 +2,7 @@ package vless
 
 import (
 	"context"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,8 +30,9 @@ func TestHTTPPackets(t *testing.T) {
 				t.Cleanup(func() { _ = transport.Close() })
 				t.Cleanup(func() { _ = proxy.Close() })
 				id := uuid.Must(uuid.NewV4())
-				server := inbound{stream: profile, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, packetEncoding: enc, proxy: proxy}
+				server := inbound{stream: profile, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, proxy: proxy}
 				client := startTestClient(t, transport, server, id)
+				client.packetEncoding = enc
 				ctx := t.Context()
 				first := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
 				second := first
@@ -97,7 +99,7 @@ func startTestClient(t *testing.T, transport gonnect.Network, server inbound, id
 		}
 		client := &clientNetwork{
 			upstream: transport, address: address, credential: id, client: protocol,
-			stream: server.stream, udpEnabled: server.udpEnabled, packetEncoding: server.packetEncoding,
+			stream: server.stream, udpEnabled: server.udpEnabled, packetEncoding: "native",
 		}
 		initTestHTTPPools(t, client)
 		return client
@@ -108,12 +110,22 @@ func startTestClient(t *testing.T, transport gonnect.Network, server inbound, id
 	}
 }
 
-type packetDialProbe struct {
+type packetProxyProbe struct {
 	gonnect.RejectNetwork
 	called atomic.Bool
 }
 
-func (p *packetDialProbe) PacketDial(context.Context, string, string) (gonnect.PacketConn, error) {
+func (p *packetProxyProbe) Dial(context.Context, string, string) (net.Conn, error) {
+	p.called.Store(true)
+	return nil, gonnect.ErrUnsupported
+}
+
+func (p *packetProxyProbe) PacketDial(context.Context, string, string) (gonnect.PacketConn, error) {
+	p.called.Store(true)
+	return nil, gonnect.ErrUnsupported
+}
+
+func (p *packetProxyProbe) ListenPacket(context.Context, string, string) (gonnect.PacketConn, error) {
 	p.called.Store(true)
 	return nil, gonnect.ErrUnsupported
 }
@@ -127,8 +139,8 @@ func TestHTTPPacketRejection(t *testing.T) {
 			transport := gonnect.NewLoopbackNetwork()
 			t.Cleanup(func() { _ = transport.Close() })
 			id := uuid.Must(uuid.NewV4())
-			proxy := &packetDialProbe{}
-			server := inbound{proxy: proxy, stream: streamtransport.Profile{Network: "grpc", Host: "carrier.test", ServiceName: "Packets"}, users: map[uuid.UUID]account{id: {}}, udpEnabled: tc.enabled, packetEncoding: "native"}
+			proxy := &packetProxyProbe{}
+			server := inbound{proxy: proxy, stream: streamtransport.Profile{Network: "grpc", Host: "carrier.test", ServiceName: "Packets"}, users: map[uuid.UUID]account{id: {}}, udpEnabled: tc.enabled}
 			if tc.enabled {
 				id = uuid.Must(uuid.NewV4())
 			}

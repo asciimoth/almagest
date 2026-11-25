@@ -926,7 +926,7 @@ func TestRealityVisionXUDPReplacement(t *testing.T) {
 	sink := e.AddNode(rc.ClassName(), "sink")
 	address := "127.0.0.1:18891"
 	applyConfig(e, server, map[string]any{"address": address, "serverName": "relay.test", "security": "reality",
-		"privateKeySecret": "key", "realityTarget": backend.Addr().String(), "udpEnabled": true, "packetEncoding": "xudp",
+		"privateKeySecret": "key", "realityTarget": backend.Addr().String(), "udpEnabled": true,
 		"users": []formular.ArrayElementValue{{ID: "one", Template: "user", Values: map[string]any{"uuidSecret": "peer", "flow": wire.FlowVision}}}})
 	applyConfig(e, client, map[string]any{"address": address, "serverName": "relay.test", "security": "reality",
 		"publicKey": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), "udpEnabled": true,

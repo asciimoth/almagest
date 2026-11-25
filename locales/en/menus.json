@@ -2089,10 +2089,8 @@
             "label": "Maximum streams per mux connection"
           },
           "udpEnabled": {
-            "label": "Enable UDP"
-          },
-          "packetEncoding": {
-            "label": "Packet encoding"
+            "label": "Enable UDP",
+            "help": "Accept native UDP, XUDP, and packetaddr. Vision users use XUDP."
           },
           "tlsEnabled": {
             "label": "Built-in TLS",

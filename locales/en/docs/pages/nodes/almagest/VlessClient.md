@@ -17,13 +17,13 @@ fills the buffer, reads on the other streams can stall. If an Xray reader falls
 behind and fills its receive queue, that stream closes. Other streams can
 continue.
 
-To send datagrams, select **Enable UDP** and match **Packet encoding** to the
-server. The default encoding, `native`, sends packets to one destination per
-VLESS stream. Select `xudp` for a packet socket that can send to several
-destinations and report the source of each reply. Select `packetaddr` for
-sing-box peers that use addressed packets with IPv4 or IPv6 destinations. Supply
-an IP address without a zone for each destination. A `packetaddr` frame can
-carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The transport
+To send datagrams, select **Enable UDP** and choose a **Packet encoding** that
+the server supports. The default encoding, `native`, sends packets to one
+destination per VLESS stream. Select `xudp` for a packet socket that can send to
+several destinations and report the source of each reply. Select `packetaddr`
+for sing-box peers that use addressed packets with IPv4 or IPv6 destinations.
+Supply an IP address without a zone for each destination. A `packetaddr` frame
+can carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The transport
 selects the connection to the server. HTTP/3 and V2Ray QUIC use UDP on **out**.
 Other transports use TCP.
 
@@ -96,9 +96,9 @@ independent REALITY download connection, use **Download ML-DSA-65 verification
 key**.
 
 Keep **Built-in TLS** enabled for REALITY. To use UDP with Vision or REALITY,
-keep encryption set to `none`, enable UDP, and select `xudp` on both nodes. The
-client flow `xtls-rprx-vision` blocks datagrams to destination port 443. Select
-`xtls-rprx-vision-udp443` to allow them. Both client flows use
+keep encryption set to `none`, enable UDP on both nodes, and select `xudp` on
+the client. The client flow `xtls-rprx-vision` blocks datagrams to destination
+port 443. Select `xtls-rprx-vision-udp443` to allow them. Both client flows use
 `xtls-rprx-vision` on the server user.
 
 To use external TLS, disable **Built-in TLS** and connect **out** to a
@@ -146,11 +146,10 @@ slash and the query on the request. A WebSocket share link reserves `ed` in the
 path query for early data.
 
 Select the same **Stream transport** on both nodes. With encryption set to
-`none`, use an empty flow. For UDP destinations, enable UDP on both peers and
-select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
-both ends. The client first connects through **out**, completes TLS, then opens
-the HTTP stream and sends the VLESS request. The HTTP host can differ from the
-dial address and certificate name.
+`none`, use an empty flow. For UDP destinations, enable UDP on both peers. For
+XHTTP with `packetaddr`, use Almagest at both ends. The client first connects
+through **out**, completes TLS, then opens the HTTP stream and sends the VLESS
+request. The HTTP host can differ from the dial address and certificate name.
 
 | Transport | Peer settings                                                                  |
 | --------- | ------------------------------------------------------------------------------ |

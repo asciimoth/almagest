@@ -131,6 +131,24 @@ TCP listener leaves its UDP port available. The sing-box inbound detects
 probe sends to two destinations on one association for each IP family. It checks
 the payload, source address, and source port of each reply.
 
+The `Server UDP encoding selection` fixture uses one raw Almagest listener with
+`udpEnabled: true`, `muxProtocol: xray`, and an empty-flow user. All peers run
+as clients. Xray 26.11.9 uses one VLESS outbound with empty flow and the default
+cone UDP behavior. The test captures its VLESS request and checks two replies at
+each destination. Ports 53 and 443 use command 2 (native UDP). Port 18100 uses
+command 3 with an XUDP New frame.
+
+The same listener also accepts sing-box 1.14.4 with
+`packet_encoding: packetaddr` and V2Fly 5.53.0 with `packetEncoding: Packet` on
+its SOCKS inbound. The fixture checks the reserved packetaddr destination and
+port in the VLESS request. Both clients send datagrams to two graph destinations
+before reading replies. The fixture checks the reply source and payload for IPv4
+and IPv6. Go tests cover UDP disabled, rejection of native UDP and packetaddr
+for a Vision user, and concurrent UDP encodings alongside TCP mux.
+
+Validation passed on 2026-11-25 in the isolated compatibility case and in the
+selected `just check` run. The Go checks used the race detector.
+
 A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The
 test sends replies in reverse order and checks each source address.
@@ -150,8 +168,9 @@ XHTTP. The pinned sing-box peer lacks XHTTP and the pinned Xray peer lacks
 packetaddr.
 
 The secure XUDP fixtures use Xray 26.3.27 as both client and server over raw
-TCP. Each Almagest node uses built-in security, `udpEnabled: true`, and
-`packetEncoding: xudp`. Each Vision server user has flow `xtls-rprx-vision`.
+TCP. Each Almagest node uses built-in security and `udpEnabled: true`. The
+Almagest client selects `packetEncoding: xudp`. Each Vision server user has flow
+`xtls-rprx-vision`.
 
 | Fixture                      | Built-in security | Client flow               | UDP port 443 |
 | ---------------------------- | ----------------- | ------------------------- | ------------ |
