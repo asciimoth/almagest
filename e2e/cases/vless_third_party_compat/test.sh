@@ -48,6 +48,9 @@ for base in 12500 12510 12520 12530 12540; do
    split_forwarders+=("$!")
  done
 done
+gost -L 'udp://127.0.0.1:19306/127.0.0.1:19304' -F 'socks5://127.0.0.1:19305' >"$E2E_RUNTIME/quic-forward.log" 2>&1 &
+split_forwarders+=("$!")
+retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC UDP forwarder' sh -c 'ss -Huln "sport = :19306" | grep -q 19306' || fail "GOST failed to bind"
 start_daemon
 wait_socks_listener() {
  retry "$ALMAGEST_E2E_TIMEOUT" "SOCKS listener on $1" nc -z 127.0.0.1 "$1" || fail "SOCKS listener unavailable on $1"
@@ -257,6 +260,34 @@ for base in 14000 14010 14020 14030 14040 14050 14060 14070 14080; do
    python3 mux_streams.py "$port" "$carrier"
  done
 done
+
+log 'checking sing-box V2Ray QUIC in both roles'
+quic_mapping="$(node_id_by_name 'QUIC route mapping')"
+quic_client="$(node_id_by_name 'Client quic')"
+wait_node_label "$(node_id_by_name 'Server quic')" '127.0.0.1:19304'
+wait_node_label "$quic_client" '127.0.0.1:19300'
+wait_node_label "$quic_mapping" 'udp 127.0.0.1:19300'
+wait_socks_listener 19302
+wait_socks_listener 19303
+python3 mux_streams.py 19302 19301 udp
+wait_socks_listener 19305
+python3 mux_streams.py 19303 19306 udp || {
+ tail -n 20 "$E2E_RUNTIME/quic-forward.log" "$E2E_RUNTIME/sing.log" >&2
+ fail 'sing-box could not exchange streams with the graph QUIC server'
+}
+link="$(link_id_by_port_names 'Client quic' out 'QUIC route' Network)"
+cli graph delete-link --id "$link" >/dev/null
+wait_node_label "$quic_client" 'waiting for out'
+cli engine set-node-on --id "$quic_mapping" --on false >/dev/null
+wait_node_label "$quic_mapping" 'disabled'
+add_link_by_port_name "$quic_client" right out "$(node_id_by_name 'Replacement QUIC route')" left Network >/dev/null
+retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC on replacement route' reverse_get 19302 http://127.0.0.1:18091/ 'Xray target'
+cli graph apply-menu --node "$quic_client" --json '{"config":{"serverName":"wrong.test"}}' >/dev/null
+wait_node_label "$quic_client" '127.0.0.1:19300'
+wait_socks_listener 19302
+expect_rejection 19302 http://127.0.0.1:18091/
+cli graph apply-menu --node "$quic_client" --json '{"config":{"serverName":"vless.test"}}' >/dev/null
+retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC with restored certificate name' reverse_get 19302 http://127.0.0.1:18091/ 'Xray target'
 
 wait_node_label "$(node_id_by_name 'Server fallback')" '127.0.0.1:14100' || fail 'fallback listener unavailable'
 wait_socks_listener 14103

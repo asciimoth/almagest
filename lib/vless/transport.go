@@ -26,6 +26,7 @@ import (
 const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
+	quic                   *streamtransport.V2RayQUICClient
 	mux                    streammux.Config
 	pool                   *streammux.Pool
 	httpPool, downloadPool *streamtransport.Pool
@@ -141,6 +142,10 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 
 // openTransport returns the carrier to abort and the stream for the VLESS handshake.
 func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, error) {
+	if n.stream.Network == "quic" {
+		c, err := n.quic.Open(ctx)
+		return c, c, err
+	}
 	if n.stream.Network == "xhttp" {
 		c, err := n.httpPool.Open(ctx, n.downloadPool)
 		return c, c, err
@@ -166,7 +171,12 @@ func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, 
 	return raw, stream, nil
 }
 
-func (n *clientNetwork) initHTTPPools(downloadTLS *tls.Config, downloadReality *realityProfile) error {
+func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReality *realityProfile) error {
+	if n.stream.Network == "quic" {
+		var err error
+		n.quic, err = streamtransport.NewV2RayQUICClient(n.upstream, n.address, n.tls)
+		return err
+	}
 	if n.stream.Network != "xhttp" {
 		return nil
 	}

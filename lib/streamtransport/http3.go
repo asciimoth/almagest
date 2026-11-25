@@ -14,18 +14,9 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
-// PacketDial returns a connected socket. QUIC uses the PacketConn methods.
-type connectedPacket struct{ net.Conn }
-
-func (p connectedPacket) ReadFrom(b []byte) (int, net.Addr, error) {
-	n, err := p.Read(b)
-	return n, p.RemoteAddr(), err
-}
-func (p connectedPacket) WriteTo(b []byte, _ net.Addr) (int, error) { return p.Write(b) }
-
 type h3Client struct {
 	*http3.ClientConn
-	closeTransport func()
+	carrier *quicCarrier
 }
 
 func (c *h3Client) Err() error { return c.Context().Err() }
@@ -35,9 +26,7 @@ func (c *h3Client) Available() int {
 	return 0
 }
 func (c *h3Client) Close() error {
-	err := c.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
-	c.closeTransport()
-	return err
+	return c.carrier.close(quic.ApplicationErrorCode(http3.ErrCodeNoError))
 }
 
 // NewHTTP3Pool opens QUIC connections through the graph for one XHTTP leg.
@@ -59,11 +48,6 @@ func NewHTTP3Pool(p Profile, download bool, network gonnect.Network, address str
 	cfg = cfg.Clone()
 	cfg.NextProtos = []string{"h3"}
 	pool.dial = func(ctx context.Context) (carrierClient, net.Conn, error) {
-		socket, err := network.PacketDial(ctx, "udp", address)
-		if err != nil {
-			return nil, nil, err
-		}
-		transport := &quic.Transport{Conn: connectedPacket{socket}}
 		period := pool.profile.Xmux.KeepAlive
 		if period == 0 {
 			period = 45
@@ -72,18 +56,12 @@ func NewHTTP3Pool(p Profile, download bool, network gonnect.Network, address str
 		if period > 0 {
 			quicCfg.KeepAlivePeriod = time.Duration(period) * time.Second
 		}
-		closeTransport := sync.OnceFunc(func() {
-			_ = socket.Close()
-			_ = transport.Close()
-		})
-		conn, err := transport.Dial(ctx, socket.RemoteAddr(), cfg, quicCfg)
+		carrier, err := dialQUIC(ctx, network, address, cfg, quicCfg)
 		if err != nil {
-			closeTransport()
 			return nil, nil, err
 		}
-		cc := new(http3.Transport).NewClientConn(conn)
-		context.AfterFunc(conn.Context(), closeTransport)
-		return &h3Client{cc, closeTransport}, socket, nil
+		cc := new(http3.Transport).NewClientConn(carrier.Conn)
+		return &h3Client{cc, carrier}, carrier.socket, nil
 	}
 	return pool, nil
 }
@@ -142,37 +120,27 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 	}
 	tls3 := cfg.Clone()
 	tls3.NextProtos = []string{"h3"}
-	// Reserve capacity before TLS starts, including handshakes that never
-	// reach Accept. QUIC cancels connCtx when setup fails or the peer closes.
 	carriers := make(chan struct{}, limit)
-	transport := &quic.Transport{
-		Conn: socket,
-		ConnContext: func(connCtx context.Context, _ *quic.ClientInfo) (context.Context, error) {
-			select {
-			case carriers <- struct{}{}:
-				context.AfterFunc(connCtx, func() { <-carriers })
-				return connCtx, nil
-			default:
-				return nil, errors.New("XHTTP connection limit reached")
-			}
-		},
-	}
+	transport := limitedQUICTransport(socket, carriers)
 	// Some graph sockets only check deadlines when a read starts. Close the
 	// socket before waiting for the transport reader to exit.
+	closeSocket := sync.OnceFunc(func() { _ = socket.Close() })
 	defer func() {
-		_ = socket.Close()
+		closeSocket()
 		_ = transport.Close()
 	}()
 	listener, err := transport.Listen(tls3, &quic.Config{HandshakeIdleTimeout: timeout})
 	if err != nil {
 		return err
 	}
-	defer listener.Close() //nolint:errcheck
 	ctx, cancel := context.WithCancelCause(ctx)
 	var workers sync.WaitGroup
 	requests := make(chan struct{}, limit)
 	defer func() {
+		timer := time.AfterFunc(quicCloseGrace, closeSocket)
+		defer timer.Stop()
 		cancel(nil)
+		_ = listener.Close()
 		workers.Wait()
 		for range limit {
 			requests <- struct{}{}

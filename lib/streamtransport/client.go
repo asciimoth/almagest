@@ -23,9 +23,9 @@ type requestConn interface {
 // Client takes ownership of one connection after the outer TLS handshake.
 // A ClientConn restricts HTTP to this carrier, including on peer errors.
 func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error) {
-	if p.UsesHTTP3() {
+	if p.Network == "quic" || p.UsesHTTP3() {
 		_ = carrier.Close()
-		return nil, errors.New("HTTP/3 requires a packet connection")
+		return nil, errors.New("QUIC requires a packet connection")
 	}
 	if err := p.Validate(); err != nil {
 		_ = carrier.Close()

@@ -273,3 +273,16 @@ from SOCKS port 14203 through an Xray bridge to its HTTP service. A request from
 this access user to a service bound only on the portal's proxy Network must
 fail. The same fixtures on ports 14210 through 14213 use bare TCP. The fixture
 restarts Xray and repeats all four routes.
+
+## V2Ray QUIC
+
+`Client quic` and `Server quic` use sing-box 1.12.0 in opposite roles with
+`transport.type=quic`, built-in TLS, default ALPN `h3`, and TCP destinations.
+The SOCKS probes keep two destinations open on one UDP carrier and compare the
+first payload and full reply on each stream. The client reaches sing-box through
+a UDP PortMapping on a MockNetwork. In the other direction, a GOST UDP forwarder
+connects sing-box to the Almagest listener on a MockNetwork. The test disables
+the client's first UDP mapping, connects the client to a replacement route, and
+repeats the request. It then checks rejection with an incorrect certificate
+name. The shared transport tests cover stream cancellation, carrier loss and
+redial, and rejection by an HTTP/3 endpoint.

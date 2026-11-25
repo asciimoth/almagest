@@ -25,11 +25,11 @@ datagrams. Select `packetaddr` for sing-box clients that send an IPv4 or IPv6
 address with each datagram. If the graph cannot send a datagram to one
 destination, the association can still serve other destinations. Each reply
 carries the source address and port. The server drops replies that need an IPv6
-zone or exceed the frame size. HTTP/3 uses UDP on **listen**. Other transports
-use TCP. The server uses **proxy** for UDP traffic to destinations and for
-destination lookups. The server closes idle packet associations after one
-minute. It accepts up to 256 carrier connections, with up to 16 XUDP
-associations per carrier.
+zone or exceed the frame size. HTTP/3 and V2Ray QUIC use UDP on **listen**.
+Other transports use TCP. The server uses **proxy** for UDP traffic to
+destinations and for destination lookups. The server closes idle packet
+associations after one minute. It accepts up to 256 carrier connections, with up
+to 16 XUDP associations per carrier.
 
 Add one row per user. Enter a display name and select a secret containing a
 canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's
@@ -107,6 +107,14 @@ carries the UUID and payload in cleartext. External termination cannot support
 features that need direct TLS access, such as REALITY and Vision with decryption
 set to `none`. See the
 [VLESS client example setup](@docs/node/almagest/VlessClient).
+
+## V2Ray QUIC
+
+Set `transport.type` to `quic` on the sing-box peer. On this node, select
+**quic**, enable built-in TLS, and connect **listen** to a Network that supports
+UDP. The default ALPN is `h3`. Each bidirectional stream on a QUIC connection
+carries one TCP connection to a destination. Leave each user's VLESS flow empty,
+disable UDP destinations, and use `none` for VLESS decryption and TCP mux.
 
 ## HTTP transports and VLESS Encryption
 

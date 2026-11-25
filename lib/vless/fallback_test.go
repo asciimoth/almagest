@@ -95,7 +95,7 @@ func TestFallbackConfig(t *testing.T) {
 	if !c.sameRuntime(renamed) {
 		t.Fatal("row ID change replaces runtime")
 	}
-	for _, edit := range []map[string]any{{"tlsEnabled": false}, {"network": "ws"}, {"security": "reality"}, {"decryption": "mlkem768x25519plus.native.0s"}} {
+	for _, edit := range []map[string]any{{"tlsEnabled": false}, {"network": "ws"}, {"network": "quic"}, {"security": "reality"}, {"decryption": "mlkem768x25519plus.native.0s"}} {
 		if _, err := c.withValues(edit, false); err == nil {
 			t.Errorf("accepted incompatible edit %v", edit)
 		}

@@ -46,7 +46,7 @@ func (c config) validateReverse() error {
 	if bridges > 1 {
 		return errors.New("select one reverse bridge per server")
 	}
-	if reverse && (c.flow != "" || c.security != "" || c.stream.HTTP() || c.encryption != "none" || c.decryption != "none") {
+	if reverse && (c.flow != "" || c.security != "" || !c.stream.Raw() || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("reverse requires raw TCP and empty flow")
 	}
 	return nil

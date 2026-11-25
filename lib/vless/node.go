@@ -395,15 +395,16 @@ func (n *settings) policySelector(name string) formular.Item {
 func (n *settings) streamFields() []formular.Item {
 	c := n.config
 	host := formular.TextField("host", "HTTP host", c.stream.Host)
-	formular.ReadonlyWhen(formular.FieldEquals("network", "raw"))(&host)
+	noHTTP := formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "quic"))
+	formular.ReadonlyWhen(noHTTP)(&host)
 	path := formular.TextField("path", "HTTP path", c.stream.Path)
-	formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "grpc")))(&path)
+	formular.ReadonlyWhen(formular.AnyStateConditions(noHTTP, formular.FieldEquals("network", "grpc")))(&path)
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
 	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	items := []formular.Item{
-		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "xhttp")),
+		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "xhttp", "quic")),
 		host, path, service, mode,
 	}
 	splitInactive := formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one"))

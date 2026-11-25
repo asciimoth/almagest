@@ -353,7 +353,7 @@ func TestServerAcceptsPayloadBeforeClientReadsResponse(t *testing.T) {
 // Use the same pools as a node, with inherited download security.
 func initTestHTTPPools(t *testing.T, n *clientNetwork) {
 	t.Helper()
-	if err := n.initHTTPPools(n.tls, n.reality); err != nil {
+	if err := n.initTransportPools(n.tls, n.reality); err != nil {
 		t.Fatal(err)
 	}
 	if n.httpPool != nil {

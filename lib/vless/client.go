@@ -183,6 +183,9 @@ func (n *clientNode) closeNetwork() {
 		n.cancelReverse()
 		n.cancelReverse = nil
 	}
+	if n.network != nil && n.network.quic != nil {
+		n.network.quic.Close()
+	}
 	if n.network != nil && n.network.httpPool != nil {
 		n.network.httpPool.Close()
 		if n.network.downloadPool != nil {
@@ -267,10 +270,10 @@ func (n *clientNode) rebuild() {
 		}
 	}
 	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
-	if err := n.network.initHTTPPools(downTLS, downReality); err != nil {
+	if err := n.network.initTransportPools(downTLS, downReality); err != nil {
 		n.closeNetwork()
 		n.runtimeError = err.Error()
-		_ = n.SetLabel("invalid XHTTP config")
+		_ = n.SetLabel("invalid stream transport config")
 		return
 	}
 	if n.config.reverseEnabled {

@@ -633,6 +633,30 @@ for protocol, base, mode in (
             sing["inbounds"][-2]["tls"] = sing_server_tls
             sing["outbounds"][-1]["tls"] = sing_client_tls
         sing["route"]["rules"].append({"inbound": [client], "action": "route", "outbound": client})
+# Port 19300 exists only on the two mock networks. Each UDP mapping
+# forwards it to the independent sing-box listener on the host.
+for route in ("QUIC route", "Replacement QUIC route"):
+    node(route, "MockNetwork")
+    node(route + " mapping", "PortMapping", [f"Network -> [{route}] Network"],
+         protocol="udp", listenHost="127.0.0.1", listenPort=19300, targetPort=19301)
+allowed.extend(("Client quic", "Server quic"))
+node("Client quic", "VlessClient", ["out -> [QUIC route] Network"],
+     network="quic", tlsEnabled=True, serverName="vless.test", address="127.0.0.1:19300", uuidSecret="peer")
+# sing-box reaches the graph listener through the GOST UDP forwarder.
+node("QUIC ingress", "SocksServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+     socksHost="127.0.0.1", socksPort=19305, wsHost="", wsPort=0, defaultListenHost="127.0.0.1", commands={"cmdGostUDPTun": True})
+node("Server quic", "VlessServer", ["listen -> [Backend] Network", "proxy -> [Transport] Network"],
+     network="quic", tlsEnabled=True, serverName="vless.test", address="127.0.0.1:19304",
+     users=[{"id": "test", "uuidSecret": "peer"}])
+node("SOCKS quic", "LocalProxy", ["proxy -> [Client quic] Network"],
+     socksHost="127.0.0.1", socksPort=19302, wsHost="", wsPort=0)
+sing["inbounds"].extend([
+    {"type": "vless", "tag": "Server quic", "listen": "127.0.0.1", "listen_port": 19301,
+     "users": [{"uuid": identity}], "tls": sing_server_tls, "transport": {"type": "quic"}},
+    {"type": "socks", "tag": "quic-socks", "listen": "127.0.0.1", "listen_port": 19303}])
+sing["outbounds"].append({"type": "vless", "tag": "Client quic", "server": "127.0.0.1", "server_port": 19306,
+                          "uuid": identity, "tls": sing_client_tls, "transport": {"type": "quic"}})
+sing["route"]["rules"].append({"inbound": ["quic-socks"], "action": "route", "outbound": "Client quic"})
 Path("sing.json").write_text(json.dumps(sing))
 
 # Fallback rules run on the same listener as an authenticated Xray client.

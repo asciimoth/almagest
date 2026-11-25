@@ -19,9 +19,9 @@ import (
 // Serve accepts carriers only from listener. Limit physical connections and
 // HTTP requests independently because an HTTP/2 client can multiplex requests.
 func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Config, limit int, timeout time.Duration, handle func(context.Context, net.Conn)) error {
-	if p.UsesHTTP3() {
+	if p.Network == "quic" || p.UsesHTTP3() {
 		_ = listener.Close()
-		return errors.New("HTTP/3 requires a packet listener")
+		return errors.New("QUIC requires a packet listener")
 	}
 	if err := p.Validate(); err != nil {
 		_ = listener.Close()

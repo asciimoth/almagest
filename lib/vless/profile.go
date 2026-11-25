@@ -54,7 +54,10 @@ func (c config) validateProfile() error {
 	if err := c.mux.Validate(); err != nil {
 		return err
 	}
-	if c.mux.Enabled() && (c.stream.HTTP() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
+	if c.stream.Network == "quic" && (!c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
+		return errors.New("V2Ray QUIC requires built-in TLS, TCP destinations and encryption none")
+	}
+	if c.mux.Enabled() && (!c.stream.Raw() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("TCP mux requires raw transport with ordinary TLS or external TLS")
 	}
 	if err := c.stream.Validate(); err != nil {
@@ -132,7 +135,7 @@ func (c config) validateProfile() error {
 	if c.server && c.flow != "" {
 		return errors.New("unsupported VLESS flow: select flow on each server user")
 	}
-	visionCarrier := encrypted || c.tlsEnabled && !c.stream.HTTP()
+	visionCarrier := encrypted || c.tlsEnabled && c.stream.Raw()
 	checkFlow := func(flow string) error {
 		if flow == "" {
 			return nil

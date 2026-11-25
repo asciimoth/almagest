@@ -25,6 +25,7 @@ import (
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
+	"github.com/asciimoth/formular"
 	"github.com/gofrs/uuid/v5"
 	wire "github.com/sagernet/sing-vmess/vless"
 )
@@ -712,6 +713,55 @@ func TestDownloadRealityEquivalentEdits(t *testing.T) {
 		next, err := c.withValues(map[string]any{tc.key: tc.value}, false)
 		if err != nil || c.sameRuntime(next) != tc.equivalent {
 			t.Errorf("%s=%q: equivalent = %t, error = %v", tc.key, tc.value, c.sameRuntime(next), err)
+		}
+	}
+}
+
+func TestV2RayQUICProfile(t *testing.T) {
+	for _, server := range []bool{false, true} {
+		raw := defaults(server)
+		c := raw
+		c.stream.Network = "quic"
+		if err := c.validateProfile(); err != nil {
+			t.Fatal(err)
+		}
+		if c.sameRuntime(raw) {
+			t.Fatal("changing QUIC to raw must replace the graph transport")
+		}
+		explicit := c
+		explicit.alpn = "h3"
+		explicit.stream.Path = "/unused"
+		if !c.sameRuntime(explicit) {
+			t.Fatal("equivalent QUIC settings would close active streams")
+		}
+		flow := map[string]any{"flow": visionFlow}
+		reverse := map[string]any{"reverseEnabled": true}
+		encryption := map[string]any{"encryption": encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+		if server {
+			flow = map[string]any{"users": []formular.ArrayElementValue{{ID: "one", Values: map[string]any{"flow": visionFlow}}}}
+			reverse = map[string]any{"users": []formular.ArrayElementValue{{ID: "one", Values: map[string]any{"reverseRole": roleBridge}}}}
+			encryption = map[string]any{"decryption": encMethod + ".native.0s"}
+		}
+		for _, tc := range []struct {
+			fields map[string]any
+			want   string
+		}{
+			{map[string]any{"tlsEnabled": false}, "V2Ray QUIC requires"},
+			{map[string]any{"udpEnabled": true}, "V2Ray QUIC requires"},
+			{map[string]any{"security": "reality"}, "V2Ray QUIC requires"},
+			{encryption, "V2Ray QUIC requires"},
+			{map[string]any{"muxProtocol": "yamux"}, "TCP mux requires raw"},
+			{reverse, "reverse requires raw"},
+			{flow, "unsupported VLESS flow"},
+		} {
+			if _, err := c.withValues(tc.fields, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("QUIC edit %v: want %q, got %v", tc.fields, tc.want, err)
+			}
+		}
+		// Legacy QUIC settings describe a different wire protocol.
+		fields := map[string]any{"network": "quic", "quicSettings": map[string]any{"security": "aes-128-gcm"}}
+		if _, err := readConfig(configer.NewMemory(fields), server); err == nil || !strings.Contains(err.Error(), "quicSettings") {
+			t.Errorf("restored unsupported QUIC settings: %v", err)
 		}
 	}
 }

@@ -18,6 +18,7 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
 		"type=xhttp",
 		"type=xhttp&mode=auto",
+		"type=quic&security=tls&sni=server.example",
 		"type=xhttp&mode=stream-up",
 		"type=xhttp&security=tls&sni=up.test&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":"2-4","hMaxRequestTimes":10},"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"reality","realitySettings":{"serverName":"r.test","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","fingerprint":"chrome","shortId":"01"}}}`),
 		"type=xhttp&mode=auto&security=reality&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sni=r.test&extra=" + url.QueryEscape(`{"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"tls.test","verifyPeerCertByName":"down.test","pinnedPeerCertSha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`),
@@ -126,7 +127,7 @@ func TestShareExternalTLS(t *testing.T) {
 	if err != nil || u.Host != "external.example:443" || u.Query().Get("sni") != "new.example" || strings.Contains(link, "inactive") {
 		t.Fatal("export used wrong external endpoint fields")
 	}
-	for _, q := range []string{"security=tls&flow=xtls-rprx-vision", "security=reality&fp=chrome&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
+	for _, q := range []string{"security=tls&type=quic", "security=tls&flow=xtls-rprx-vision", "security=reality&fp=chrome&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
 		p, err = parseShare(shareBase + q)
 		if err != nil {
 			t.Fatal(err)

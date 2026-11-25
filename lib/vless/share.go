@@ -73,7 +73,7 @@ func parseShare(raw string) (shareProfile, error) {
 	if q.Has("type") {
 		p.stream.Network = q.Get("type")
 		switch p.stream.Network {
-		case "tcp", "raw", "grpc", "ws", "xhttp":
+		case "tcp", "raw", "grpc", "ws", "xhttp", "quic":
 		default:
 			return p, errors.New("type: unsupported stream network")
 		}
@@ -212,6 +212,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	if local != "" {
 		if c.downloadAddress != "" && c.downloadAddress != c.address {
 			return c, "", errors.New("localEndpoint: separate download address requires its own TLS forwarder")
+		}
+		if c.stream.Network == "quic" {
+			return c, "", errors.New("V2Ray QUIC requires built-in TLS")
 		}
 		if c.runtimeStream().UsesHTTP3() {
 			return c, "", errors.New("HTTP/3 requires built-in TLS")

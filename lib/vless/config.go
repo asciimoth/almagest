@@ -378,7 +378,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
 func validateExtensions(values map[string]any) error {
-	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "xhttpSettings"} {
+	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "xhttpSettings", "quicSettings"} {
 		if _, exists := values[key]; exists {
 			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 		}
@@ -618,6 +618,9 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[stri
 }
 
 func (c config) effectiveALPN() string {
+	if c.stream.Network == "quic" && c.alpn == "" {
+		return "h3"
+	}
 	if alpn := c.runtimeStream().ALPN(); alpn != "" {
 		return alpn
 	}
@@ -647,9 +650,16 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 		return nil, result.EffectiveName, err
 	}
 	cfg := result.Config
-	if usesVision(c.flow) && c.encryption == "none" {
+	var requiresTLS13 string
+	switch {
+	case c.stream.Network == "quic":
+		requiresTLS13 = "V2Ray QUIC"
+	case usesVision(c.flow) && c.encryption == "none":
+		requiresTLS13 = "Vision"
+	}
+	if requiresTLS13 != "" {
 		if cfg.MinVersion > tls.VersionTLS13 || (cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS13) {
-			return nil, result.EffectiveName, errors.New("the TLS policy must permit TLS 1.3 for Vision")
+			return nil, result.EffectiveName, fmt.Errorf("the TLS policy must permit TLS 1.3 for %s", requiresTLS13)
 		}
 		cfg.MinVersion, cfg.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
 	}

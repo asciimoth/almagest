@@ -24,8 +24,8 @@ destinations and report the source of each reply. Select `packetaddr` for
 sing-box peers that use addressed packets with IPv4 or IPv6 destinations. Supply
 an IP address without a zone for each destination. A `packetaddr` frame can
 carry up to 65,528 payload bytes for IPv4 or 65,516 for IPv6. The transport
-selects the connection to the server. HTTP/3 uses UDP on **out**. Other
-transports use TCP.
+selects the connection to the server. HTTP/3 and V2Ray QUIC use UDP on **out**.
+Other transports use TCP.
 
 Select a secret that contains a UUID in the standard 36-character form or a
 custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with
@@ -86,6 +86,15 @@ and Vision with encryption set to `none`.
 Restore either VLESS example from **Snapshots → Examples**, then send a request
 from **HTTP Client**. Each example includes a demo UUID in its database. Only
 **VLESS Client** and **VLESS Server** can read it.
+
+## V2Ray QUIC
+
+Set `transport.type` to `quic` on the sing-box peer. On this node, select
+**quic**, enable built-in TLS, and connect **out** to a Network that supports
+UDP. The TLS policy must permit TLS 1.3. The default ALPN is `h3`. Each TCP
+connection to a destination uses its own bidirectional stream on the shared QUIC
+connection. Leave the VLESS flow empty, disable UDP destinations, and use `none`
+for VLESS Encryption and TCP mux.
 
 ## HTTP transports and VLESS Encryption
 

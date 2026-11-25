@@ -1,4 +1,4 @@
-// Package streamtransport carries byte streams over graph-owned HTTP connections.
+// Package streamtransport carries byte streams over graph-owned connections.
 package streamtransport
 
 import (
@@ -18,6 +18,7 @@ type Profile struct {
 	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
 }
 
+func (p Profile) Raw() bool  { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
 func (p Profile) HTTP() bool { return p.Network == "ws" || p.Network == "grpc" || p.Network == "xhttp" }
 
 // UsesHTTP3 reports whether either active XHTTP leg requires a packet route.
@@ -49,7 +50,7 @@ func (p Profile) Validate() error {
 		return errors.New("HTTP/3 requires XHTTP")
 	}
 	switch p.Network {
-	case "raw", "tcp":
+	case "raw", "tcp", "quic":
 		return nil
 	case "ws", "xhttp", "grpc":
 	default:
@@ -133,6 +134,9 @@ func (p Profile) path() string {
 
 // Active omits settings that have no effect on the current stream.
 func (p Profile) Active() Profile {
+	if p.Network == "quic" {
+		return Profile{Network: "quic"}
+	}
 	if !p.HTTP() {
 		return Profile{}
 	}

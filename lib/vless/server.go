@@ -12,6 +12,7 @@ import (
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/streammux"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
@@ -434,10 +435,14 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		}
 		ready(label)
 	}
-	if s.stream.UsesHTTP3() {
+	if s.stream.Network == "quic" || s.stream.UsesHTTP3() {
+		serve := s.stream.ServeHTTP3
+		if s.stream.Network == "quic" {
+			serve = streamtransport.ServeV2RayQUIC
+		}
 		cfg := s.tls
 		s.tls = nil
-		return s.stream.ServeHTTP3(ctx, network, address, cfg, maxSessions, handshakeTimeout, publish, func(ctx context.Context, c net.Conn) { s.serve(ctx, c, handshakeTimeout) })
+		return serve(ctx, network, address, cfg, maxSessions, handshakeTimeout, publish, func(ctx context.Context, c net.Conn) { s.serve(ctx, c, handshakeTimeout) })
 	}
 	listener, err := network.Listen(ctx, "tcp", address)
 	if err != nil {

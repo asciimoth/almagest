@@ -480,11 +480,16 @@ func TestClientWithdrawsLiveOutput(t *testing.T) {
 	peer = dial(output, rotated)
 	apply(map[string]any{"tlsEnabled": false, "serverName": "inactive.test"})
 	apply(map[string]any{"tlsEnabled": false, "security": "reality"})
-	apply(map[string]any{"tlsEnabled": true, "flow": wire.FlowVision, "tlsConfig": "legacy"})
-	e2etest.Eventually(t, func() bool {
-		item, ok := e.MenuItem(client, "config", "configError")
-		return ok && strings.Contains(item.Text, "TLS 1.3")
-	}, "incompatible TLS policy reported before replacing the client")
+	for profile, fields := range map[string]map[string]any{
+		"V2Ray QUIC": {"tlsEnabled": true, "network": "quic", "tlsConfig": "legacy"},
+		"Vision":     {"tlsEnabled": true, "flow": wire.FlowVision, "tlsConfig": "legacy"},
+	} {
+		apply(fields)
+		e2etest.Eventually(t, func() bool {
+			item, ok := e.MenuItem(client, "config", "configError")
+			return ok && strings.Contains(item.Text, "TLS 1.3 for "+profile)
+		}, "incompatible TLS policy reported before replacing the client")
+	}
 	if !links.NetworkIsReady(output.Network) {
 		t.Fatal("unchanged or invalid edit withdrew output")
 	}
