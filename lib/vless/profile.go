@@ -60,7 +60,7 @@ func (c config) validateProfile() error {
 	if c.mux.Enabled() && (!c.stream.Raw() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("TCP mux requires raw transport with ordinary TLS or external TLS")
 	}
-	if err := c.stream.Validate(); err != nil {
+	if err := c.configuredStream().Validate(); err != nil {
 		return err
 	}
 	if (c.stream.Mode == "packet-up" || c.stream.Mode == "auto") && c.stream.Split() && (c.server && c.stream.MinPostIntervalMS != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
@@ -125,7 +125,7 @@ func (c config) validateProfile() error {
 				return errors.New("HTTP/3 download requires built-in TLS")
 			}
 		}
-		if alpn := c.runtimeStream().ALPN(); c.tlsEnabled && alpn != "" && c.alpn != "" && c.alpn != alpn {
+		if alpn := c.runtimeStream().ALPN(); (c.tlsEnabled || c.stream.Network == "http") && alpn != "" && c.alpn != "" && c.alpn != alpn {
 			return errors.New("incompatible ALPN for this HTTP transport")
 		}
 	}

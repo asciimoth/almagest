@@ -98,6 +98,24 @@ for VLESS Encryption and TCP mux.
 
 ## HTTP transports and VLESS Encryption
 
+For WebSocket early data, set **Maximum WebSocket early bytes** on both peers.
+Zero disables early data. The largest supported limit is 16384 bytes. Set
+**Early data header name** to the peer's header, or leave it empty to carry the
+bytes in the request path. The remaining bytes use binary WebSocket frames. To
+share an early-data profile by URI, use a named early-data header. A profile
+with custom request headers cannot be exported. Set those headers on the client
+after import.
+
+The gRPC mode `gun` uses `/SERVICE/Tun` by default. Select `multi` for
+`/SERVICE/TunMulti`. To use a custom method, enter the full path in **gRPC
+service name**, for example `/graph/rpc/Batch`.
+
+For `httpupgrade`, match the HTTP host and path. For sing-box `http`, also match
+**HTTP method** (default `PUT`). Built-in TLS defaults to HTTP/2. External TLS
+defaults to HTTP/1.1. For an external HTTP/2 forwarder, select ALPN `h2`. For
+WebSocket, HTTPUpgrade, and V2Ray HTTP, enter one `Name: value` per line in
+**HTTP request headers**.
+
 Select the same **Stream transport** on both nodes. With encryption set to
 `none`, use an empty flow. For UDP destinations, enable UDP on both peers and
 select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
@@ -105,11 +123,11 @@ both ends. The client first connects through **out**, completes TLS, then opens
 the HTTP stream and sends the VLESS request. The HTTP host can differ from the
 dial address and certificate name.
 
-| Transport | Peer settings                                                                        |
-| --------- | ------------------------------------------------------------------------------------ |
-| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.                |
-| `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and the single-hunk `Tun` RPC. |
-| `xhttp`   | Match the host, path, mode, and HTTP version.                                        |
+| Transport | Peer settings                                                                  |
+| --------- | ------------------------------------------------------------------------------ |
+| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.          |
+| `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and match the gRPC mode. |
+| `xhttp`   | Match the host, path, mode, and HTTP version.                                  |
 
 XHTTP uses HTTP/2 by default. For HTTP/3, set **ALPN** to `h3` and use built-in
 TLS. The **out** network must support UDP to the peer. For a split profile, set

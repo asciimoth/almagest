@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/coder/websocket"
 	"golang.org/x/net/netutil"
 )
 
@@ -35,8 +34,8 @@ func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Conf
 	ctx, cancel := context.WithCancel(ctx)
 	slots := make(chan struct{}, limit)
 	protocols := new(http.Protocols)
-	protocols.SetHTTP1(p.Network == "ws")
-	if p.Network != "ws" {
+	protocols.SetHTTP1(p.ALPN() == "http/1.1")
+	if p.ALPN() == "h2" {
 		protocols.SetHTTP2(cfg != nil)
 		protocols.SetUnencryptedHTTP2(cfg == nil)
 	}
@@ -83,26 +82,35 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		if endpoint.Port() == "" {
 			host = strings.TrimSuffix(host, ":")
 		}
-		if ctx.Err() != nil || !strings.EqualFold(host, endpoint.Host) || r.URL.EscapedPath() != path {
+		if ctx.Err() != nil || !strings.EqualFold(host, endpoint.Host) {
 			http.NotFound(w, r)
 			return
 		}
 		if p.Network == "ws" {
-			ws, err := websocket.Accept(w, r, nil)
-			if err == nil {
-				defer ws.CloseNow() //nolint:errcheck
-				handle(ctx, websocket.NetConn(ctx, ws, websocket.MessageBinary))
-			}
+			p.serveWebSocket(ctx, w, r, path, handle)
 			return
 		}
-		if r.Method != http.MethodPost || r.ProtoMajor != p.httpMajor() || (p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
+		if r.URL.EscapedPath() != path {
 			http.NotFound(w, r)
 			return
 		}
-		if p.Network == "grpc" {
+		if p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 {
+			p.serveHTTP1(ctx, w, r, handle)
+			return
+		}
+		method := http.MethodPost
+		if p.Network == "http" {
+			method = p.httpMethod()
+		}
+		if r.Method != method || r.ProtoMajor != p.httpMajor() || (p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
+			http.NotFound(w, r)
+			return
+		}
+		switch p.Network {
+		case "grpc":
 			w.Header().Set("Content-Type", "application/grpc")
 			w.Header().Set("Trailer", "Grpc-Status")
-		} else {
+		case "xhttp":
 			w.Header().Set("Content-Type", "text/event-stream")
 		}
 		ctrl := http.NewResponseController(w)
@@ -111,8 +119,8 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		}
 		stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl, local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
 		if p.Network == "grpc" {
-			stream.reader = &hunkReader{source: r.Body}
-			stream.writer = hunkWriter{w}
+			stream.reader = &hunkReader{source: r.Body, multi: p.GRPCMode == "multi"}
+			stream.writer = hunkWriter{w, p.GRPCMode == "multi"}
 		}
 		handle(r.Context(), stream)
 		if p.Network == "grpc" {

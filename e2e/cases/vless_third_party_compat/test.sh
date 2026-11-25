@@ -48,6 +48,17 @@ for base in 12500 12510 12520 12530 12540; do
    split_forwarders+=("$!")
  done
 done
+# Inspect the cleartext handshake before the concurrent transfer checks.
+while read -r _ base _ inspection; do
+ [[ $inspection == capture ]] || continue
+ for offset in 1 4; do
+   port=$((base+offset))
+   target=$base
+   if ((offset == 1)); then target=$((base+5)); fi
+   socat -v "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" "TCP:127.0.0.1:$target" 2>"$E2E_RUNTIME/handshake-$port.log" &
+   split_forwarders+=("$!")
+ done
+done < stream-cases
 gost -L 'udp://127.0.0.1:19306/127.0.0.1:19304' -F 'socks5://127.0.0.1:19305' >"$E2E_RUNTIME/quic-forward.log" 2>&1 &
 split_forwarders+=("$!")
 retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC UDP forwarder' sh -c 'ss -Huln "sport = :19306" | grep -q 19306' || fail "GOST failed to bind"
@@ -127,22 +138,46 @@ for port in 14742 14743; do
 done
 mapfile -t stream_cases < stream-cases
 for stream_case in "${stream_cases[@]}"; do
- read -r mode base <<< "$stream_case"
+ read -r mode base peer inspection <<< "$stream_case"
  wait_node_label "$(node_id_by_name "Server $mode")" "127.0.0.1:$base" || fail "server $mode did not bind"
  wait_node_label "$(node_id_by_name "Client $mode")" "127.0.0.1:$((base+1))" || fail "client $mode unavailable"
  wait_socks_listener "$((base+2))"
- if [[ $mode == encrypted-*-wrong-* ]]; then
-   expect_rejection "$((base+2))" http://target.xray.test:18091/
-   expect_rejection "$((base+3))" http://target.almagest.test:18090/
+ peer_target=http://target.xray.test:18091/
+ graph_target=http://target.almagest.test:18090/
+ if [[ $peer == sing-box ]]; then
+   # Use an IPv4 destination in both roles for the 26-byte VLESS header.
+   peer_target=http://127.0.0.1:18091/
+   graph_target=http://127.0.0.1:18090/
+ fi
+ if [[ $mode == encrypted-*-wrong-* || $mode == *-wrong-path ]]; then
+   expect_rejection "$((base+2))" "$peer_target"
+   expect_rejection "$((base+3))" "$graph_target"
    continue
  fi
  headers=()
- if [[ $mode == *packet-up* || $mode == h3-* ]]; then
+ if [[ $mode == *packet-up* || $mode == h3-* || $mode == grpc-multi ]]; then
    # Cross QUIC packet boundaries and exercise multiple POSTs in packet-up mode.
    headers=(-H "X-Test-Data: $(head -c 24576 tls-target/large.bin | base64 -w0)")
  fi
- [[ "$(get_target "$((base+3))" "${headers[@]}" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "Xray client $mode"
- [[ "$(get_target "$((base+2))" "${headers[@]}" http://target.xray.test:18091/)" == 'Xray target' ]] || fail "Xray server $mode"
+ [[ "$(get_target "$((base+3))" "${headers[@]}" "$graph_target")" == 'Almagest target' ]] || fail "$peer client $mode"
+ [[ "$(get_target "$((base+2))" "${headers[@]}" "$peer_target")" == 'Xray target' ]] || fail "$peer server $mode"
+ if [[ $inspection == capture ]]; then
+   for offset in 1 4; do
+     port=$((base+offset))
+     capture="$E2E_RUNTIME/handshake-$port.log"
+     sender=client
+     if ((offset == 4)); then sender=peer; fi
+     grep -aiFq "X-Graph: $sender" "$capture" || fail "custom header on $port"
+     grep -aiFq 'Host: route.test' "$capture" || fail "host on $port"
+     case "$mode" in
+       ws-limit) grep -aiEq 'X-Early: [a-zA-Z0-9_-]{35}[^a-zA-Z0-9_-]' "$capture" || fail "26 early bytes on $port" ;;
+       ws-over) grep -aiEq 'Sec-WebSocket-Protocol: [a-zA-Z0-9_-]{34}[^a-zA-Z0-9_-]' "$capture" || fail "25 early bytes on $port" ;;
+       ws-path) grep -aEq 'GET /transport[a-zA-Z0-9_-]{16} HTTP/1.1' "$capture" || fail "12 early bytes on $port" ;;
+       ws-zero|httpupgrade) grep -aFq 'GET /transport HTTP/1.1' "$capture" || fail "GET on $port" ;;
+       http1) grep -aFq 'POST /transport HTTP/1.1' "$capture" || fail "POST on $port" ;;
+     esac
+   done
+ fi
  if [[ $mode == stream-up* || $mode == auto || $mode == packet-up* ]]; then
    for port in "$((base+5))" "$((base+6))"; do
      grep -Fq 'starting data transfer loop' "$E2E_RUNTIME/download-$port.log" || fail "unused download endpoint on $port"
@@ -151,7 +186,7 @@ for stream_case in "${stream_cases[@]}"; do
  if ((base >= 12300)); then
    # Concurrent connections exercise HTTP carriers and encryption ticket reuse.
    for port in "$((base+2))" "$((base+3))"; do
-     if ((port == base+2)); then url=http://target.xray.test:18091/; body='Xray target'; else url=http://target.almagest.test:18090/; body='Almagest target'; fi
+     if ((port == base+2)); then url=$peer_target; body='Xray target'; else url=$graph_target; body='Almagest target'; fi
      get_target "$port" "$url" >"$E2E_RUNTIME/parallel-body" &
      request=$!
      [[ "$(get_target "$port" "$url")" == "$body" ]] || fail "concurrent request on $port"

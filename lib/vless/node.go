@@ -373,6 +373,9 @@ func (n *settings) block() formular.Block {
 	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
 	for i := start; i < len(items); i++ {
 		condition := formular.FieldEquals("tlsEnabled", false)
+		if items[i].ID == "alpn" {
+			condition = formular.AllStateConditions(condition, formular.FieldNotEquals("network", "http"))
+		}
 		if c.server || items[i].ID != "serverName" {
 			condition = formular.AnyStateConditions(condition, formular.FieldEquals("security", "reality"))
 		}
@@ -404,8 +407,18 @@ func (n *settings) streamFields() []formular.Item {
 	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	items := []formular.Item{
-		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "xhttp", "quic")),
+		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic")),
 		host, path, service, mode,
+	}
+	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))
+	items = append(items,
+		formular.IntField("maxEarlyData", "Maximum WebSocket early bytes", c.stream.MaxEarlyData, wsOnly),
+		formular.TextField("earlyDataHeaderName", "Early data header name", c.stream.EarlyDataHeaderName, wsOnly),
+		formular.TextField("grpcMode", "gRPC mode", c.stream.GRPCMode, formular.AllowedValues("", "gun", "multi"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))),
+		formular.TextField("httpMethod", "HTTP method", c.stream.Method, formular.ReadonlyWhen(formular.FieldNotEquals("network", "http"))))
+	if !c.server {
+		inactive := formular.AllStateConditions(formular.FieldNotEquals("network", "ws"), formular.FieldNotEquals("network", "http"), formular.FieldNotEquals("network", "httpupgrade"))
+		items = append(items, formular.MultilineTextField("requestHeaders", "HTTP request headers", c.stream.Headers, formular.ReadonlyWhen(inactive)))
 	}
 	splitInactive := formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one"))
 	splitOnly := formular.ReadonlyWhen(splitInactive)

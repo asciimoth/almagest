@@ -16,6 +16,13 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=ws&security=tls&path=%2Fwith%20space&host=ws.example",
 		"type=grpc&authority=grpc.example&serviceName=Graph&mode=gun",
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
+		"type=grpc&mode=multi&serviceName=%2Fgraph%2Frpc%2FBatch",
+		"type=grpc&mode=multi&serviceName=%2Fgraph%2Frpc%2FPipe%7CBatch",
+		"type=http&security=tls&host=relay.test&path=%2Fgraph",
+		"type=ws&path=%2Fgraph%3Fed%3D128",
+		"type=ws&path=%2Fgraph&ed=128&eh=X-Early",
+		"type=httpupgrade&host=relay.test&path=%2Fgraph",
+		"type=http&method=PATCH&host=relay.test&path=%2Fgraph",
 		"type=xhttp",
 		"type=xhttp&mode=auto",
 		"type=quic&security=tls&sni=server.example",
@@ -86,6 +93,9 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"security":"none","xhttpSettings":{"path":"/trimmed "}}}`), "path"},
 		{"type=xhttp&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"serverName":"bad name"},"xhttpSettings":{"host":"down.test"}}}`), "server name"},
 		{"type=ws&security=tls&flow=xtls-rprx-vision", "flow"},
+		{"type=ws&ed=26&path=%2Fgraph%3Fed%3D25", "ed"}, {"type=ws&eh=X-Early", "ed"},
+		{"type=ws&ed=26&eh=Connection", "header"}, {"type=ws&ed=16385", "16384"},
+		{"type=http&security=tls&method=HEAD", "method"}, {"type=http&security=tls&method=CONNECT", "method"},
 		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
@@ -382,5 +392,52 @@ func TestShareSplitHTTPVersions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHTTPExternalALPN(t *testing.T) {
+	for _, alpn := range []string{"h2", "http/1.1"} {
+		p, err := parseShare(shareBase + "type=http&security=tls&alpn=" + url.QueryEscape(alpn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _, err := p.preview("127.0.0.1:8443")
+		if err != nil || c.tlsEnabled || c.runtimeStream().ALPN() != alpn {
+			t.Fatalf("external carrier for %s: %v", alpn, err)
+		}
+		p.config = c
+		link, err := p.export(ShareOptions{Security: "tls", Endpoint: "public.test:443", SNI: "public.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := parseShare(link)
+		if err != nil || next.runtimeStream().ALPN() != alpn {
+			t.Fatalf("reimport changed %s: %v", alpn, err)
+		}
+		if _, err := c.withValues(map[string]any{"alpn": "h3"}, false); err == nil {
+			t.Fatal("accepted HTTP/3 for an external V2Ray HTTP carrier")
+		}
+	}
+}
+
+func TestShareRejectsUnrepresentableHTTPSettings(t *testing.T) {
+	for _, tc := range []struct{ network, headers, field string }{
+		{"http", "X-Test: private-value", "requestHeaders"},
+		{"httpupgrade", "X-Test: private-value", "requestHeaders"},
+		{"ws", "X-Test: private-value", "requestHeaders"},
+		{"ws", "", "earlyDataHeaderName"},
+	} {
+		p, err := parseShare(shareBase + "type=" + tc.network + "&security=tls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.stream.Headers = tc.headers
+		if tc.headers == "" {
+			p.stream.MaxEarlyData = 12 // Early bytes in the path have no share-link representation.
+		}
+		link, err := p.export(ShareOptions{})
+		if link != "" || err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "private-value") {
+			t.Errorf("%s export should reject %s without exposing its value", tc.network, tc.field)
+		}
 	}
 }

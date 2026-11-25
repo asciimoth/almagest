@@ -17,10 +17,13 @@ import (
 )
 
 func TestConcurrentStreamsAndShutdown(t *testing.T) {
-	for _, name := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up", "auto/xhttp", "auto/stream-up", "auto/packet-up"} {
+	for _, name := range []string{"ws", "grpc", "httpupgrade", "http", "http2", "xhttp", "stream-up", "packet-up", "auto/xhttp", "auto/stream-up", "auto/packet-up"} {
 		t.Run(name, func(t *testing.T) {
 			network := strings.TrimPrefix(name, "auto/")
 			profile := Profile{Network: network, Host: "bücher.test:443", ServiceName: "Tunnel", Path: "/relay", Mode: "stream-one"}
+			if network == "http2" {
+				profile.Network, profile.HTTP2 = "http", true
+			}
 			if network == "stream-up" || network == "packet-up" {
 				profile.Network = "xhttp"
 				profile.Mode = network
@@ -88,7 +91,7 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					checkHTTP2Upload(t, c, network == "packet-up")
+					checkStreamUpload(t, c, network == "packet-up")
 				})
 			}
 			var active []net.Conn
@@ -128,7 +131,7 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 	}
 }
 
-func checkHTTP2Upload(t *testing.T, c net.Conn, packetUp bool) {
+func checkStreamUpload(t *testing.T, c net.Conn, packetUp bool) {
 	t.Helper()
 	defer c.Close() //nolint:errcheck
 	_ = c.SetWriteDeadline(time.Now())
@@ -311,7 +314,7 @@ func TestGRPCPartialWrite(t *testing.T) {
 		}
 		_ = r.CloseWithError(err)
 	}()
-	n, err := (hunkWriter{w}).Write(data)
+	n, err := (hunkWriter{dest: w}).Write(data)
 	if n != 64<<10 || !errors.Is(err, errPartialHunk) || !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("interrupted write = %d, %v", n, err)
 	}
@@ -338,7 +341,7 @@ func TestGRPCResponseStatus(t *testing.T) {
 					w.Header().Set("Grpc-Status", tc.status)
 				}
 				if tc.body != "" {
-					if _, err := (hunkWriter{w}).Write([]byte(tc.body)); err != nil {
+					if _, err := (hunkWriter{dest: w}).Write([]byte(tc.body)); err != nil {
 						t.Error(err)
 					}
 				}

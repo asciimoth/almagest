@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -73,7 +74,7 @@ func parseShare(raw string) (shareProfile, error) {
 	if q.Has("type") {
 		p.stream.Network = q.Get("type")
 		switch p.stream.Network {
-		case "tcp", "raw", "grpc", "ws", "xhttp", "quic":
+		case "tcp", "raw", "grpc", "ws", "xhttp", "quic", "http", "httpupgrade":
 		default:
 			return p, errors.New("type: unsupported stream network")
 		}
@@ -118,20 +119,50 @@ func parseShare(raw string) (shareProfile, error) {
 			if err != nil {
 				return p, err
 			}
-		case key == "host" && (p.stream.Network == "ws" || p.stream.Network == "xhttp"):
+		case key == "host" && p.stream.HTTP() && p.stream.Network != "grpc":
 			p.stream.Host = v
-		case key == "path" && (p.stream.Network == "ws" || p.stream.Network == "xhttp"):
+		case key == "path" && p.stream.HTTP() && p.stream.Network != "grpc":
 			p.stream.Path = v
 		case key == "authority" && p.stream.Network == "grpc":
 			p.stream.Host = v
 		case key == "serviceName" && p.stream.Network == "grpc":
 			p.stream.ServiceName = v
-		case key == "mode" && p.stream.Network == "grpc" && v == "gun":
+		case key == "method" && p.stream.Network == "http":
+			p.stream.Method = v
+		case (key == "ed" || key == "eh") && p.stream.Network == "ws": // Parsed together below.
+		case key == "mode" && p.stream.Network == "grpc" && (v == "gun" || v == "multi"):
+			p.stream.GRPCMode = v
 		case key == "extra" && p.stream.Network == "xhttp": // Parse after the outer TLS identity and mode.
 		case key == "mode" && p.stream.Network == "xhttp":
 			p.stream.Mode = v
 		default:
 			return p, fmt.Errorf("%s: unsupported for this profile", key)
+		}
+	}
+	if p.stream.Network == "ws" {
+		size := q.Get("ed")
+		if path, v, ok := strings.Cut(p.stream.Path, "?ed="); ok {
+			if q.Has("ed") || q.Has("eh") {
+				return p, errors.New("ed: repeated early data setting")
+			}
+			p.stream.Path, size = path, v
+			if size == "" {
+				return p, errors.New("ed: missing size")
+			}
+		}
+		if size != "" || q.Has("ed") || q.Has("eh") {
+			n, err := strconv.Atoi(size)
+			if err != nil || n < 0 {
+				return p, errors.New("ed: invalid early data size")
+			}
+			p.stream.MaxEarlyData = n
+			p.stream.EarlyDataHeaderName = "Sec-WebSocket-Protocol"
+			if q.Has("eh") {
+				if q.Get("eh") == "" {
+					return p, errors.New("eh: missing early data header name")
+				}
+				p.stream.EarlyDataHeaderName = q.Get("eh")
+			}
 		}
 	}
 	if p.stream.Network == "xhttp" && !q.Has("mode") {
@@ -233,7 +264,11 @@ func (p shareProfile) preview(local string) (config, string, error) {
 			c.downloadSecurity, c.downloadServerName = "", ""
 		}
 		c.replaceShareEndpoint(local)
+		alpn := c.effectiveALPN()
 		c.tlsEnabled, c.serverName, c.alpn = false, "", ""
+		if c.stream.Network == "http" {
+			c.alpn = alpn
+		}
 	}
 	return c, summary, nil
 }
@@ -267,9 +302,23 @@ func (c config) shareQuery() url.Values {
 	case "grpc":
 		set("authority", c.stream.Host)
 		set("serviceName", c.stream.ServiceName)
-	case "ws", "xhttp":
+		if c.stream.GRPCMode == "multi" {
+			set("mode", "multi")
+		}
+	case "ws", "xhttp", "http", "httpupgrade":
 		set("host", c.stream.Host)
 		set("path", c.stream.Path)
+		if network == "http" {
+			set("method", c.stream.Method)
+		}
+		if network == "ws" && c.stream.MaxEarlyData > 0 {
+			if strings.EqualFold(c.stream.EarlyDataHeaderName, "Sec-WebSocket-Protocol") {
+				set("path", c.stream.Path+"?ed="+strconv.Itoa(c.stream.MaxEarlyData))
+			} else if c.stream.EarlyDataHeaderName != "" {
+				set("ed", strconv.Itoa(c.stream.MaxEarlyData))
+				q.Set("eh", c.stream.EarlyDataHeaderName)
+			}
+		}
 		if network == "xhttp" {
 			set("mode", c.stream.Mode)
 			set("extra", c.shareXHTTPExtra())
@@ -287,6 +336,12 @@ func (c *config) replaceShareEndpoint(address string) {
 }
 
 func (p shareProfile) export(o ShareOptions) (string, error) {
+	if p.stream.Active().Headers != "" {
+		return "", errors.New("requestHeaders: custom headers cannot be represented in a share link")
+	}
+	if p.stream.Network == "ws" && p.stream.MaxEarlyData > 0 && p.stream.EarlyDataHeaderName == "" {
+		return "", errors.New("earlyDataHeaderName: path-based early data cannot be represented in a share link")
+	}
 	if !p.tlsEnabled && p.downloadSecurity == "" && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
 		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
 	}
@@ -324,9 +379,13 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 		p.replaceShareEndpoint(o.Endpoint)
 	}
 	if !p.tlsEnabled {
+		httpALPN := p.runtimeStream().ALPN()
 		p.serverName, p.alpn = "", ""
 		switch o.Security {
 		case "none":
+			if p.stream.Network == "http" && httpALPN == "h2" {
+				return "", errors.New("alpn: cleartext HTTP/2 cannot be represented")
+			}
 			if o.SNI != "" || o.ALPN != "" {
 				return "", errors.New("security: TLS settings require TLS")
 			}
@@ -335,6 +394,12 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 				return "", errors.New("external TLS: enter the public endpoint and SNI")
 			}
 			p.tlsEnabled, p.serverName, p.alpn = true, o.SNI, nodekit.NormalizeListText(o.ALPN)
+			if p.stream.Network == "http" {
+				if p.alpn != "" && p.alpn != httpALPN {
+					return "", errors.New("alpn: external HTTP carrier version differs")
+				}
+				p.alpn = httpALPN
+			}
 		default:
 			return "", errors.New("security: specify tls or none for the external endpoint")
 		}

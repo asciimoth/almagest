@@ -3,6 +3,7 @@ package streamtransport
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -10,7 +11,9 @@ import (
 )
 
 type Profile struct {
-	HTTP3                                             bool
+	HTTP2, HTTP3                                      bool
+	Headers, Method, EarlyDataHeaderName, GRPCMode    string
+	MaxEarlyData                                      int
 	DownloadALPN                                      string
 	Xmux                                              Xmux
 	Network, Host, Path, ServiceName, Mode            string
@@ -18,8 +21,10 @@ type Profile struct {
 	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
 }
 
-func (p Profile) Raw() bool  { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
-func (p Profile) HTTP() bool { return p.Network == "ws" || p.Network == "grpc" || p.Network == "xhttp" }
+func (p Profile) Raw() bool { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
+func (p Profile) HTTP() bool {
+	return p.Network == "ws" || p.Network == "grpc" || p.Network == "xhttp" || p.Network == "httpupgrade" || p.Network == "http"
+}
 
 // UsesHTTP3 reports whether either active XHTTP leg requires a packet route.
 func (p Profile) UsesHTTP3() bool {
@@ -33,7 +38,7 @@ func (p Profile) httpMajor() int {
 	return 2
 }
 func (p Profile) ALPN() string {
-	if p.Network == "ws" {
+	if p.Network == "ws" || p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 {
 		return "http/1.1"
 	}
 	if p.Network == "xhttp" && p.HTTP3 {
@@ -52,7 +57,7 @@ func (p Profile) Validate() error {
 	switch p.Network {
 	case "raw", "tcp", "quic":
 		return nil
-	case "ws", "xhttp", "grpc":
+	case "ws", "xhttp", "grpc", "httpupgrade", "http":
 	default:
 		return errors.New("unsupported stream network")
 	}
@@ -60,10 +65,49 @@ func (p Profile) Validate() error {
 		return err
 	}
 	if p.Network == "grpc" {
-		if p.ServiceName == "" || url.PathEscape(p.ServiceName) != p.ServiceName || strings.Contains(p.ServiceName, "/") {
-			return errors.New("enter a gRPC service name")
+		if p.GRPCMode != "" && p.GRPCMode != "gun" && p.GRPCMode != "multi" {
+			return errors.New("select gRPC mode gun or multi")
+		}
+		parts := strings.Split(strings.TrimPrefix(p.ServiceName, "/"), "/")
+		if strings.HasPrefix(p.ServiceName, "/") != (len(parts) > 1) {
+			return errors.New("enter a service name or an absolute RPC path")
+		}
+		if len(parts) > 1 {
+			method, multi, ok := strings.Cut(parts[len(parts)-1], "|")
+			if ok {
+				parts[len(parts)-1] = method
+				parts = append(parts, multi)
+			}
+		}
+		for _, part := range parts {
+			if part == "" || url.PathEscape(part) != part {
+				return errors.New("invalid gRPC service name or method")
+			}
 		}
 		return nil
+	}
+	if p.Network != "xhttp" {
+		if _, err := p.requestHeaders(); err != nil {
+			return err
+		}
+	}
+	if p.Network == "ws" {
+		if p.MaxEarlyData < 0 || p.MaxEarlyData > 16384 {
+			return errors.New("WebSocket early data must be between 0 and 16384 bytes")
+		}
+		if p.EarlyDataHeaderName != "" && (!httpguts.ValidHeaderFieldName(p.EarlyDataHeaderName) || reservedHeader(p.EarlyDataHeaderName) && !strings.EqualFold(p.EarlyDataHeaderName, "Sec-WebSocket-Protocol")) {
+			return errors.New("invalid early data header name")
+		}
+	}
+	if p.Network == "http" {
+		method := p.httpMethod()
+		if !httpguts.ValidHeaderFieldName(method) {
+			return errors.New("invalid HTTP method")
+		}
+		// HEAD has no response body. Ordinary HTTP/2 CONNECT has no path.
+		if p.HTTP2 && (method == http.MethodHead || method == http.MethodConnect) {
+			return errors.New("select an HTTP/2 method other than HEAD or CONNECT")
+		}
 	}
 	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, "?#%\r\n") {
 		return errors.New("enter an absolute HTTP path without a query or fragment")
@@ -114,7 +158,9 @@ func (p Profile) endpoint() (*url.URL, error) {
 	}
 	// net/http removes an empty port when it creates the client request.
 	u.Host = strings.TrimSuffix(host, ":")
-	if p.HTTP3 {
+	// The graph carrier already owns TLS. Keep the scheme in the HTTP/2
+	// request consistent with the sing-box TLS transport.
+	if p.HTTP3 || p.Network == "http" && p.HTTP2 {
 		u.Scheme = "https"
 	}
 	u.Path = p.path()
@@ -124,6 +170,16 @@ func (p Profile) endpoint() (*url.URL, error) {
 func (p Profile) path() string {
 	switch p.Network {
 	case "grpc":
+		if strings.HasPrefix(p.ServiceName, "/") {
+			single, multi, paired := strings.Cut(p.ServiceName, "|")
+			if paired && p.GRPCMode == "multi" {
+				return single[:strings.LastIndex(single, "/")+1] + multi
+			}
+			return single
+		}
+		if p.GRPCMode == "multi" {
+			return "/" + p.ServiceName + "/TunMulti"
+		}
 		return "/" + p.ServiceName + "/Tun"
 	case "xhttp":
 		return strings.TrimSuffix(p.Path, "/") + "/"
@@ -142,6 +198,32 @@ func (p Profile) Active() Profile {
 	}
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
+	}
+	if p.Network != "ws" {
+		p.MaxEarlyData = 0
+	}
+	if p.MaxEarlyData == 0 {
+		p.EarlyDataHeaderName = ""
+	} else {
+		p.EarlyDataHeaderName = http.CanonicalHeaderKey(p.EarlyDataHeaderName)
+	}
+	if p.Network != "http" {
+		p.Method = ""
+		p.HTTP2 = false
+	} else {
+		p.Method = p.httpMethod()
+	}
+	if p.Network != "grpc" || p.GRPCMode == "gun" {
+		p.GRPCMode = ""
+	}
+	if p.Network != "ws" && p.Network != "http" && p.Network != "httpupgrade" {
+		p.Headers = ""
+	} else if p.Headers != "" {
+		if h, err := p.requestHeaders(); err == nil {
+			var normalized strings.Builder
+			_ = h.Write(&normalized)
+			p.Headers = normalized.String()
+		}
 	}
 	if p.Network != "xhttp" {
 		p.Xmux = Xmux{}
@@ -163,12 +245,13 @@ func (p Profile) Active() Profile {
 		p.MaxPostBytes, p.MinPostIntervalMS, p.MaxBufferedPosts = 0, 0, 0
 	}
 	if p.Network == "grpc" {
+		p.ServiceName = p.path()
 		p.Mode = ""
 		p.Path = ""
 	} else {
 		p.ServiceName = ""
 		p.Path = p.path()
-		if p.Network == "ws" {
+		if p.Network != "xhttp" {
 			p.Mode = ""
 		}
 	}

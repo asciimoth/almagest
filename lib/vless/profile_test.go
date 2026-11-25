@@ -593,9 +593,17 @@ func TestSplitDownloadFailureAfterUploadTLS(t *testing.T) {
 
 func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 	for _, server := range []bool{true, false} {
-		for _, network := range []string{"ws", "grpc", "xhttp", "stream-up", "packet-up"} {
+		for _, network := range []string{"ws", "grpc", "http", "httpupgrade", "xhttp", "stream-up", "packet-up"} {
 			for _, builtin := range []bool{true, false} {
 				fields := map[string]any{"udpEnabled": true, "network": network, "host": "relay.test", "path": "/relay", "serviceName": "Graph", "xhttpMode": "stream-one", "tlsEnabled": builtin}
+				if network == "http" || network == "httpupgrade" {
+					if !server {
+						fields["requestHeaders"] = "X-Test: graph\u00a0"
+					}
+					if network == "http" {
+						fields["httpMethod"] = "PATCH"
+					}
+				}
 				if network == "packet-up" || network == "stream-up" {
 					fields["network"] = "xhttp"
 					fields["xhttpMode"] = network
@@ -612,7 +620,10 @@ func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				explicit, err := cfg.withValues(map[string]any{"alpn": cfg.stream.ALPN()}, false)
+				if headers, ok := fields["requestHeaders"]; ok && cfg.stream.Headers != headers {
+					t.Fatalf("changed request header value: %q", cfg.stream.Headers)
+				}
+				explicit, err := cfg.withValues(map[string]any{"alpn": cfg.runtimeStream().ALPN()}, false)
 				if err != nil || !cfg.sameRuntime(explicit) {
 					t.Fatal("explicit transport ALPN would replace active streams", err)
 				}
@@ -624,7 +635,11 @@ func TestStreamConfigRestoreAndRestrictions(t *testing.T) {
 				if err != nil || !cfg.sameRuntime(restored) {
 					t.Fatal("lost transport on restore", err)
 				}
-				for _, bad := range []map[string]any{{"network": ""}, {"security": "reality"}, {"flow": visionFlow}} {
+				invalidEdits := []map[string]any{{"network": ""}, {"security": "reality"}, {"flow": visionFlow}}
+				if network == "http" || network == "httpupgrade" {
+					invalidEdits = append(invalidEdits, map[string]any{network + "Settings": map[string]any{"path": "/other"}})
+				}
+				for _, bad := range invalidEdits {
 					if _, err := cfg.withValues(bad, false); err == nil {
 						t.Fatal("accepted incompatible profile edit", bad)
 					}

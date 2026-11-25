@@ -154,14 +154,23 @@ func (c config) effectiveDownloadAddress() string {
 	return c.downloadAddress
 }
 
-// Resolve auto before comparing client settings or opening its carriers.
-// A server in auto mode accepts all three request patterns.
-func (c config) runtimeStream() streamtransport.Profile {
+func (c config) configuredStream() streamtransport.Profile {
 	stream := c.stream
+	stream.HTTP2 = stream.Network == "http" && (c.alpn == "h2" || c.tlsEnabled && c.alpn == "")
+	if c.server {
+		stream.Headers = ""
+	}
 	stream.HTTP3 = stream.Network == "xhttp" && c.alpn == "h3"
 	if stream.HTTP3 && c.downloadSecurity != "" && stream.DownloadALPN == "" {
 		stream.DownloadALPN = "h2"
 	}
+	return stream
+}
+
+// Resolve auto before comparing client settings or opening its carriers.
+// A server in auto mode accepts all three request patterns.
+func (c config) runtimeStream() streamtransport.Profile {
+	stream := c.configuredStream()
 	if !c.server && stream.Network == "xhttp" && stream.Mode == "auto" {
 		switch {
 		case c.security != "reality":
@@ -222,6 +231,8 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		ptr *string
 	}{
 		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
+		{"httpMethod", &c.stream.Method},
+		{"earlyDataHeaderName", &c.stream.EarlyDataHeaderName}, {"grpcMode", &c.stream.GRPCMode},
 		{"network", &c.stream.Network}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
 		{"downloadSecurity", &c.downloadSecurity},
 		{"downloadServerName", &c.downloadServerName},
@@ -252,6 +263,14 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			*field.ptr = strings.TrimSpace(value)
 		}
 	}
+	// Header values can contain significant non-ASCII whitespace.
+	if raw, ok := values["requestHeaders"]; ok {
+		headers, ok := formular.StringValue(raw)
+		if !ok {
+			return c, errors.New("invalid requestHeaders")
+		}
+		c.stream.Headers = headers
+	}
 	for key, field := range map[string]*[]string{"serverNames": &c.serverNames, "shortIds": &c.shortIDs} {
 		if raw, ok := values[key]; ok {
 			list, err := realityList(raw)
@@ -279,6 +298,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 	}
 	for key, field := range map[string]*int{
+		"maxEarlyData":         &c.stream.MaxEarlyData,
 		"maxTimeDiff":          &c.maxTimeDiff,
 		"muxMaxConnections":    &c.mux.Connections,
 		"hKeepAlivePeriod":     &c.stream.Xmux.KeepAlive,
@@ -378,7 +398,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
 func validateExtensions(values map[string]any) error {
-	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "xhttpSettings", "quicSettings"} {
+	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "httpSettings", "httpupgradeSettings", "xhttpSettings", "quicSettings"} {
 		if _, exists := values[key]; exists {
 			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 		}
@@ -457,6 +477,11 @@ func (c config) values() map[string]any {
 	v["network"] = c.stream.Network
 	v["host"] = c.stream.Host
 	v["path"] = c.stream.Path
+	v["httpMethod"] = c.stream.Method
+	v["requestHeaders"] = c.stream.Headers
+	v["earlyDataHeaderName"] = c.stream.EarlyDataHeaderName
+	v["grpcMode"] = c.stream.GRPCMode
+	v["maxEarlyData"] = c.stream.MaxEarlyData
 	v["serviceName"] = c.stream.ServiceName
 	v["downloadALPN"] = c.stream.DownloadALPN
 	v["xhttpMode"] = c.stream.Mode

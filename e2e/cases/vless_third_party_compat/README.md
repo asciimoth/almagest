@@ -286,3 +286,23 @@ the client's first UDP mapping, connects the client to a replacement route, and
 repeats the request. It then checks rejection with an incorrect certificate
 name. The shared transport tests cover stream cancellation, carrier loss and
 redial, and rejection by an HTTP/3 endpoint.
+
+## HTTP handshakes
+
+Each fixture runs Almagest as client and server and transfers concurrent TCP
+requests. The existing `ws` and `grpc` profiles cover the default handshakes.
+
+| Fixtures                                       | Peer            | Settings and checks                                                                                                                                                                                            |
+| ---------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ws-zero`, `ws-limit`, `ws-over`, `ws-path`    | sing-box 1.12.0 | Check the host and custom request header in both directions. Send the 26-byte IPv4 VLESS header with limits of 0, 26, 25, and 12 bytes. Carry early bytes in `X-Early`, `Sec-WebSocket-Protocol`, or the path. |
+| `grpc-custom`, `grpc-multi`, `grpc-wrong-path` | Xray 25.3.6     | Select the single or multi-hunk RPC under `/graph/rpc`, transfer a large request in multi mode, and reject a wrong method path.                                                                                |
+| `httpupgrade`                                  | sing-box 1.12.0 | Check the GET route and transfer VLESS after the HTTP/1.1 upgrade.                                                                                                                                             |
+| `http1`, `http2`, `http-wrong-path`            | sing-box 1.12.0 | Use POST on `/transport` with host `route.test` and a custom header. Exercise cleartext HTTP/1.1 and HTTP/2 with TLS. Reject a wrong route.                                                                    |
+
+The Go tests in `lib/streamtransport` also check the raw bytes buffered with the
+upgrade response, invalid responses, repeated protobuf hunks, HTTP/2 request
+headers, and WebSocket writes of zero, exactly the limit, and one extra byte.
+They also check cancellation and read and write deadlines during the upgrade.
+
+The compatibility case passed in both roles on 2026-11-25. The VLESS and shared
+transport Go packages also passed with the race detector.

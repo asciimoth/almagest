@@ -1822,6 +1822,26 @@
           "serviceName": {
             "label": "gRPC service name"
           },
+          "maxEarlyData": {
+            "label": "Maximum WebSocket early bytes",
+            "help": "Enter 0 to disable early data or a limit up to 16384 bytes."
+          },
+          "earlyDataHeaderName": {
+            "label": "Early data header name",
+            "help": "Leave empty to append early data to the path."
+          },
+          "grpcMode": {
+            "label": "gRPC mode",
+            "help": "Use gun for Tun (the default) or multi for TunMulti."
+          },
+          "httpMethod": {
+            "label": "HTTP method",
+            "help": "The default method for V2Ray HTTP is PUT."
+          },
+          "requestHeaders": {
+            "label": "HTTP request headers",
+            "help": "Enter one Name: value pair per line. Use the HTTP host field for Host."
+          },
           "xhttpMode": {
             "label": "XHTTP mode"
           },
@@ -1978,6 +1998,22 @@
           },
           "serviceName": {
             "label": "gRPC service name"
+          },
+          "maxEarlyData": {
+            "label": "Maximum WebSocket early bytes",
+            "help": "Enter 0 to disable early data or a limit up to 16384 bytes."
+          },
+          "earlyDataHeaderName": {
+            "label": "Early data header name",
+            "help": "Leave empty to append early data to the path."
+          },
+          "grpcMode": {
+            "label": "gRPC mode",
+            "help": "Use gun for Tun (the default) or multi for TunMulti."
+          },
+          "httpMethod": {
+            "label": "HTTP method",
+            "help": "The default method for V2Ray HTTP is PUT."
           },
           "xhttpMode": {
             "label": "XHTTP mode"

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 type requestConn interface {
@@ -36,6 +34,18 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 		_ = carrier.Close()
 		return nil, err
 	}
+	if p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 {
+		stop := context.AfterFunc(ctx, func() { _ = carrier.Close() })
+		c, err := p.http1Client(endpoint, carrier)
+		if !stop() || ctx.Err() != nil {
+			_ = carrier.Close()
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			_ = carrier.Close()
+		}
+		return c, err
+	}
 	cc, err := p.clientConn(ctx, endpoint, carrier)
 	if err != nil {
 		_ = carrier.Close()
@@ -48,26 +58,28 @@ func (p Profile) openHTTP(ctx context.Context, endpoint *url.URL, carrier net.Co
 		return p.splitClient(ctx, carrier, cc, cc)
 	}
 	if p.Network == "ws" {
-		client := http.Client{Transport: cc, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		ws, _, err := websocket.Dial(ctx, endpoint.String(), &websocket.DialOptions{HTTPClient: &client})
-		if err != nil {
-			_ = cc.Close()
-			return nil, err
-		}
-		return websocket.NetConn(context.WithoutCancel(ctx), ws, websocket.MessageBinary), nil
+		return p.webSocketClient(ctx, endpoint, carrier, cc)
 	}
 	body, upload := net.Pipe()
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	req, err := http.NewRequestWithContext(lifetime, http.MethodPost, endpoint.String(), body)
+	method := http.MethodPost
+	if p.Network == "http" {
+		method = p.httpMethod()
+	}
+	req, err := http.NewRequestWithContext(lifetime, method, endpoint.String(), body)
 	if err != nil {
 		cancel()
 		_ = cc.Close()
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/grpc")
-	if p.Network == "grpc" {
+	switch p.Network {
+	case "http":
+		req.Header, _ = p.requestHeaders()
+	case "grpc":
+		req.Header.Set("Content-Type", "application/grpc")
 		req.Header.Set("TE", "trailers")
-	} else {
+	case "xhttp":
+		req.Header.Set("Content-Type", "application/grpc")
 		endpoint.RawQuery = "x_padding=" + strings.Repeat("X", 128)
 		req.Header.Set("Referer", endpoint.String())
 	}
@@ -80,7 +92,7 @@ func (p Profile) openHTTP(ctx context.Context, endpoint *url.URL, carrier net.Co
 	c := &clientStream{Conn: carrier, upload: upload, download: download, shutdown: shutdown, done: make(chan struct{})}
 	c.writer = upload
 	if p.Network == "grpc" {
-		c.writer = hunkWriter{upload}
+		c.writer = hunkWriter{upload, p.GRPCMode == "multi"}
 	}
 	// A gRPC peer can wait for the first VLESS bytes before sending headers.
 	go func() {
@@ -121,7 +133,7 @@ func (p Profile) readResponse(cc requestConn, req *http.Request, dst io.Writer) 
 			}
 			return nil
 		}
-		reader = &hunkReader{source: reader}
+		reader = &hunkReader{source: reader, multi: p.GRPCMode == "multi"}
 	}
 	if _, err := io.Copy(dst, reader); err != nil {
 		return err
@@ -187,6 +199,8 @@ func (p Profile) clientConn(ctx context.Context, endpoint *url.URL, carrier net.
 	protocols.SetHTTP1(p.Network == "ws")
 	protocols.SetUnencryptedHTTP2(p.Network != "ws")
 	transport := http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return carrier, nil }}
+	// Keep net/http from sending "gzip" as early data on an empty upgrade.
+	transport.DisableCompression = p.Network == "ws" && p.MaxEarlyData > 0 && strings.EqualFold(p.EarlyDataHeaderName, "Accept-Encoding")
 	period := p.Xmux.KeepAlive
 	if period == 0 {
 		period = 45

@@ -113,7 +113,12 @@ encrypted_carriers = {f"encrypted-{network}{flow}": network
 encrypted_carriers.update({"encrypted-ws-vision-wrong-key": "ws", "encrypted-ws-vision-wrong-flow": "ws"})
 
 
+grpc_paths = {"grpc-custom": "Pipe", "grpc-multi": "Batch", "grpc-wrong-path": "Wrong"}
+
+
 def transport_profile(mode):
+    if mode in grpc_paths:
+        return "grpc"
     mode = encrypted_carriers.get(mode, mode)
     return "xhttp" if mode in split_modes + h3_modes or mode == "reality-auto" else mode.removesuffix("-external")
 
@@ -167,6 +172,11 @@ def stream(server, mode, wrong_ca=False, download_port=None):
         transport = {"network": profile}
         if profile == "grpc":
             transport["grpcSettings"] = {"serviceName": "GraphTunnel", "authority": "vless.test"}
+            if mode in grpc_paths:
+                multi = mode == "grpc-multi"
+                method = "Batch" if multi else "Pipe"
+                path = "/graph/rpc/" + ("Pipe|Batch" if server else method)
+                transport["grpcSettings"].update(serviceName=path, multiMode=multi)
         else:
             transport[profile + "Settings"] = {"host": "vless.test", "path": "/graph"}
             if profile == "xhttp":
@@ -206,10 +216,11 @@ groups = [
     (14300, list(custom_profiles)),
     (14700, h3_modes),
     (19400, list(encrypted_carriers)),
+    (19800, ["grpc-custom", "grpc-multi", "grpc-wrong-path"]),
 ]
 mode_ports = {mode: start + 10 * i for start, modes in groups for i, mode in enumerate(modes)}
 Path("stream-cases").write_text("".join(
-    f"{mode} {port}\n" for mode, port in mode_ports.items() if mode not in packet_modes
+    f"{mode} {port} Xray\n" for mode, port in mode_ports.items() if mode not in packet_modes
 ))
 for mode, base in mode_ports.items():
     selector, peer_id = custom_profiles.get(mode, ("peer", identity))
@@ -228,6 +239,9 @@ for mode, base in mode_ports.items():
         fields = {"network": profile, "host": "vless.test"}
         if profile == "grpc":
             fields["serviceName"] = "GraphTunnel"
+            if mode in grpc_paths:
+                method = grpc_paths[mode]
+                fields.update(serviceName="/graph/rpc/" + method, grpcMode="multi" if mode == "grpc-multi" else "gun")
         else:
             fields["path"] = "/graph"
         if profile == "xhttp":
@@ -633,6 +647,50 @@ for protocol, base, mode in (
             sing["inbounds"][-2]["tls"] = sing_server_tls
             sing["outbounds"][-1]["tls"] = sing_client_tls
         sing["route"]["rules"].append({"inbound": [client], "action": "route", "outbound": client})
+# HTTP/1.1 carries raw bytes after the headers. HTTP/2 carries a request body.
+for i, (mode, protocol, limit, header) in enumerate((
+        ("ws-zero", "ws", 0, ""), ("ws-limit", "ws", 26, "X-Early"),
+        ("ws-over", "ws", 25, "Sec-WebSocket-Protocol"), ("ws-path", "ws", 12, ""),
+        ("httpupgrade", "httpupgrade", 0, ""), ("http1", "http", 0, ""), ("http2", "http", 0, ""),
+        ("http-wrong-path", "http", 0, ""))):
+    base = 19900 + i * 10
+    client, server = "Client " + mode, "Server " + mode
+    allowed.extend((client, server))
+    tls = mode == "http2"
+    settings = dict(network=protocol, tlsEnabled=tls, serverName="vless.test", host="route.test",
+                    path="/transport", maxEarlyData=limit, earlyDataHeaderName=header, httpMethod="POST")
+    node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
+         uuidSecret="peer", requestHeaders="X-Graph: client", **settings)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+         address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
+    node("SOCKS " + mode, "LocalProxy", [f"proxy -> [{client}] Network"], socksHost="127.0.0.1",
+         socksPort=base+2, wsHost="", wsPort=0)
+    transport = dict(type=protocol, path="/wrong" if mode == "http-wrong-path" else "/transport")
+    if protocol == "ws":
+        transport.update(max_early_data=limit, early_data_header_name=header)
+    else:
+        transport["host"] = ["route.test"] if protocol == "http" else "route.test"
+    if protocol == "http":
+        transport["method"] = "POST"
+    inbound = {"type": "vless", "tag": server, "listen": "127.0.0.1", "listen_port": base+1,
+               "users": [{"uuid": identity}], "transport": transport}
+    headers = {"X-Graph": "peer"}
+    if protocol == "ws":
+        headers["Host"] = "route.test"
+    outbound = {"type": "vless", "tag": client, "server": "127.0.0.1", "server_port": base,
+                "uuid": identity, "transport": dict(transport, headers=headers)}
+    capture = not tls and mode != "http-wrong-path"
+    if capture:
+        # A capture relay checks the HTTP/1.1 handshake in each direction.
+        inbound["listen_port"] = base + 5
+        outbound["server_port"] = base + 4
+    if tls:
+        inbound["tls"], outbound["tls"] = sing_server_tls, sing_client_tls
+    sing["inbounds"].extend([inbound, {"type": "socks", "tag": client, "listen": "127.0.0.1", "listen_port": base+3}])
+    sing["outbounds"].append(outbound)
+    sing["route"]["rules"].append({"inbound": [client], "action": "route", "outbound": client})
+    with Path("stream-cases").open("a") as cases:
+        cases.write(f"{mode} {base} sing-box {'capture' if capture else ''}\n")
 # Port 19300 exists only on the two mock networks. Each UDP mapping
 # forwards it to the independent sing-box listener on the host.
 for route in ("QUIC route", "Replacement QUIC route"):

@@ -554,3 +554,59 @@ func TestRealityShareSelection(t *testing.T) {
 		t.Fatal("copied seed or selector")
 	}
 }
+
+func TestHTTPServerShareIgnoresClientHeaders(t *testing.T) {
+	secrets := e2etest.NewSecretsStorage()
+	secrets.SetSecret("user-key", storage.Secret{Value: "00112233-4455-4677-8899-aabbccddeeff"}, "server")
+	e, _ := shareEngine(t, map[string]any{"server": map[string]any{
+		"Class": vless.NodeTypeVlessServer, "network": "http", "host": "route.test",
+		"requestHeaders": "X-Client: unused",
+		"users":          []any{map[string]any{"id": "user", "uuidSecret": "user-key"}},
+	}}, secrets)
+	req := vless.ShareAction{Node: testkit.NodeIDByName(t, e.Engine, "main", "server"),
+		ShareOptions: vless.ShareOptions{Endpoint: "peer.test:443", Row: "user"}}
+	link, err := vless.RunShareAction(e.Engine, "vless_export", req)
+	if err != nil || !strings.Contains(link, "type=http") || strings.Contains(link, "unused") {
+		t.Fatal("failed to export the active HTTP profile", err)
+	}
+}
+
+func TestHTTPTransportShareActions(t *testing.T) {
+	e, saves := shareEngine(t, map[string]any{"client": map[string]any{"Class": vless.NodeTypeVlessClient}}, nil)
+	node := testkit.NodeIDByName(t, e.Engine, "main", "client")
+	e.SubscribeMenus(node)
+	for _, tc := range []struct {
+		query   string
+		preview string
+		fields  map[string]string
+	}{
+		{"type=ws&path=%2Fgraph%3Fed%3D26", "path: /graph?ed=26", map[string]string{"maxEarlyData": "26", "earlyDataHeaderName": "Sec-WebSocket-Protocol", "path": "/graph"}},
+		{"type=ws&path=%2Fgraph&ed=25&eh=X-Early", "eh: X-Early", map[string]string{"maxEarlyData": "25", "earlyDataHeaderName": "X-Early"}},
+		{"type=grpc&serviceName=%2Fgraph%2Frpc%2FBatch&mode=multi", "mode: multi", map[string]string{"serviceName": "/graph/rpc/Batch", "grpcMode": "multi"}},
+		{"type=httpupgrade&path=%2Fupgrade&host=route.test", "Transport: httpupgrade", map[string]string{"network": "httpupgrade", "host": "route.test", "path": "/upgrade"}},
+		{"type=http&method=PATCH&path=%2Fchannel", "method: PATCH", map[string]string{"network": "http", "httpMethod": "PATCH", "path": "/channel"}},
+	} {
+		req := vless.ShareAction{Node: node, URI: "vless://00112233-4455-4677-8899-aabbccddeeff@relay.test:443?security=tls&" + tc.query}
+		preview, err := vless.RunShareAction(e.Engine, "vless_preview", req)
+		if err != nil || !strings.Contains(preview, tc.preview) {
+			t.Fatalf("%s: preview missing %q: %v", tc.query, tc.preview, err)
+		}
+		for range 2 {
+			done := startImport(e.Engine, req)
+			nextSave(t, saves) <- nil
+			if err := importResult(t, done); err != nil {
+				t.Fatal(err)
+			}
+			config := savedShareNode(t, e.Engine, "client")
+			for key, want := range tc.fields {
+				if fmt.Sprint(config[key]) != want {
+					t.Fatalf("%s: %s = %v, want %s", tc.query, key, config[key], want)
+				}
+			}
+			req.URI, err = vless.RunShareAction(e.Engine, "vless_export", vless.ShareAction{Node: node})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

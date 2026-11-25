@@ -118,6 +118,22 @@ disable UDP destinations, and use `none` for VLESS decryption and TCP mux.
 
 ## HTTP transports and VLESS Encryption
 
+For WebSocket early data, set **Maximum WebSocket early bytes** on both peers.
+Zero disables early data. The largest supported limit is 16384 bytes. Set
+**Early data header name** to the peer's header, or leave it empty to carry the
+bytes in the request path. The remaining bytes use binary WebSocket frames.
+
+The gRPC mode `gun` uses `/SERVICE/Tun` by default. Select `multi` for
+`/SERVICE/TunMulti`. To use a custom method, enter the full path in **gRPC
+service name**, for example `/graph/rpc/Batch`. If you copy a paired Xray path
+such as `/graph/rpc/Pipe|Batch`, `gun` selects `Pipe` and `multi` selects
+`Batch`.
+
+For `httpupgrade`, match the HTTP host and path. For sing-box `http`, also match
+**HTTP method** (default `PUT`). Built-in TLS defaults to HTTP/2. External TLS
+defaults to HTTP/1.1. If the forwarder sends HTTP/2 to this node, set **ALPN**
+to `h2`.
+
 Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
 the request path. For gRPC, set the service name. For XHTTP, match the client
 mode and path, or select `auto` to accept all three HTTP request patterns. XHTTP
