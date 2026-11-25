@@ -425,8 +425,14 @@ func (n *settings) streamFields() []formular.Item {
 	}
 	splitInactive := formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.FieldEquals("xhttpMode", "stream-one"))
 	splitOnly := formular.ReadonlyWhen(splitInactive)
+	uploadLayout := formular.MultilineTextField("xhttpLayout", "XHTTP request layout (JSON)", xhttpLayoutText(c.stream.XHTTP, false),
+		formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp")))
+	uploadLayout.Help = "Use Xray extra keys for headers, uplinkHTTPMethod, sessionIDPlacement, seqPlacement, uplinkDataPlacement, and xPaddingBytes. Header and cookie uploads and GET require packet-up. The default padding range is 100–1000 bytes."
+	downloadLayout := formular.MultilineTextField("downloadXhttpLayout", "XHTTP download request layout (JSON)", xhttpLayoutText(c.stream.DownloadXHTTP, c.stream.IndependentDownloadLayout), splitOnly)
+	downloadLayout.Help = "Leave empty to use the upload layout. Enter {} for independent Xray defaults, or set the headers, session placement, and padding for the download request."
 	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.AllStateConditions(formular.FieldNotEquals("xhttpMode", "auto"), formular.FieldNotEquals("xhttpMode", "packet-up"))))
 	items = append(items,
+		uploadLayout, downloadLayout,
 		formular.TextField("downloadALPN", "Download ALPN", c.stream.DownloadALPN, splitOnly, formular.AllowedValues("", "http/1.1", "h2", "h3")),
 		formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly),
 		formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),

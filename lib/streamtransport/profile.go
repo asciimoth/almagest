@@ -3,6 +3,7 @@ package streamtransport
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,6 +19,8 @@ type Profile struct {
 	MaxEarlyData                                      int
 	DownloadALPN                                      string
 	Xmux                                              Xmux
+	XHTTP, DownloadXHTTP                              XHTTPLayout
+	IndependentDownloadLayout                         bool
 	Network, Host, Path, ServiceName, Mode            string
 	DownloadHost, DownloadPath                        string
 	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
@@ -74,7 +77,8 @@ func (p Profile) Validate() error {
 	default:
 		return errors.New("unsupported stream network")
 	}
-	if _, err := p.endpoint(); err != nil {
+	endpoint, err := p.endpoint()
+	if err != nil {
 		return err
 	}
 	if p.Network == "grpc" {
@@ -107,6 +111,9 @@ func (p Profile) Validate() error {
 		}
 	}
 	if p.Network == "xhttp" {
+		if err := p.XHTTP.validate(endpoint, p.Mode, p.HTTP1); err != nil {
+			return err
+		}
 		if p.HTTP1 && p.Mode == "stream-one" {
 			return errors.New("XHTTP stream-one requires HTTP/2 or HTTP/3")
 		}
@@ -121,8 +128,13 @@ func (p Profile) Validate() error {
 		return errors.New("select XHTTP mode auto, stream-one, stream-up or packet-up")
 	}
 	if p.Split() {
-		if _, err := p.downloadProfile().endpoint(); err != nil {
+		down := p.downloadProfile()
+		endpoint, err := down.endpoint()
+		if err != nil {
 			return err
+		}
+		if err := down.XHTTP.validate(endpoint, "", down.HTTP1); err != nil {
+			return fmt.Errorf("XHTTP download layout: %w", err)
 		}
 	}
 	if p.Network == "xhttp" && (p.Mode == "packet-up" || p.Mode == "auto") {
@@ -173,8 +185,11 @@ func (p Profile) endpoint() (*url.URL, error) {
 	if _, err := url.QueryUnescape(route.RawQuery); err != nil {
 		return nil, errors.New("invalid HTTP query escape")
 	}
-	if p.Network == "xhttp" && !strings.HasSuffix(route.EscapedPath(), "/") {
-		appendPath(route, "/")
+	if p.Network == "xhttp" {
+		x := p.XHTTP.defaults()
+		if (x.Session == "path" || x.Sequence == "path") && !strings.HasSuffix(route.EscapedPath(), "/") {
+			appendPath(route, "/")
+		}
 	}
 	u.Path, u.RawPath, u.RawQuery, u.ForceQuery = route.Path, route.RawPath, route.RawQuery, route.ForceQuery
 	return u, nil
@@ -232,6 +247,7 @@ func (p Profile) Active() Profile {
 	if !p.HTTP() {
 		return Profile{}
 	}
+	down := p.downloadProfile()
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
 		p.Path = u.RequestURI()
@@ -264,11 +280,17 @@ func (p Profile) Active() Profile {
 	}
 	if p.Network != "xhttp" {
 		p.Xmux = Xmux{}
+		p.XHTTP = XHTTPLayout{}
+	} else {
+		p.XHTTP = p.XHTTP.defaults()
 	}
 	if !p.Split() {
 		p.DownloadHost, p.DownloadPath, p.DownloadALPN = "", "", ""
+		p.DownloadXHTTP = XHTTPLayout{}
+		p.IndependentDownloadLayout = false
 	} else {
-		down := p.downloadProfile()
+		p.DownloadXHTTP = down.XHTTP.defaults()
+		p.IndependentDownloadLayout = p.DownloadXHTTP != p.XHTTP
 		p.DownloadALPN = down.ALPN()
 		if u, err := down.endpoint(); err == nil {
 			p.DownloadHost, p.DownloadPath = strings.ToLower(u.Host), u.RequestURI()
@@ -302,6 +324,9 @@ func (p Profile) downloadProfile() Profile {
 	// A separate Xray route reads xmux from its own xhttpSettings. A
 	// download route without nested xmux settings uses the defaults.
 	p.Xmux = Xmux{}
+	if p.IndependentDownloadLayout {
+		p.XHTTP = p.DownloadXHTTP
+	}
 	if p.DownloadALPN != "" {
 		p.HTTP1 = p.DownloadALPN == "http/1.1"
 		p.HTTP3 = p.DownloadALPN == "h3"

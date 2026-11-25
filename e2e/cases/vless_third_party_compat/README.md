@@ -374,3 +374,34 @@ replacement of HTTP/1.1 upload connections after a `Connection: close` response.
 
 The isolated compatibility case and the VLESS and stream transport race tests
 passed on 2026-11-25.
+
+## XHTTP request layout and padding
+
+The `xhttp-header-layout` and `xhttp-cookie-layout` fixtures use Xray 26.11.9 in
+both roles with cleartext HTTP/1.1 and packet-up. The header fixture uses
+numbered GET requests with a session header, a sequence query parameter, and
+base64url upload chunks in headers. The cookie fixture uses PUT with a session
+query parameter and carries the sequence number and upload chunks in cookies.
+Mihomo 1.19.34 also runs as a client with the cookie fixture and explicitly sets
+the `x_data` and `x_padding` cookie keys.
+
+The HTTP relay checks the method, path, custom header, session ID, sequence
+number, and chunk encoding before it forwards the requests. Both fixtures
+require 211–229 bytes of padding. The Xray client in the header fixture opens
+the download on a separate path, carries the same session ID in a cookie, and
+uses 241 bytes of query padding. For each peer and direction, the relay checks
+at least three numbered uploads on each of two distinct download sessions. The
+target checks the echoed payload across multiple uploads and after reconnect.
+Direct requests also check rejection of a session ID in the wrong field and
+padding outside the download route's range.
+
+The node's request layout fields accept Xray's layout keys as JSON. A blank
+download layout inherits the upload layout. Use `{}` for independent defaults.
+The default request padding is 100–1000 bytes. Header and cookie uploads use
+packet-up and send at most 4 KiB of payload per request. A custom session
+alphabet must use URL-safe characters and permit at least 2³¹ distinct IDs with
+the selected length range. The Go tests also cover tokenish padding, an
+independent Almagest download layout, header uploads over HTTP/3, and share link
+import, export, and saved settings.
+
+The isolated compatibility case and the selected Go tests passed on 2026-11-25.

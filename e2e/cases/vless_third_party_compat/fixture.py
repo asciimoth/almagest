@@ -658,15 +658,17 @@ for i, (mode, protocol, limit, header) in enumerate((
     client, server = "Client " + mode, "Server " + mode
     allowed.extend((client, server))
     tls = mode == "http2"
-    settings = dict(network=protocol, tlsEnabled=tls, serverName="vless.test", host="route.test",
-                    path="/transport", maxEarlyData=limit, earlyDataHeaderName=header, httpMethod="POST")
+    settings = {
+        "network": protocol, "tlsEnabled": tls, "serverName": "vless.test", "host": "route.test",
+        "path": "/transport", "maxEarlyData": limit, "earlyDataHeaderName": header, "httpMethod": "POST",
+    }
     node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{base+1}",
          uuidSecret="peer", requestHeaders="X-Graph: client", **settings)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
          address=f"127.0.0.1:{base}", users=[{"id": "peer", "uuidSecret": "peer"}], **settings)
     node("SOCKS " + mode, "LocalProxy", [f"proxy -> [{client}] Network"], socksHost="127.0.0.1",
          socksPort=base+2, wsHost="", wsPort=0)
-    transport = dict(type=protocol, path="/wrong" if mode == "http-wrong-path" else "/transport")
+    transport = {"type": protocol, "path": "/wrong" if mode == "http-wrong-path" else "/transport"}
     if protocol == "ws":
         transport.update(max_early_data=limit, early_data_header_name=header)
     else:
@@ -851,8 +853,10 @@ for mode, security, base in (
             "certificates": [{"certificateFile": str(directory / "ca.pem"), "usage": "verify"}],
         })
     routing_client(f"XHTTP HTTP/1.1 {name} client", base + 3, base + (4 if security == "proxy" else 0), xhttp_client)
-    fields = dict(network="xhttp", alpn="http/1.1", host="vless.test", path="/packet",
-                  scMaxEachPostBytes=1024, tlsEnabled=tls, serverName="vless.test")
+    fields = {
+        "network": "xhttp", "alpn": "http/1.1", "host": "vless.test", "path": "/packet",
+        "scMaxEachPostBytes": 1024, "tlsEnabled": tls, "serverName": "vless.test",
+    }
     server = f"Server XHTTP HTTP/1.1 {name}"
     allowed.append(server)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
@@ -881,6 +885,72 @@ for mode, security, base in (
          uuidSecret="peer", xhttpMode=mode, **fields)
     node(f"SOCKS XHTTP HTTP/1.1 {name}", "LocalProxy", [f"proxy -> [{client}] Network"],
          socksHost="127.0.0.1", socksPort=base + 2, wsHost="", wsPort=0)
+
+# Inspect the HTTP wire format in front of the pinned receiver in each direction.
+layout_peers = []
+for placement, base in (("header", 20250), ("cookie", 20270)):
+    name = f"xhttp-{placement}-layout"
+    path = f"/layout-{placement}"
+    method = "GET" if placement == "header" else "PUT"
+    upload = {
+        "headers": {"X-Layout": placement}, "uplinkHTTPMethod": method,
+        "sessionIDPlacement": "header" if placement == "header" else "query",
+        "seqPlacement": "query" if placement == "header" else "cookie",
+        "sessionIDTable": "hex", "sessionIDLength": 12,
+        "uplinkDataPlacement": placement, "uplinkChunkSize": 128,
+        "xPaddingObfsMode": True, "xPaddingBytes": "211-229", "xPaddingPlacement": placement,
+    }
+    download = upload
+    download_path = path
+    if placement == "header":
+        download = {
+            "headers": {"X-Layout": "download"}, "sessionIDPlacement": "cookie", "sessionIDKey": "link",
+            "seqPlacement": "query", "xPaddingObfsMode": True, "xPaddingBytes": 241, "xPaddingPlacement": "query",
+        }
+        download_path = "/layout-download"
+    layout = {"network": "xhttp", "xhttpSettings": dict(upload, host="vless.test", path=path, mode="packet-up",
+                                                       scMaxEachPostBytes=1024)}
+    graph_extra = {} if download == upload else {
+        "downloadPath": download_path, "downloadXhttpLayout": json.dumps(download)}
+    peer_extra = {} if download == upload else {"downloadSettings": {
+        "address": "127.0.0.1", "port": base + 5, "network": "xhttp",
+        "xhttpSettings": dict(download, host="vless.test", path=download_path)}}
+    routing_client(f"Client {name}", base + 3, base + 5, {
+        "network": "xhttp", "xhttpSettings": dict(layout["xhttpSettings"], **peer_extra)})
+    routing_server(f"Server {name}", base + 1, layout)
+    node(f"Server {name}", "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
+         address=f"127.0.0.1:{base}", network="xhttp", xhttpMode="packet-up", alpn="http/1.1", tlsEnabled=False,
+         host="vless.test", path=path, scMaxEachPostBytes=1024, xhttpLayout=json.dumps(upload),
+         users=[{"id": "peer", "uuidSecret": "peer"}], **graph_extra)
+    allowed.append(f"Server {name}")
+    share_links[name] = import_fixture(name, base + 2, base + 4, type="xhttp", security="none",
+                                       alpn="http/1.1", host="vless.test", path=path, mode="packet-up",
+                                       extra=json.dumps(dict(upload, scMaxEachPostBytes=1024)))
+    for offset, receive, down, down_path in (
+        (4, base + 1, upload, path), (5, base, download, download_path)
+    ):
+        Path(f"xhttp-layout-{base + offset}.json").write_text(json.dumps({
+            "backend": receive, "upload": dict(upload, path=path), "download": dict(down, path=down_path),
+        }))
+    if placement == "cookie":
+        Path("xhttp-layout-20277.json").write_text(json.dumps({
+            "backend": base, "upload": dict(upload, path=path), "download": dict(download, path=download_path),
+        }))
+        layout_peers.append({
+            "name": "vless-layout", "type": "vless", "server": "127.0.0.1", "port": 20277, "uuid": identity,
+            "tls": False, "alpn": ["http/1.1"], "network": "xhttp", "xhttp-opts": {
+                "mode": "packet-up", "path": path, "host": "vless.test", "headers": upload["headers"],
+                "uplink-http-method": method, "session-placement": "query", "seq-placement": "cookie",
+                "session-table": "hex", "session-length": "12", "uplink-data-placement": "cookie",
+                "uplink-data-key": "x_data", "uplink-chunk-size": "128",
+                "x-padding-obfs-mode": True, "x-padding-bytes": "211-229", "x-padding-key": "x_padding",
+                "x-padding-placement": "cookie", "sc-max-each-post-bytes": "1024",
+            },
+        })
+Path("mihomo-layout.json").write_text(json.dumps({
+    "socks-port": 20276, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "warning",
+    "proxies": layout_peers, "rules": ["MATCH,vless-layout"],
+}))
 
 Path("routing-links.json").write_text(json.dumps(share_links))
 Path("xray-routing.json").write_text(json.dumps({"log": {"loglevel": "info"}, "inbounds": routing_in,

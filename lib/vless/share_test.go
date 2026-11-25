@@ -1,6 +1,7 @@
 package vless
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -102,7 +103,6 @@ func TestShareRealityFingerprint(t *testing.T) {
 
 func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 	for _, tc := range []struct{ query, field string }{
-		{"type=xhttp&mode=stream-one&extra=%7B%7D", "extra"},
 		{"type=xhttp&mode=stream-one&security=tls&alpn=http%2F1.1", "stream-one"},
 		{"type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":-8}}`), "extra"},
 		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.0"]}}}`), "extra"},
@@ -625,5 +625,76 @@ func TestShareRejectsUnrepresentableHTTPSettings(t *testing.T) {
 		if link != "" || err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "private-value") {
 			t.Errorf("%s export should reject %s without exposing its value", tc.network, tc.field)
 		}
+	}
+}
+
+func TestShareXHTTPLayoutRoundTrip(t *testing.T) {
+	const extra = `{
+		"headers":{"X-Upload":" \tflag  "}, "uplinkHTTPMethod":"get", "sessionIDPlacement":"header",
+		"seqPlacement":"cookie", "uplinkDataPlacement":"header", "uplinkChunkSize":"64-128",
+		"xPaddingBytes":"210-250", "xPaddingObfsMode":true, "xPaddingPlacement":"cookie",
+		"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"xhttpSettings":{
+			"path":"/read","mode":"auto","extra":{"headers":{"X-Download":"flag"},"sessionIDPlacement":"query",
+			"xPaddingBytes":301,"xPaddingObfsMode":true,"xPaddingPlacement":"query"}
+		}}
+	}`
+	p, err := parseShare(shareBase + "type=xhttp&mode=packet-up&extra=" + url.QueryEscape(extra))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.stream.XHTTP.ChunkSize.Min != 64 || p.stream.XHTTP.Padding.Max != 250 || p.stream.XHTTP.Headers != "X-Upload: flag" ||
+		!p.stream.IndependentDownloadLayout || p.stream.DownloadXHTTP.Session != "query" ||
+		p.stream.DownloadXHTTP.Headers != "X-Download: flag" || p.stream.DownloadXHTTP.Padding.Min != 301 {
+		t.Fatalf("incorrect layouts: %+v / %+v", p.stream.XHTTP, p.stream.DownloadXHTTP)
+	}
+	saved, err := defaults(false).withValues(p.values(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := parseShare(shareBase + p.shareQuery().Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, restored := range []config{saved, exported.config} {
+		if restored.stream.XHTTP != p.stream.XHTTP || restored.stream.DownloadXHTTP != p.stream.DownloadXHTTP ||
+			!restored.stream.IndependentDownloadLayout {
+			t.Fatalf("incorrect restored layouts: %+v / %+v", restored.stream.XHTTP, restored.stream.DownloadXHTTP)
+		}
+	}
+}
+
+func TestShareXHTTPLayoutDefaults(t *testing.T) {
+	p, err := parseShare(shareBase + "type=xhttp&mode=stream-one&extra=%7B%7D")
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := p.runtimeStream().Active().XHTTP
+	if active.Padding.Min != 100 || active.Padding.Max != 1000 || active.Method != "POST" ||
+		active.Session != "path" || active.Sequence != "path" || active.Data != "auto" {
+		t.Fatalf("incorrect XHTTP defaults: %+v", active)
+	}
+	const split = `{"xPaddingBytes":240,"downloadSettings":{"network":"xhttp","address":"down.example","port":80}}`
+	p, err = parseShare(shareBase + "type=xhttp&mode=packet-up&extra=" + url.QueryEscape(split))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := p.runtimeStream().Active()
+	if layout.XHTTP.Padding.Min != 240 || layout.DownloadXHTTP.Padding.Min != 100 || layout.DownloadXHTTP.Padding.Max != 1000 {
+		t.Fatalf("download did not use independent defaults: %+v", layout.DownloadXHTTP)
+	}
+}
+
+func TestShareXHTTPExportSetsModeForInheritedDownloadLayout(t *testing.T) {
+	p, err := parseShare(shareBase + "type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"uplinkHTTPMethod":"GET","uplinkDataPlacement":"header"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.stream.DownloadPath = "/read"
+	var extra xhttpExtra
+	if err := json.Unmarshal([]byte(p.shareQuery().Get("extra")), &extra); err != nil {
+		t.Fatal(err)
+	}
+	if extra.Download == nil || extra.Download.HTTP.Mode != "packet-up" || extra.Download.HTTP.Method != "GET" {
+		t.Fatalf("Xray download settings must allow the inherited packet layout: %+v", extra.Download)
 	}
 }

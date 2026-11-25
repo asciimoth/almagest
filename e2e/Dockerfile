@@ -256,6 +256,18 @@ RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
         && install -m 0755 /tmp/sing-box /usr/local/bin/sing-box-routing && rm /tmp/sing-box /tmp/sing.tar.gz; \
     fi
 
+RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
+        case "$(dpkg --print-architecture)" in \
+            amd64) asset=amd64-compatible; sha=2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06 ;; \
+            arm64) asset=arm64; sha=daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f ;; \
+            *) exit 1 ;; \
+        esac \
+        && curl -fsSL --retry 3 "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-$asset-v1.19.34.gz" -o /tmp/mihomo.gz \
+        && echo "$sha  /tmp/mihomo.gz" | sha256sum -c - \
+        && gzip -dc /tmp/mihomo.gz > /usr/local/bin/mihomo \
+        && chmod 0755 /usr/local/bin/mihomo && rm /tmp/mihomo.gz; \
+    fi
+
 ARG CHUTNEY_COMMIT=6cc158868d722e652975cb4efd5b278d95ff2fbb
 RUN if [ "$E2E_TOR_PRIVATE" = "1" ]; then \
 		git init /opt/chutney \

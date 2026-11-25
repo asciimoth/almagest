@@ -71,11 +71,17 @@ func (p Profile) openHTTP(ctx context.Context, endpoint *url.URL, carrier net.Co
 	if p.Network == "http" {
 		method = p.httpMethod()
 	}
-	req, err := http.NewRequestWithContext(lifetime, method, endpoint.String(), body)
-	if err != nil {
-		cancel()
-		_ = cc.Close()
-		return nil, err
+	var req *http.Request
+	if p.Network == "xhttp" {
+		req = p.xhttpRequest(lifetime, p.XHTTP.defaults().Method, endpoint, "", "", body, nil)
+	} else {
+		var err error
+		req, err = http.NewRequestWithContext(lifetime, method, endpoint.String(), body)
+		if err != nil {
+			cancel()
+			_ = cc.Close()
+			return nil, err
+		}
 	}
 	switch p.Network {
 	case "http":
@@ -83,10 +89,6 @@ func (p Profile) openHTTP(ctx context.Context, endpoint *url.URL, carrier net.Co
 	case "grpc":
 		req.Header.Set("Content-Type", "application/grpc")
 		req.Header.Set("TE", "trailers")
-	case "xhttp":
-		req.Header.Set("Content-Type", "application/grpc")
-		endpoint.RawQuery = "x_padding=" + strings.Repeat("X", 128)
-		req.Header.Set("Referer", endpoint.String())
 	}
 	download, response := net.Pipe()
 	shutdown := sync.OnceFunc(func() {

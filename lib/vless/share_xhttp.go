@@ -5,14 +5,18 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/asciimoth/almagest/lib/streamtransport"
+	"golang.org/x/net/http/httpguts"
 )
 
 // Xray's extra query parameter contains a JSON XHTTP settings object.
 type xhttpExtra struct {
+	xhttpLayoutJSON
 	Xmux      *streamtransport.Xmux `json:"xmux,omitempty"`
 	PostBytes int                   `json:"scMaxEachPostBytes,omitempty"`
 	Interval  int                   `json:"scMinPostsIntervalMs,omitempty"`
@@ -25,11 +29,76 @@ type downloadSettings struct {
 	Security string                   `json:"security"`
 	Reality  *downloadRealitySettings `json:"realitySettings,omitempty"`
 	TLS      *downloadTLS             `json:"tlsSettings,omitempty"`
-	HTTP     struct {
-		Host string `json:"host"`
-		Path string `json:"path"`
-	} `json:"xhttpSettings"`
+	HTTP     downloadHTTPSettings     `json:"xhttpSettings"`
 }
+type downloadHTTPSettings struct {
+	xhttpLayoutJSON
+	Host  string           `json:"host"`
+	Path  string           `json:"path"`
+	Mode  string           `json:"mode,omitempty"`
+	Extra *xhttpLayoutJSON `json:"extra,omitempty"`
+}
+
+type xhttpLayoutJSON struct {
+	streamtransport.XHTTPLayout
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+func (x xhttpLayoutJSON) layout() (streamtransport.XHTTPLayout, error) {
+	layout := x.XHTTPLayout
+	var lines []string
+	for name, value := range x.Headers {
+		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) {
+			return layout, errors.New("invalid XHTTP header")
+		}
+		lines = append(lines, http.CanonicalHeaderKey(name)+": "+strings.Trim(value, " \t"))
+	}
+	slices.Sort(lines)
+	layout.Headers = strings.Join(lines, "\n")
+	_, err := streamtransport.XHTTPHeaders(layout.Headers)
+	return layout, err
+}
+
+func exportXHTTPLayout(layout streamtransport.XHTTPLayout) xhttpLayoutJSON {
+	x := xhttpLayoutJSON{XHTTPLayout: layout}
+	h, _ := streamtransport.XHTTPHeaders(layout.Headers)
+	if len(h) > 0 {
+		x.Headers = make(map[string]string, len(h))
+		for name, values := range h {
+			x.Headers[name] = values[0]
+		}
+	}
+	return x
+}
+
+func decodeXHTTPJSON(value string, dst any) error {
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil || dec.Decode(new(any)) != io.EOF {
+		return errors.New("unsupported XHTTP settings")
+	}
+	return nil
+}
+
+func parseXHTTPLayout(value string) (streamtransport.XHTTPLayout, error) {
+	if strings.TrimSpace(value) == "" {
+		return streamtransport.XHTTPLayout{}, nil
+	}
+	var x *xhttpLayoutJSON
+	if err := decodeXHTTPJSON(value, &x); err != nil || x == nil {
+		return streamtransport.XHTTPLayout{}, errors.New("enter an XHTTP layout as a JSON object")
+	}
+	return x.layout()
+}
+
+func xhttpLayoutText(layout streamtransport.XHTTPLayout, explicit bool) string {
+	if layout == (streamtransport.XHTTPLayout{}) && !explicit {
+		return ""
+	}
+	encoded, _ := json.Marshal(exportXHTTPLayout(layout))
+	return string(encoded)
+}
+
 type downloadRealitySettings struct {
 	VerifyKey   string `json:"mldsa65Verify,omitempty"`
 	ServerName  string `json:"serverName"`
@@ -54,16 +123,19 @@ func (c config) downloadSNI() string {
 }
 
 func (c *config) parseXHTTPExtra(value string) error {
-	dec := json.NewDecoder(strings.NewReader(value))
-	dec.DisallowUnknownFields()
 	var x *xhttpExtra
-	if err := dec.Decode(&x); err != nil || x == nil || dec.Decode(new(any)) != io.EOF {
+	if err := decodeXHTTPJSON(value, &x); err != nil || x == nil {
 		return errors.New("extra: unsupported XHTTP settings")
 	}
+	layout, err := x.layout()
+	if err != nil {
+		return err
+	}
+	c.stream.XHTTP = layout
 	if x.Xmux != nil {
 		c.stream.Xmux = *x.Xmux
 	}
-	if !c.stream.Split() && (x.Xmux == nil || x.Download != nil) {
+	if !c.stream.Split() && x.Download != nil {
 		return errors.New("extra: download requires split mode")
 	}
 	if c.stream.Mode != "auto" && c.stream.Mode != "packet-up" && (x.PostBytes != 0 || x.Interval != 0) {
@@ -77,6 +149,20 @@ func (c *config) parseXHTTPExtra(value string) error {
 	if d.Network != "xhttp" || d.Port < 1 || d.Port > 65535 || d.Address == "" {
 		return errors.New("extra: specify an XHTTP download endpoint")
 	}
+	switch d.HTTP.Mode {
+	case "", "auto", "stream-one", "stream-up", "packet-up":
+	default:
+		return errors.New("extra: invalid XHTTP download mode")
+	}
+	downloadLayout := d.HTTP.xhttpLayoutJSON
+	if d.HTTP.Extra != nil {
+		downloadLayout = *d.HTTP.Extra
+	}
+	c.stream.DownloadXHTTP, err = downloadLayout.layout()
+	if err != nil {
+		return err
+	}
+	c.stream.IndependentDownloadLayout = true
 	// Xray uses the download address as the TLS identity when SNI is absent.
 	// The HTTP authority defaults to this identity, or to the address on plain streams.
 	host := unscopedHost(d.Address)
@@ -159,11 +245,11 @@ func (c *config) parseXHTTPExtra(value string) error {
 
 func (c config) hasShareDownload() bool {
 	return c.effectiveDownloadAddress() != "" || c.stream.Split() && c.server &&
-		(c.stream.DownloadALPN != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "")
+		(c.stream.DownloadALPN != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "" || c.stream.IndependentDownloadLayout)
 }
 
 func (c config) shareXHTTPExtra() string {
-	var x xhttpExtra
+	x := xhttpExtra{xhttpLayoutJSON: exportXHTTPLayout(c.stream.XHTTP)}
 	if c.stream.Xmux != (streamtransport.Xmux{}) {
 		x.Xmux = &c.stream.Xmux
 	}
@@ -191,6 +277,15 @@ func (c config) shareXHTTPExtra() string {
 				d.TLS.Pins, d.TLS.VerifyNames = c.certPins, c.verifyNames
 			}
 		}
+		downLayout := c.stream.XHTTP
+		if c.stream.IndependentDownloadLayout {
+			downLayout = c.stream.DownloadXHTTP
+		}
+		d.HTTP.xhttpLayoutJSON = exportXHTTPLayout(downLayout)
+		if downLayout.RequiresPacketUp() {
+			// Xray validates the mode even for settings used only by the GET leg.
+			d.HTTP.Mode = "packet-up"
+		}
 		d.HTTP.Host, d.HTTP.Path = c.stream.DownloadHost, c.stream.DownloadPath
 		if d.HTTP.Host == "" {
 			d.HTTP.Host = c.stream.Host
@@ -200,7 +295,7 @@ func (c config) shareXHTTPExtra() string {
 		}
 		x.Download = d
 	}
-	if x == (xhttpExtra{}) {
+	if c.stream.XHTTP == (streamtransport.XHTTPLayout{}) && x.Xmux == nil && x.PostBytes == 0 && x.Interval == 0 && x.Download == nil {
 		return ""
 	}
 	encoded, _ := json.Marshal(x)

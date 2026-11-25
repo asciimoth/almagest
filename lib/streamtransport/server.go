@@ -70,7 +70,7 @@ func (p Profile) tcpProtocols(tlsEnabled bool) *http.Protocols {
 func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, handle func(context.Context, net.Conn)) http.Handler {
 	path := endpoint.EscapedPath()
 	var split http.Handler
-	if p.Split() {
+	if p.Network == "xhttp" {
 		split = p.splitHandler(ctx, handle)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +81,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if split != nil && (p.Mode != "auto" || r.URL.EscapedPath() != path || r.Method != http.MethodPost) {
+		if split != nil {
 			split.ServeHTTP(w, r)
 			return
 		}
@@ -118,8 +118,6 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		case "grpc":
 			w.Header().Set("Content-Type", "application/grpc")
 			w.Header().Set("Trailer", "Grpc-Status")
-		case "xhttp":
-			w.Header().Set("Content-Type", "text/event-stream")
 		}
 		ctrl := http.NewResponseController(w)
 		if ctrl.Flush() != nil {

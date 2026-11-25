@@ -207,6 +207,7 @@ func TestHTTP2StreamLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Host = host
+		setDefaultXHTTPTestPadding(req)
 		resp, err := cc.RoundTrip(req)
 		if err != nil {
 			t.Fatal(err)
@@ -525,6 +526,7 @@ func TestUnpairedUploadExpiresAndReleasesSlot(t *testing.T) {
 		post := func() int {
 			req := httptest.NewRequest(http.MethodPost, "http://relay.test/00112233-4455-4677-8899-aabbccddeeff/0", nil)
 			req.ProtoMajor = 2
+			setDefaultXHTTPTestPadding(req)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			return w.Code
@@ -591,7 +593,7 @@ func TestHTTP1CanceledUploadWaitWithIncompleteBody(t *testing.T) {
 	}
 	defer c.Close() //nolint:errcheck
 	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-	_, err = io.WriteString(c, "POST /00112233-4455-4677-8899-aabbccddeeff/0 HTTP/1.1\r\nHost: relay.test\r\nContent-Length: 4\r\n\r\na")
+	_, err = io.WriteString(c, "POST /00112233-4455-4677-8899-aabbccddeeff/0?x_padding="+strings.Repeat("X", 128)+" HTTP/1.1\r\nHost: relay.test\r\nContent-Length: 4\r\n\r\na")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,6 +636,7 @@ func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Host = p.Host
+		setDefaultXHTTPTestPadding(req)
 		return req
 	}
 	getCtx, closeGET := context.WithCancel(ctx)
@@ -691,6 +694,7 @@ func TestPacketUploadOrderAndLimit(t *testing.T) {
 			return nil, err
 		}
 		req.Host = "relay.test"
+		setDefaultXHTTPTestPadding(req)
 		return peer.Client().Do(req)
 	}
 	id := "00112233-4455-4677-8899-aabbccddeeff"
@@ -744,4 +748,8 @@ func TestPacketUploadOrderAndLimit(t *testing.T) {
 	if _, err := io.ReadAll(get.Body); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func setDefaultXHTTPTestPadding(r *http.Request) {
+	r.Header.Set("Referer", "https://relay.test/?x_padding="+strings.Repeat("X", 128))
 }

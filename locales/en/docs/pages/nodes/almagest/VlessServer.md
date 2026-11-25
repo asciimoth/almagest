@@ -150,23 +150,31 @@ supports built-in TLS and REALITY on the listener. With decryption set to
 `none`, use empty user flows. For UDP destinations, enable UDP on both peers and
 select the same packet encoding. For XHTTP with `packetaddr`, use Almagest at
 both ends. The server completes TLS, checks the HTTP request, then authenticates
-VLESS on that stream. For XHTTP `stream-up` or `packet-up`, route the POST and
-GET requests to the same node. Set **Download HTTP host** and **Download HTTP
-path** when the GET uses a different route. Each GET and each POST occupies an
-HTTP request slot. Numbered packet uploads wait for earlier POSTs. Set **Maximum
-bytes per POST** to the peer's packet size limit (up to 1,000,000 bytes, also
-the default). Unpaired POSTs and POSTs waiting for a missing sequence number
-expire after 30 seconds. Set **Maximum pending POSTs per session** to bound the
-queue for out-of-order requests (default 30). The listener accepts up to 256
-carriers and 256 active HTTP requests.
+VLESS on that stream. For XHTTP `stream-up` or `packet-up`, route the upload
+requests and the download GET to the same node. Set **Download HTTP host** and
+**Download HTTP path** when the GET uses a different route. Each request
+occupies an HTTP request slot. Numbered packet uploads wait for earlier uploads.
+Set **Maximum bytes per POST** to the peer's packet size limit (up to 1,000,000
+bytes, also the default). Unpaired uploads and uploads waiting for a missing
+sequence number expire after 30 seconds. Set **Maximum pending POSTs per
+session** to bound the queue for out-of-order requests (default 30). The
+listener accepts up to 256 carriers and 256 active HTTP requests.
+
+Set **XHTTP request layout (JSON)** to match the peer's upload method, session
+and sequence fields, upload data placement, and padding. Use Xray's layout keys
+from `extra`. The default upload method is POST and the default padding range is
+100–1000 bytes. Select `packet-up` for GET uploads or to receive upload data in
+headers or cookies. Set **XHTTP download request layout (JSON)** if the download
+uses different metadata or padding. Leave it empty to use the upload layout, or
+enter `{}` for independent Xray defaults.
 
 For XHTTP over HTTP/1.1, set **ALPN** to `http/1.1`. Use this setting for a
 direct cleartext connection, built-in TLS, or an HTTP/1.1 connection from a
 reverse proxy. With a proxy that terminates TLS, turn off **Built-in TLS** on
 the node and enable streaming of responses on the proxy. Use `packet-up` or
 `stream-up` with Xray 26.11.9. With HTTP/1.1, `auto` accepts both of these
-modes. A packet-up proxy must forward the numbered POSTs and the chunked GET to
-the same node.
+modes. A packet-up proxy must forward the numbered uploads and the chunked
+download to the same node.
 
 For XHTTP over HTTP/3, use built-in TLS and set **ALPN** to `h3`. The **listen**
 network must support UDP. To use different HTTP versions in a split profile, set

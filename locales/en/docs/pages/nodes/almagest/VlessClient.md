@@ -172,12 +172,20 @@ to use the upload version with inherited security, or HTTP/2 with independent
 download security. An imported Xray link with separate cleartext download
 settings uses HTTP/1.1 for the download.
 
-For XHTTP, `stream-one` uses one POST for both directions. In `stream-up`, one
-POST carries the upload and a GET carries the download. In `packet-up`, numbered
-POSTs carry the upload. Packet-up has no upload half-close signal. It sends one
-POST at a time. **Maximum bytes per POST** and **Minimum POST interval (ms)**
-map to Xray's `scMaxEachPostBytes` and `scMinPostsIntervalMs`. Zero selects the
-defaults of 1,000,000 bytes and 30 ms. The client can send smaller POSTs.
+For XHTTP, `stream-one` uses one request for both directions. In `stream-up`,
+one request carries the upload and a GET carries the download. In `packet-up`,
+numbered requests carry the upload. Packet-up has no upload half-close signal.
+It sends one upload request at a time. **Maximum bytes per POST** and **Minimum
+POST interval (ms)** map to Xray's `scMaxEachPostBytes` and
+`scMinPostsIntervalMs`. Zero selects the defaults of 1,000,000 bytes and 30 ms.
+The client can send smaller uploads.
+
+**XHTTP request layout (JSON)** accepts Xray's layout keys from `extra`. For
+example, `{"sessionIDPlacement":"header","xPaddingBytes":"211-229"}` sends the
+session ID in `X-Session` and sets the padding range. The default upload method
+is POST and the default padding range is 100–1000 bytes. Select `packet-up` for
+GET uploads or to put upload data in headers or cookies. The client sends up to
+4 KiB of payload per request with these two data placements.
 
 Use `auto` to select the Xray mode. The client uses `packet-up` for ordinary TLS
 and external TLS. With built-in REALITY it uses `stream-one`, or `stream-up`
@@ -186,17 +194,18 @@ selects `auto`.
 
 Set **Download address** to route GET requests through a separate graph
 connection. **Download HTTP host** and **Download HTTP path** override its HTTP
-route. Setting a download host, path, ALPN, or security mode without a download
-address opens a separate connection to the upload address. Send both routes to
-the same XHTTP session handler. Saved split profiles inherit the upload
-security. To select independent settings, set **Download security** to `tls`,
-`reality`, or `none`. For TLS, select the certificate name and local TLS policy.
-You can also specify certificate SHA-256 fingerprints or verification names as
-comma-separated lists. For REALITY, set the server name, public key, short ID,
-and fingerprint. Share links store the remote settings in
-`extra.downloadSettings`. The local TLS policy must trust the certificate chain
-even when a share link includes a pin. Local TLS policy names belong to the
-workspace.
+route. A download host, path, ALPN, security mode, or request layout without a
+download address opens a separate connection to the upload address. Send both
+routes to the same XHTTP session handler. Leave **XHTTP download request layout
+(JSON)** empty to use the upload layout. Enter `{}` to use independent Xray
+defaults. Saved split profiles inherit the upload security. To select
+independent settings, set **Download security** to `tls`, `reality`, or `none`.
+For TLS, select the certificate name and local TLS policy. You can also specify
+certificate SHA-256 fingerprints or verification names as comma-separated lists.
+For REALITY, set the server name, public key, short ID, and fingerprint. Share
+links store the remote settings in `extra.downloadSettings`. The local TLS
+policy must trust the certificate chain even when a share link includes a pin.
+Local TLS policy names belong to the workspace.
 
 The XHTTP connection pool belongs to the current graph route and security
 configuration. Set `maxConcurrency` for concurrent sessions per connection or

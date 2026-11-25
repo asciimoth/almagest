@@ -1845,6 +1845,14 @@
           "xhttpMode": {
             "label": "XHTTP mode"
           },
+          "xhttpLayout": {
+            "label": "XHTTP request layout (JSON)",
+            "help": "Use Xray extra keys. Select packet-up for GET uploads or to send upload data in headers or cookies. The default padding range is 100–1000 bytes."
+          },
+          "downloadXhttpLayout": {
+            "label": "XHTTP download request layout (JSON)",
+            "help": "Leave empty to use the upload layout. Enter {} for independent Xray defaults, or set the download request headers, session placement, and padding."
+          },
           "downloadALPN": {
             "label": "Download ALPN",
             "help": "Enter http/1.1, h2, or h3 for GET requests. Leave empty to use the upload protocol with inherited security, or h2 with independent security."
@@ -2033,6 +2041,14 @@
           },
           "xhttpMode": {
             "label": "XHTTP mode"
+          },
+          "xhttpLayout": {
+            "label": "XHTTP request layout (JSON)",
+            "help": "Use Xray extra keys. Select packet-up for GET uploads or to receive upload data in headers or cookies. The default padding range is 100–1000 bytes."
+          },
+          "downloadXhttpLayout": {
+            "label": "XHTTP download request layout (JSON)",
+            "help": "Leave empty to use the upload layout. Enter {} for independent Xray defaults, or set the download session placement and padding."
           },
           "downloadALPN": {
             "label": "Download ALPN",

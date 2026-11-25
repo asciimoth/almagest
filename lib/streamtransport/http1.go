@@ -35,6 +35,17 @@ func reservedHeader(name string) bool {
 	return strings.HasPrefix(strings.ToLower(name), "sec-websocket-")
 }
 
+func invalidMultiplexedHeader(name, value string) bool {
+	switch name {
+	case "Keep-Alive", "Proxy-Connection":
+		return true
+	case "Te":
+		return !strings.EqualFold(value, "trailers")
+	default:
+		return false
+	}
+}
+
 func (p Profile) requestHeaders() (http.Header, error) {
 	h := make(http.Header)
 	for line := range strings.SplitSeq(p.Headers, "\n") {
@@ -54,15 +65,8 @@ func (p Profile) requestHeaders() (http.Header, error) {
 		if name == "User-Agent" && h[name] != nil {
 			return nil, errors.New("specify User-Agent only once")
 		}
-		if p.Network == "http" && p.HTTP2 {
-			switch name {
-			case "Keep-Alive", "Proxy-Connection":
-				return nil, errors.New("connection-specific request header is invalid for HTTP/2")
-			case "Te":
-				if !strings.EqualFold(value, "trailers") {
-					return nil, errors.New("HTTP/2 TE must be trailers")
-				}
-			}
+		if p.Network == "http" && p.HTTP2 && invalidMultiplexedHeader(name, value) {
+			return nil, fmt.Errorf("invalid HTTP/2 request header %s", name)
 		}
 		h.Add(name, value)
 	}

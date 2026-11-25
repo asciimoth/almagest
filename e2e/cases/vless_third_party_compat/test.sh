@@ -47,6 +47,13 @@ python3 xhttp_transfer.py serve 20190 >"$E2E_RUNTIME/xhttp-target.log" 2>&1 &
 split_forwarders+=("$!")
 python3 xhttp_transfer.py proxy 20224 20220 >"$E2E_RUNTIME/xhttp-proxy.log" 2>&1 &
 split_forwarders+=("$!")
+mihomo -d "$PWD/mihomo" -f "$PWD/mihomo-layout.json" >"$E2E_RUNTIME/mihomo-layout.log" 2>&1 &
+split_forwarders+=("$!")
+for port in 20254 20255 20274 20275 20277; do
+ python3 xhttp_transfer.py layout-proxy "$port" >"$E2E_RUNTIME/xhttp-layout-$port.log" 2>&1 &
+ split_forwarders+=("$!")
+ retry "$ALMAGEST_E2E_TIMEOUT" "XHTTP layout inspector $port" nc -z 127.0.0.1 "$port" || fail "XHTTP layout inspector $port"
+done
 retry "$ALMAGEST_E2E_TIMEOUT" 'XHTTP echo target' nc -z 127.0.0.1 20190 || fail 'XHTTP echo target did not bind'
 retry "$ALMAGEST_E2E_TIMEOUT" 'XHTTP TLS proxy' nc -z 127.0.0.1 20224 || fail 'XHTTP TLS proxy did not bind'
 for relay in '20004 19940' '20006 19940' '20010 20011'; do
@@ -211,8 +218,9 @@ done
 xhttp_transfers=0
 check_xhttp_transfer() {
  local port=$1 label=$2
+ shift 2
  if ! python3 xhttp_transfer.py 20190 "$port"; then
-   tail -n 20 "$E2E_RUNTIME/xray-routing.log" "$E2E_RUNTIME/xhttp-proxy.log" "$E2E_RUNTIME/xhttp-target.log"
+   tail -n 20 "$E2E_RUNTIME/xray-routing.log" "$E2E_RUNTIME/xhttp-proxy.log" "$E2E_RUNTIME/xhttp-target.log" "$@"
    fail "$label"
  fi
  ((xhttp_transfers+=2))
@@ -247,6 +255,25 @@ for entry in 'packet-up cleartext 20200' 'packet-up tls 20210' 'packet-up proxy 
  fi
  check_xhttp_transfer "$((base+3))" "Xray XHTTP HTTP/1.1 $mode $security client"
 done
+for entry in 'header 20250' 'cookie 20270'; do
+ read -r placement base <<< "$entry"
+ label="xhttp-$placement-layout"
+ wait_node_label "$(node_id_by_name "Server $label")" "127.0.0.1:$base" || fail "XHTTP layout listener $label"
+ id="$(node_id_by_name "Import $label")"
+ link="$(jq -r --arg key "$label" '.[$key]' routing-links.json)"
+ vless_share import "$id" "$link" >/dev/null
+ wait_socks_listener "$((base+2))"
+ check_xhttp_transfer "$((base+2))" "Almagest client with $label" "$E2E_RUNTIME/xhttp-layout-$((base+4)).log"
+ wait_socks_listener "$((base+3))"
+ check_xhttp_transfer "$((base+3))" "Xray client with $label" "$E2E_RUNTIME/xhttp-layout-$((base+5)).log"
+ for port in "$((base+4))" "$((base+5))"; do
+   python3 xhttp_transfer.py verify-layout "$E2E_RUNTIME/xhttp-layout-$port.log"
+ done
+done
+wait_socks_listener 20276
+check_xhttp_transfer 20276 'Mihomo client with cookie layout' "$E2E_RUNTIME/mihomo-layout.log" "$E2E_RUNTIME/xhttp-layout-20277.log"
+python3 xhttp_transfer.py verify-layout "$E2E_RUNTIME/xhttp-layout-20277.log"
+python3 xhttp_transfer.py reject-layout 20250
 retry "$ALMAGEST_E2E_TIMEOUT" 'XHTTP targets closed after cancellation' xhttp_targets_closed || fail 'XHTTP transfers left targets open'
 grep -Eq 'GET /packet/[0-9a-f-]+ http/1\.1 -> HTTP/1\.1 200 chunked$' "$E2E_RUNTIME/xhttp-proxy.log" || fail 'proxy chunked HTTP/1.1 download'
 grep -Eq 'POST /packet/[0-9a-f-]+/2 http/1\.1 -> HTTP/1\.1 200' "$E2E_RUNTIME/xhttp-proxy.log" || fail 'proxy numbered HTTP/1.1 uploads'

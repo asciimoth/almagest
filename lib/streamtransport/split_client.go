@@ -1,7 +1,6 @@
 package streamtransport
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -9,26 +8,23 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/gofrs/uuid/v5"
 )
 
 // The GET and POST requests have the same lifetime as the returned stream.
 // Each request uses an explicit ClientConn so HTTP cannot redial outside the graph.
 func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down requestConn) (net.Conn, error) {
-	id, err := uuid.NewV4()
+	x := p.XHTTP.defaults()
+	id, err := x.newSessionID()
 	if err != nil {
 		_ = up.Close()
 		_ = down.Close()
 		return nil, err
 	}
 	uploadURL, _ := p.endpoint()
-	downloadURL, _ := p.downloadProfile().endpoint()
-	appendPath(uploadURL, id.String())
-	appendPath(downloadURL, id.String())
+	downProfile := p.downloadProfile()
+	downloadURL, _ := downProfile.endpoint()
 	lifetime, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	body, upload := net.Pipe()
 	download, response := net.Pipe()
@@ -46,7 +42,7 @@ func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down req
 	c := &clientStream{Conn: carrier, upload: upload, download: download, writer: upload, done: make(chan struct{}), shutdown: shutdown}
 	// Keep the response pipe open until the reader consumes the last bytes.
 	go func() {
-		req := splitRequest(lifetime, http.MethodGet, *downloadURL, nil)
+		req := downProfile.xhttpRequest(lifetime, http.MethodGet, downloadURL, id, "", nil, nil)
 		c.downloadErr = p.readResponse(down, req, response)
 		if cause := context.Cause(lifetime); cause != nil {
 			c.downloadErr = cause
@@ -58,11 +54,10 @@ func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down req
 	go func() {
 		var err error
 		if p.Mode == "stream-up" {
-			req := splitRequest(lifetime, http.MethodPost, *uploadURL, body)
-			req.Header.Set("Content-Type", "application/grpc")
+			req := p.xhttpRequest(lifetime, x.Method, uploadURL, id, "", body, nil)
 			err = p.readResponse(up, req, io.Discard)
 		} else {
-			err = p.sendPosts(lifetime, up, *uploadURL, body)
+			err = p.sendPackets(lifetime, up, uploadURL, id, body)
 		}
 		if err != nil {
 			cancel(err)
@@ -81,16 +76,16 @@ type packetStream struct{ *clientStream }
 
 func (packetStream) CloseWrite() error { return errors.ErrUnsupported }
 
-func splitRequest(ctx context.Context, method string, endpoint url.URL, body io.Reader) *http.Request {
-	req, _ := http.NewRequestWithContext(ctx, method, endpoint.String(), body)
-	endpoint.RawQuery = "x_padding=" + strings.Repeat("X", 128)
-	req.Header.Set("Referer", endpoint.String())
-	return req
-}
-
-// Wait for each acknowledgement before sending the next numbered POST.
-func (p Profile) sendPosts(ctx context.Context, cc requestConn, endpoint url.URL, body io.Reader) error {
-	buf := make([]byte, min(64<<10, p.postSize()))
+// Wait for each acknowledgement before sending the next numbered upload.
+func (p Profile) sendPackets(ctx context.Context, cc requestConn, endpoint *url.URL, id string, body io.Reader) error {
+	x := p.XHTTP.defaults()
+	size := min(64<<10, p.postSize())
+	if x.Data == "header" || x.Data == "cookie" {
+		// Leave room for base64 expansion, padding and request fields in
+		// the 8 KiB header limit of an Xray listener.
+		size = min(size, 4<<10)
+	}
+	buf := make([]byte, size)
 	var next time.Time
 	for seq := uint64(0); ; seq++ {
 		n, err := body.Read(buf)
@@ -110,9 +105,7 @@ func (p Profile) sendPosts(ctx context.Context, cc requestConn, endpoint url.URL
 			}
 		}
 		next = time.Now().Add(time.Duration(p.postIntervalMS()) * time.Millisecond)
-		packet := endpoint
-		appendPath(&packet, "/"+strconv.FormatUint(seq, 10))
-		req := splitRequest(ctx, http.MethodPost, packet, bytes.NewReader(bytes.Clone(buf[:n])))
+		req := p.xhttpRequest(ctx, x.Method, endpoint, id, strconv.FormatUint(seq, 10), nil, buf[:n])
 		if err := p.readResponse(cc, req, io.Discard); err != nil {
 			return err
 		}

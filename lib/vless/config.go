@@ -158,7 +158,7 @@ func (c config) effectiveDownloadAddress() string {
 	if c.server || !c.stream.Split() {
 		return ""
 	}
-	if c.downloadAddress == "" && (c.stream.DownloadALPN != "" || c.downloadSecurity != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "") {
+	if c.downloadAddress == "" && (c.stream.DownloadALPN != "" || c.downloadSecurity != "" || c.stream.DownloadHost != "" || c.stream.DownloadPath != "" || c.stream.IndependentDownloadLayout) {
 		return c.address
 	}
 	return c.downloadAddress
@@ -287,6 +287,24 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			return c, errors.New("invalid requestHeaders")
 		}
 		c.stream.Headers = headers
+	}
+	for key, field := range map[string]*streamtransport.XHTTPLayout{
+		"xhttpLayout": &c.stream.XHTTP, "downloadXhttpLayout": &c.stream.DownloadXHTTP,
+	} {
+		if raw, ok := values[key]; ok {
+			value, ok := formular.StringValue(raw)
+			if !ok {
+				return c, fmt.Errorf("invalid %s", key)
+			}
+			layout, err := parseXHTTPLayout(value)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", key, err)
+			}
+			*field = layout
+			if key == "downloadXhttpLayout" {
+				c.stream.IndependentDownloadLayout = strings.TrimSpace(value) != ""
+			}
+		}
 	}
 	for key, field := range map[string]*[]string{"serverNames": &c.serverNames, "shortIds": &c.shortIDs} {
 		if raw, ok := values[key]; ok {
@@ -502,6 +520,8 @@ func (c config) values() map[string]any {
 	v["serviceName"] = c.stream.ServiceName
 	v["downloadALPN"] = c.stream.DownloadALPN
 	v["xhttpMode"] = c.stream.Mode
+	v["xhttpLayout"] = xhttpLayoutText(c.stream.XHTTP, false)
+	v["downloadXhttpLayout"] = xhttpLayoutText(c.stream.DownloadXHTTP, c.stream.IndependentDownloadLayout)
 	v["downloadHost"], v["downloadPath"] = c.stream.DownloadHost, c.stream.DownloadPath
 	v["scMaxEachPostBytes"] = c.stream.MaxPostBytes
 	if !c.server {

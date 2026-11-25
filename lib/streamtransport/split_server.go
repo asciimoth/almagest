@@ -6,11 +6,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/gofrs/uuid/v5"
 )
 
 // Each waiting upload retains one bounded HTTP request slot. In packet-up mode
@@ -104,33 +101,58 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 	up, _ := p.endpoint()
 	downProfile := p.downloadProfile()
 	down, _ := downProfile.endpoint()
+	layout, downLayout := p.XHTTP.defaults(), downProfile.XHTTP.defaults()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		download := r.Method == http.MethodGet
-		profile := p
-		endpoint := up
-		if download {
-			profile = downProfile
-			endpoint = down
-		}
-		suffix, ok := strings.CutPrefix(r.URL.EscapedPath(), endpoint.EscapedPath())
-		id, sequence, numbered := strings.Cut(suffix, "/")
-		parsed, err := uuid.FromString(id)
-		host := r.Host
-		if endpoint.Port() == "" {
-			host = strings.TrimSuffix(host, ":")
-		}
-		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || !matchesQuery(endpoint, r.URL) || !profile.acceptsHTTPVersion(r) ||
-			(!download && r.Method != http.MethodPost) || (download && numbered || !download && p.Mode != "auto" && numbered != (p.Mode == "packet-up")) {
+		if ctx.Err() != nil {
 			http.NotFound(w, r)
 			return
 		}
+		var id, sequence string
 		var seq uint64
-		if numbered {
-			seq, err = strconv.ParseUint(sequence, 10, 64)
-			if err != nil {
-				http.NotFound(w, r)
-				return
+		var one, upload bool
+		if r.Method == layout.Method && p.acceptsHTTPVersion(r) && layout.matchRequest(r, up, &id, &sequence) {
+			switch {
+			case id != "" && sequence != "" && (p.Mode == "auto" || p.Mode == "packet-up"):
+				var err error
+				seq, err = strconv.ParseUint(sequence, 10, 64)
+				upload = err == nil
+			case sequence == "" && r.Method != http.MethodGet:
+				one = id == "" && !p.HTTP1 && (p.Mode == "auto" || p.Mode == "stream-one")
+				upload = one || id != "" && (p.Mode == "auto" || p.Mode == "stream-up")
 			}
+		}
+		download := false
+		requestLayout := layout
+		if !upload {
+			id, sequence = "", ""
+			download = p.Split() && r.Method == http.MethodGet && downProfile.acceptsHTTPVersion(r) &&
+				downLayout.matchRequest(r, down, &id, &sequence) && id != "" && sequence == ""
+			requestLayout = downLayout
+		}
+		if !upload && !download {
+			http.NotFound(w, r)
+			return
+		}
+		if !requestLayout.validPadding(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requestLayout.writePadding(w)
+		// Upload acknowledgments can share a URL when the sequence is in a header or cookie.
+		w.Header().Set("Cache-Control", "no-store")
+		if one || download {
+			w.Header().Set("X-Accel-Buffering", "no")
+			if !requestLayout.NoSSEHeader {
+				w.Header().Set("Content-Type", "text/event-stream")
+			}
+		}
+		ctrl := http.NewResponseController(w)
+		if one {
+			if ctrl.Flush() == nil {
+				handle(r.Context(), &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl,
+					local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)})
+			}
+			return
 		}
 		s := ss.acquire(ctx, id, download, seq, p.bufferedPosts())
 		if s == nil {
@@ -140,10 +162,6 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		finish := func() { ss.finish(id, s) }
 		if download {
 			defer finish()
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("X-Accel-Buffering", "no")
-			w.Header().Set("Content-Type", "text/event-stream")
-			ctrl := http.NewResponseController(w)
 			if ctrl.Flush() != nil {
 				return
 			}
@@ -153,7 +171,6 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			handle(s.ctx, conn)
 			return
 		}
-		ctrl := http.NewResponseController(w)
 		if status := ss.waitUpload(r.Context(), s, seq); status != http.StatusOK {
 			finish()
 			if p.HTTP1 {
@@ -181,7 +198,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 				<-bodyClosed
 			}
 		}()
-		if !numbered {
+		if sequence == "" {
 			if p.HTTP1 && ctrl.EnableFullDuplex() != nil {
 				finish()
 				w.WriteHeader(http.StatusInternalServerError)
@@ -191,21 +208,21 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 				finish()
 				return
 			}
-			_, err = io.Copy(s.upload, r.Body)
+			_, err := io.Copy(s.upload, r.Body)
 			_ = s.upload.Close()
 			if err != nil {
 				finish()
 			}
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(p.postSize())))
-		if err != nil {
+		data, status := p.packetPayload(w, r)
+		if status != http.StatusOK {
 			finish()
-			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			w.WriteHeader(status)
 			return
 		}
 		if len(data) > 0 {
-			if _, err = s.upload.Write(data); err != nil {
+			if _, err := s.upload.Write(data); err != nil {
 				finish()
 				w.WriteHeader(http.StatusGone)
 				return

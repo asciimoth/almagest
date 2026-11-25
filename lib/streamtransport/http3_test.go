@@ -31,10 +31,13 @@ func (r *countedPacketRoute) PacketDial(ctx context.Context, network, address st
 }
 
 func TestHTTP3Graph(t *testing.T) {
-	for _, mode := range []string{"stream-one", "stream-up", "packet-up", "mixed", "http1-download", "http1-upload"} {
+	for _, mode := range []string{"stream-one", "stream-up", "packet-up", "packet-up-header", "mixed", "http1-download", "http1-upload"} {
 		t.Run(mode, func(t *testing.T) {
 			p := Profile{Network: "xhttp", Mode: mode, HTTP3: true, Host: "example.com", Path: "/test"}
 			switch mode {
+			case "packet-up-header":
+				p.Mode = "packet-up"
+				p.XHTTP = XHTTPLayout{Method: "GET", Session: "header", Sequence: "query", Data: "header"}
 			case "mixed":
 				p.Mode, p.DownloadALPN = "stream-up", "h2"
 			case "http1-download":
@@ -244,6 +247,7 @@ func TestHTTP3Limits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	setDefaultXHTTPTestPadding(request)
 	active, err := lease.RoundTrip(request)
 	if err != nil {
 		t.Fatal(err)
