@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http/httptest"
 	"slices"
@@ -34,6 +35,13 @@ type downloadTestPolicy struct {
 func (p downloadTestPolicy) GetClientConfigForServer(_, _, name string) (tls.Config, error) {
 	return p.configFor(name), nil
 }
+
+type pinnedTestPolicy struct {
+	downloadTestPolicy
+	verify func(tls.ConnectionState) error
+}
+
+func (p pinnedTestPolicy) VerifyPinnedPeer(state tls.ConnectionState) error { return p.verify(state) }
 
 func TestDownloadTLSVerification(t *testing.T) {
 	site := httptest.NewUnstartedServer(nil)
@@ -88,6 +96,134 @@ func TestDownloadTLSVerification(t *testing.T) {
 			err = conn.HandshakeContext(t.Context())
 			if (err == nil) != tc.valid || tc.valid && (!checked || conn.ConnectionState().ServerName != c.downloadServerName) {
 				t.Fatalf("handshake error %v, policy checked %t, SNI %q", err, checked, conn.ConnectionState().ServerName)
+			}
+		})
+	}
+}
+
+func TestShareTLSIdentityHandshake(t *testing.T) {
+	site := httptest.NewUnstartedServer(nil)
+	site.EnableHTTP2 = true
+	site.StartTLS()
+	defer site.Close()
+	cert := site.Certificate()
+	pin := fmt.Sprintf("%x", sha256.Sum256(cert.Raw))
+	name := cert.DNSNames[0]
+	for _, tc := range []struct {
+		label, names, pin       string
+		trust, protected, valid bool
+	}{
+		{"private leaf pin", "", pin, false, false, true},
+		{"pinned leaf with alternate name", "wrong.test," + name, pin, false, false, true},
+		{"wrong name despite matching pin", "wrong.test", pin, false, false, false},
+		{"wrong pin despite trusted name", name, strings.Repeat("00", 32), true, false, false},
+		{"name uses the workspace roots", name, "", true, false, true},
+		{"name with an untrusted certificate", name, "", false, false, false},
+		{"protected verification rejects a matching pin", name, pin, false, true, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			roots := x509.NewCertPool()
+			if tc.trust {
+				roots.AddCert(cert)
+			}
+			policy := downloadTestPolicy{configFor: func(string) tls.Config { return tls.Config{RootCAs: roots} }}
+			var store storage.TlsConfigStorage = policy
+			checked := false
+			if tc.protected {
+				store = pinnedTestPolicy{downloadTestPolicy: policy, verify: func(state tls.ConnectionState) error {
+					checked = len(state.VerifiedChains) != 0 && state.VerifiedChains[0][0].Equal(cert)
+					return errors.New("protected TLS verification rejected the certificate")
+				}}
+			}
+			c := defaults(false)
+			c.serverName, c.alpn, c.tlsFingerprint = "front.test", "h2", "chrome"
+			c.certPins, c.verifyNames = tc.pin, tc.names
+			cfg, _, err := c.tlsSettings(&nodekit.Base{Runtime: downloadTLSRuntime{store: store}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := new(net.Dialer).DialContext(t.Context(), "tcp", site.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close() //nolint:errcheck
+			conn, err := fingerprintHandshake(t.Context(), raw, cfg, c.clientHello())
+			if (err == nil) != tc.valid || tc.protected && !checked {
+				t.Fatalf("TLS handshake error = %v, want success %t", err, tc.valid)
+			}
+			if err == nil {
+				if state := conn.ConnectionState(); state.NegotiatedProtocol != "h2" || state.ServerName != c.serverName {
+					t.Fatalf("negotiated %q with SNI %q", state.NegotiatedProtocol, state.ServerName)
+				}
+			}
+		})
+	}
+}
+
+func TestShareTLSFingerprintVersions(t *testing.T) {
+	site := httptest.NewUnstartedServer(nil)
+	site.StartTLS()
+	defer site.Close()
+	cert := site.Certificate()
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	for _, tc := range []struct {
+		fp       string
+		min, max uint16
+		want     uint16
+	}{
+		{"chrome", tls.VersionTLS12, tls.VersionTLS12, tls.VersionTLS12},
+		{"chrome", tls.VersionTLS13, 0, tls.VersionTLS13},
+		{"android", 0, 0, tls.VersionTLS12},
+		{"android", tls.VersionTLS13, 0, 0},
+	} {
+		t.Run(fmt.Sprintf("%s/%x-%x", tc.fp, tc.min, tc.max), func(t *testing.T) {
+			cfg := &tls.Config{RootCAs: roots, ServerName: cert.DNSNames[0], MinVersion: tc.min, MaxVersion: tc.max}
+			raw, err := new(net.Dialer).DialContext(t.Context(), "tcp", site.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close() //nolint:errcheck
+			conn, err := fingerprintHandshake(t.Context(), raw, cfg, tlsFingerprints[tc.fp])
+			if (err == nil) != (tc.want != 0) || err == nil && conn.ConnectionState().Version != tc.want {
+				t.Fatalf("TLS handshake error = %v, want version 0x%x", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestShareTLSFingerprintNegotiatesHTTP2(t *testing.T) {
+	site := httptest.NewUnstartedServer(nil)
+	site.EnableHTTP2 = true
+	site.StartTLS()
+	defer site.Close()
+	cert := site.Certificate()
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	cfg := &tls.Config{RootCAs: roots, ServerName: cert.DNSNames[0], NextProtos: []string{"h2"}}
+	names := slices.Sorted(maps.Keys(tlsFingerprints))
+	for _, preset := range realityFingerprints {
+		names = append(names, preset.shareName)
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			profile := defaults(false)
+			profile.tlsFingerprint = name
+			hello := profile.clientHello()
+			if hello.Client == "" {
+				t.Fatal("did not select a ClientHello preset")
+			}
+			raw, err := new(net.Dialer).DialContext(t.Context(), "tcp", site.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close() //nolint:errcheck
+			conn, err := fingerprintHandshake(t.Context(), raw, cfg, hello)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if protocol := conn.ConnectionState().NegotiatedProtocol; protocol != "h2" {
+				t.Fatalf("negotiated %q, want h2", protocol)
 			}
 		})
 	}

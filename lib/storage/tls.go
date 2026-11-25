@@ -37,6 +37,12 @@ type TLSClientConfigForServerStorage interface {
 	GetClientConfigForServer(name, node, serverName string) (tls.Config, error)
 }
 
+// TLSPinnedPeerVerifierStorage supplies additional checks for a peer whose
+// certificate chain the caller has authenticated with an explicit pin.
+type TLSPinnedPeerVerifierStorage interface {
+	VerifyPinnedPeer(tls.ConnectionState) error
+}
+
 // TlsConfigChanged is a pasta.InboxMessage payload sent to a node when a TLS
 // config it previously fetched changes, is deleted, or is renamed.
 //

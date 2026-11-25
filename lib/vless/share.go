@@ -61,6 +61,9 @@ func parseShare(raw string) (shareProfile, error) {
 	}
 	security := q.Get("security")
 	p.tlsEnabled = security == "tls" || security == "reality"
+	if security == "tls" {
+		p.tlsFingerprint = "chrome"
+	}
 	if security == "reality" {
 		p.security = security
 		if !q.Has("fp") {
@@ -91,7 +94,7 @@ func parseShare(raw string) (shareProfile, error) {
 			return p, fmt.Errorf("%s: repeated field", key)
 		}
 		v := vals[0]
-		if !utf8.ValidString(v) || strings.TrimSpace(v) != v {
+		if !utf8.ValidString(v) || key != "serviceName" && strings.TrimSpace(v) != v {
 			return p, fmt.Errorf("%s: invalid text", key)
 		}
 		switch {
@@ -108,12 +111,31 @@ func parseShare(raw string) (shareProfile, error) {
 				return p, errors.New("alpn: enter comma-separated protocols")
 			}
 		case key == "allowInsecure" && security == "tls" && (v == "0" || v == "false"):
+		case key == "ech" && security == "tls" && v == "":
+		case key == "fp" && security == "tls":
+			p.tlsFingerprint, err = parseTLSFingerprint(v)
+			if err != nil {
+				return p, err
+			}
+		case key == "pcs" && security == "tls":
+			p.certPins = v
+		case key == "vcn" && security == "tls":
+			p.verifyNames = v
 		case key == "pbk" && security == "reality":
 			p.publicKey = v
 		case key == "pqv" && security == "reality":
 			p.verifyKey = v
 		case key == "sid" && security == "reality":
 			p.shortID = v
+		case key == "spx" && security == "reality":
+			if v != "/" {
+				if v != "" {
+					if _, err := url.ParseRequestURI(v); err != nil || !strings.HasPrefix(v, "/") {
+						return p, errors.New("spx: enter a REALITY fallback path")
+					}
+				}
+				p.realitySpiderX = v
+			}
 		case key == "fp" && security == "reality":
 			p.fingerprint, err = parseRealityFingerprint(v)
 			if err != nil {
@@ -141,13 +163,29 @@ func parseShare(raw string) (shareProfile, error) {
 	}
 	if p.stream.Network == "ws" {
 		size := q.Get("ed")
-		if path, v, ok := strings.Cut(p.stream.Path, "?ed="); ok {
-			if q.Has("ed") || q.Has("eh") {
-				return p, errors.New("ed: repeated early data setting")
+		if path, query, ok := strings.Cut(p.stream.Path, "?"); ok {
+			var remaining []string
+			found := false
+			for field := range strings.SplitSeq(query, "&") {
+				key, value, _ := strings.Cut(field, "=")
+				if !isWSEarlyDataParam(key) {
+					remaining = append(remaining, field)
+					continue
+				}
+				if found || q.Has("ed") || q.Has("eh") {
+					return p, errors.New("ed: repeated early data setting")
+				}
+				found = true
+				size, err = url.QueryUnescape(value)
+				if err != nil || size == "" {
+					return p, errors.New("ed: invalid early data size")
+				}
 			}
-			p.stream.Path, size = path, v
-			if size == "" {
-				return p, errors.New("ed: missing size")
+			if found {
+				p.stream.Path = path
+				if len(remaining) != 0 {
+					p.stream.Path += "?" + strings.Join(remaining, "&")
+				}
 			}
 		}
 		if size != "" || q.Has("ed") || q.Has("eh") {
@@ -180,6 +218,11 @@ func parseShare(raw string) (shareProfile, error) {
 		return p, err
 	}
 	return p, p.validate()
+}
+
+func isWSEarlyDataParam(key string) bool {
+	name, err := url.QueryUnescape(key)
+	return err == nil && name == "ed"
 }
 
 func (p shareProfile) defaultHTTPHost(u *url.URL) string {
@@ -253,19 +296,23 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		if !c.tlsEnabled || c.security == "reality" || c.flow != "" && c.encryption == "none" {
 			return c, "", errors.New("localEndpoint: external TLS requires ordinary TLS and either empty flow or VLESS Encryption")
 		}
+		if c.certPins != "" || c.verifyNames != "" || c.tlsFingerprint != "chrome" && c.tlsFingerprint != "" {
+			return c, "", errors.New("localEndpoint: the node must apply the link's TLS fingerprint or certificate identity checks")
+		}
 		if err := validateShareEndpoint(local); err != nil {
 			return c, "", fmt.Errorf("localEndpoint: %w", err)
 		}
 		summary += "\nExternal TLS: the configured wrapper or forwarder at " + local + " must provide the TLS settings above."
 		if c.effectiveDownloadAddress() != "" && c.downloadSecurity != "" {
-			if c.downloadSecurity != "tls" || c.downloadProfile().downloadSNI() != c.downloadSNI() || c.downloadCertPins != "" || c.downloadVerifyNames != "" {
+			if c.downloadSecurity != "tls" || c.downloadProfile().downloadSNI() != c.downloadSNI() || c.downloadCertPins != "" || c.downloadVerifyNames != "" ||
+				c.downloadTLSFingerprint != "" && c.downloadTLSFingerprint != "chrome" {
 				return c, "", errors.New("localEndpoint: independent download security requires a separate forwarder")
 			}
 			c.downloadSecurity, c.downloadServerName = "", ""
 		}
 		c.replaceShareEndpoint(local)
 		alpn := c.effectiveALPN()
-		c.tlsEnabled, c.serverName, c.alpn = false, "", ""
+		c.tlsEnabled, c.serverName, c.alpn, c.tlsFingerprint = false, "", "", ""
 		if c.stream.Network == "http" {
 			c.alpn = alpn
 		}
@@ -294,8 +341,16 @@ func (c config) shareQuery() url.Values {
 			q.Set("sid", c.shortID)
 			set("pqv", c.verifyKey)
 			set("fp", realityFingerprints[c.fingerprint].shareName)
+			set("spx", c.realitySpiderX)
 		} else {
 			set("alpn", strings.Join(nodekit.SplitListText(c.effectiveALPN()), ","))
+			if c.tlsFingerprint == "" && !c.server {
+				q.Set("fp", "unsafe") // Explicit Go TLS preserves saved client profiles.
+			} else {
+				set("fp", c.tlsFingerprint)
+			}
+			set("pcs", c.certPins)
+			set("vcn", c.verifyNames)
 		}
 	}
 	switch network {
@@ -313,7 +368,12 @@ func (c config) shareQuery() url.Values {
 		}
 		if network == "ws" && c.stream.MaxEarlyData > 0 {
 			if strings.EqualFold(c.stream.EarlyDataHeaderName, "Sec-WebSocket-Protocol") {
-				set("path", c.stream.Path+"?ed="+strconv.Itoa(c.stream.MaxEarlyData))
+				path, query, _ := strings.Cut(c.stream.Path, "?")
+				path += "?ed=" + strconv.Itoa(c.stream.MaxEarlyData)
+				if strings.Contains(c.stream.Path, "?") {
+					path += "&" + query
+				}
+				set("path", path)
 			} else if c.stream.EarlyDataHeaderName != "" {
 				set("ed", strconv.Itoa(c.stream.MaxEarlyData))
 				q.Set("eh", c.stream.EarlyDataHeaderName)
@@ -339,8 +399,18 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 	if p.stream.Active().Headers != "" {
 		return "", errors.New("requestHeaders: custom headers cannot be represented in a share link")
 	}
-	if p.stream.Network == "ws" && p.stream.MaxEarlyData > 0 && p.stream.EarlyDataHeaderName == "" {
-		return "", errors.New("earlyDataHeaderName: path-based early data cannot be represented in a share link")
+	if p.stream.Network == "ws" {
+		if p.stream.MaxEarlyData > 0 && p.stream.EarlyDataHeaderName == "" {
+			return "", errors.New("earlyDataHeaderName: path-based early data cannot be represented in a share link")
+		}
+		if _, query, ok := strings.Cut(p.stream.Path, "?"); ok {
+			for field := range strings.SplitSeq(query, "&") {
+				key, _, _ := strings.Cut(field, "=")
+				if isWSEarlyDataParam(key) {
+					return "", errors.New("path: the WebSocket share link reserves the ed query parameter for early data")
+				}
+			}
+		}
 	}
 	if !p.tlsEnabled && p.downloadSecurity == "" && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
 		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
@@ -394,6 +464,7 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 				return "", errors.New("external TLS: enter the public endpoint and SNI")
 			}
 			p.tlsEnabled, p.serverName, p.alpn = true, o.SNI, nodekit.NormalizeListText(o.ALPN)
+			p.tlsFingerprint, p.certPins, p.verifyNames = "chrome", "", ""
 			if p.stream.Network == "http" {
 				if p.alpn != "" && p.alpn != httpALPN {
 					return "", errors.New("alpn: external HTTP carrier version differs")

@@ -270,6 +270,7 @@ func (n *clientNode) rebuild() {
 		}
 	}
 	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	n.network.hello, n.network.downloadHello = n.config.clientHello(), down.clientHello()
 	if err := n.network.initTransportPools(downTLS, downReality); err != nil {
 		n.closeNetwork()
 		n.runtimeError = err.Error()

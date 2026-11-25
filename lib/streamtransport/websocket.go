@@ -32,7 +32,7 @@ func (p Profile) webSocketClient(ctx context.Context, u *url.URL, carrier net.Co
 			value := base64.RawURLEncoding.EncodeToString(early)
 			switch {
 			case p.EarlyDataHeaderName == "":
-				endpoint.Path += value
+				appendPath(&endpoint, value)
 			case strings.EqualFold(p.EarlyDataHeaderName, "Sec-WebSocket-Protocol"):
 				opts.Subprotocols = []string{value}
 			default:

@@ -127,12 +127,15 @@ The gRPC mode `gun` uses `/SERVICE/Tun` by default. Select `multi` for
 `/SERVICE/TunMulti`. To use a custom method, enter the full path in **gRPC
 service name**, for example `/graph/rpc/Batch`. If you copy a paired Xray path
 such as `/graph/rpc/Pipe|Batch`, `gun` selects `Pipe` and `multi` selects
-`Batch`.
+`Batch`. An empty service name accepts `//Tun` or `//TunMulti`. Use the same
+service name on both peers. The listener matches the escaped RPC path.
 
-For `httpupgrade`, match the HTTP host and path. For sing-box `http`, also match
-**HTTP method** (default `PUT`). Built-in TLS defaults to HTTP/2. External TLS
-defaults to HTTP/1.1. If the forwarder sends HTTP/2 to this node, set **ALPN**
-to `h2`.
+For `httpupgrade`, match the HTTP host and path. The same listener accepts the
+keyed Xray handshake and the keyless sing-box handshake. Both carry raw bytes
+after the HTTP upgrade. If a route has a query, the listener checks the request
+against that query. For sing-box `http`, also match **HTTP method** (default
+`PUT`). Built-in TLS defaults to HTTP/2. External TLS defaults to HTTP/1.1. If
+the forwarder sends HTTP/2 to this node, set **ALPN** to `h2`.
 
 Match the client's **Stream transport** and **HTTP host**. For WebSocket, set
 the request path. For gRPC, set the service name. For XHTTP, match the client

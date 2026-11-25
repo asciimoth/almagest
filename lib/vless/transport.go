@@ -17,6 +17,7 @@ import (
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
+	utls "github.com/metacubex/utls"
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
 	"github.com/sagernet/sing/common/bufio/deadline"
@@ -38,6 +39,7 @@ type clientNetwork struct {
 	flow                     string
 	reality                  *realityProfile
 	tls                      *tls.Config
+	hello, downloadHello     utls.ClientHelloID
 	credential               uuid.UUID
 	client                   *wire.Client
 	packetCount              atomic.Int32
@@ -150,7 +152,7 @@ func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, 
 		c, err := n.httpPool.Open(ctx, n.downloadPool)
 		return c, c, err
 	}
-	raw, stream, err := n.dialCarrier(ctx, n.address, n.tls, n.reality)
+	raw, stream, err := n.dialCarrier(ctx, n.address, n.tls, n.reality, n.hello)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,7 +191,11 @@ func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReal
 		if h3 {
 			return streamtransport.NewHTTP3Pool(n.stream, down, n.upstream, address, cfg)
 		}
-		return streamtransport.NewPool(n.stream, down, func(ctx context.Context) (net.Conn, error) { return n.dialHTTP(ctx, address, cfg, r) })
+		hello := n.hello
+		if down {
+			hello = n.downloadHello
+		}
+		return streamtransport.NewPool(n.stream, down, func(ctx context.Context) (net.Conn, error) { return n.dialHTTP(ctx, address, cfg, r, hello) })
 	}
 	n.httpPool, err = makePool(false, n.address, n.tls, n.reality)
 	if err != nil || n.downloadAddress == "" {
@@ -206,8 +212,8 @@ type httpCarrier struct {
 
 func (c httpCarrier) Close() error { return c.raw.Close() }
 
-func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.Config, reality *realityProfile) (net.Conn, error) {
-	raw, stream, err := n.dialCarrier(ctx, address, cfg, reality)
+func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.Config, reality *realityProfile, hello utls.ClientHelloID) (net.Conn, error) {
+	raw, stream, err := n.dialCarrier(ctx, address, cfg, reality, hello)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +222,7 @@ func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.C
 
 // Keep the graph connection so failed setup can abort it without waiting for
 // a TLS close notification on a peer that has stopped reading.
-func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tls.Config, r *realityProfile) (net.Conn, net.Conn, error) {
+func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tls.Config, r *realityProfile, hello utls.ClientHelloID) (net.Conn, net.Conn, error) {
 	raw, err := n.upstream.Dial(ctx, "tcp", address)
 	if err != nil {
 		return nil, nil, err
@@ -230,13 +236,23 @@ func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tl
 			return nil, nil, err
 		}
 	} else if cfg != nil {
-		conn := tls.Client(raw, cfg)
-		if err = conn.HandshakeContext(ctx); err != nil {
+		var protocol string
+		if hello.Client == "" {
+			conn := tls.Client(raw, cfg)
+			err = conn.HandshakeContext(ctx)
+			stream, protocol = conn, conn.ConnectionState().NegotiatedProtocol
+		} else {
+			var conn *utls.UConn
+			conn, err = fingerprintHandshake(ctx, raw, cfg, hello)
+			if err == nil {
+				stream, protocol = conn, conn.ConnectionState().NegotiatedProtocol
+			}
+		}
+		if err != nil {
 			_ = raw.Close()
 			return nil, nil, err
 		}
-		stream = conn
-		if n.stream.HTTP() && len(cfg.NextProtos) == 1 && cfg.NextProtos[0] == "h2" && conn.ConnectionState().NegotiatedProtocol != "h2" {
+		if n.stream.HTTP() && len(cfg.NextProtos) == 1 && cfg.NextProtos[0] == "h2" && protocol != "h2" {
 			_ = raw.Close()
 			return nil, nil, errors.New("peer did not negotiate HTTP/2")
 		}

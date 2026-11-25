@@ -306,3 +306,19 @@ They also check cancellation and read and write deadlines during the upgrade.
 
 The compatibility case passed in both roles on 2026-11-25. The VLESS and shared
 transport Go packages also passed with the race detector.
+
+## HTTPUpgrade, gRPC routes, and share links
+
+| Fixture                                | Peer                             | Direction and checks                                                                                                                                                                                                               |
+| -------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keyed and keyless HTTPUpgrade          | Xray 26.11.9 and sing-box 1.14.4 | Both clients use the same Almagest listener. Check the upgrade response, the keyed client's `Sec-WebSocket-Accept`, and payload in both directions.                                                                                |
+| `upgrade` share link                   | sing-box 1.14.4                  | Almagest connects to the peer. Capture `/escape%2Fpart?z=%2f&a=plus+sign` on the request line.                                                                                                                                     |
+| `empty` and `escaped` gRPC share links | Xray 26.11.9                     | Use an empty or slash-and-Unicode service name in both roles. The Almagest client uses Chrome with a leaf pin and Firefox with a CA pin. It sends SNI separately from the verification names. Reject a wrong pin and a wrong name. |
+| `reality` share link                   | Xray 25.3.6                      | Almagest connects to the peer. Preview and export preserve the `spx` path and query.                                                                                                                                               |
+| `vision` share link                    | Xray 25.3.6                      | Almagest connects with a leaf pin and the default Chrome fingerprint. Check a long TLS transfer after reimport.                                                                                                                    |
+
+Each share fixture imports through the admin API, transfers data, exports, and
+reimports before sending a second request. `ws-path` continues to check the
+sing-box WebSocket path with early bytes. Go tests also send initial raw bytes
+with the upgrade request and verify escaped XHTTP paths on both split routes.
+The compatibility case passed on 2026-11-25.

@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"time"
@@ -45,6 +46,27 @@ type profile struct {
 }
 
 func (c config) validateProfile() error {
+	if c.tlsEnabled && !c.server && c.security == "" {
+		if c.tlsFingerprint != "" {
+			fp, err := parseTLSFingerprint(c.tlsFingerprint)
+			if err != nil {
+				return err
+			}
+			if (c.stream.Network == "quic" || c.configuredStream().HTTP3) && fp != "chrome" && fp != "unsafe" {
+				return errors.New("fp: custom TLS fingerprints require a TCP carrier")
+			}
+		}
+		if _, err := decodeCertPins(c.certPins); err != nil {
+			return fmt.Errorf("pcs: %w", err)
+		}
+		if c.verifyNames != "" {
+			for name := range strings.SplitSeq(c.verifyNames, ",") {
+				if !validShareServerName(strings.TrimSpace(name)) {
+					return errors.New("vcn: invalid certificate verification name")
+				}
+			}
+		}
+	}
 	if err := c.validateReverse(); err != nil {
 		return err
 	}

@@ -30,6 +30,10 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 				profile.MaxPostBytes = 768
 				profile.MinPostIntervalMS = 1
 			}
+			if profile.Network == "xhttp" {
+				profile.Path = "/relay%2Fupload?route=up%2F1"
+				profile.DownloadPath = "/relay%2Fdownload?route=down%2F1"
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			lis, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
@@ -71,6 +75,7 @@ func TestConcurrentStreamsAndShutdown(t *testing.T) {
 				} else {
 					mismatch.ServiceName = "Different"
 					mismatch.Path = "/other"
+					mismatch.DownloadPath = "/other-download"
 				}
 				c, err := dial(mismatch)
 				if err == nil {
@@ -236,7 +241,7 @@ func TestProfileValidation(t *testing.T) {
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, edit := range []func(*Profile){func(p *Profile) { p.Mode = "invalid" }, func(p *Profile) { p.Host = "a/b" }, func(p *Profile) { p.Path = "relative" }, func(p *Profile) { p.Network = "grpc" }} {
+	for _, edit := range []func(*Profile){func(p *Profile) { p.Mode = "invalid" }, func(p *Profile) { p.Host = "a/b" }, func(p *Profile) { p.Path = "relative" }, func(p *Profile) { p.Network, p.ServiceName = "grpc", "/service/" }} {
 		other := p
 		edit(&other)
 		if other.Validate() == nil {

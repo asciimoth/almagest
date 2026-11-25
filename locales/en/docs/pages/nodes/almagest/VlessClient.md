@@ -49,6 +49,22 @@ Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
 Set **ALPN** if the peer requires a specific application protocol.
 
+An ordinary TLS link uses a Chrome ClientHello on TCP when `fp` is omitted. Use
+`fp=unsafe` to select the native Go TLS ClientHello. Existing node settings with
+an empty **TLS client fingerprint** also use Go TLS. QUIC uses its own TLS
+handshake. The TLS fingerprint aliases include `chrome`, `firefox`, `safari`,
+`ios`, `android`, `edge`, `360`, and `qq`.
+
+The `pcs` field lists SHA-256 fingerprints of the leaf or a CA certificate sent
+by the peer. The `vcn` field lists certificate names to try. Both fields accept
+comma-separated values. The client sends the configured SNI and verifies the
+requested names separately. When a link specifies both fields, the certificate
+must satisfy both checks. An explicit pin can establish trust in a private peer
+with the default TLS policy. The daemon still applies its protected revocation
+and distrust settings. If you select a named workspace policy, the policy must
+also authorize the certificate. Use built-in TLS for a link with certificate
+checks.
+
 For Vision, set **VLESS flow** to `xtls-rprx-vision` and select the same flow on
 the server user. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
 Encryption. On an HTTP transport, Vision requires VLESS Encryption.
@@ -57,7 +73,9 @@ For REALITY, select `reality` in **Built-in security**. Enter the server's DNS
 name, X25519 public key (unpadded base64url), and short ID. Select a client
 fingerprint: `chrome120` (default), `edge85`, `firefox120`, `ios14`, or
 `safari16`. Each supports empty flow and Vision. The public key verifies the
-server. The UUID secret authenticates the VLESS user.
+server. The UUID secret authenticates the VLESS user. The client retains a
+link's `spx` fallback path for export. It closes the connection if REALITY
+authentication fails.
 
 Choose one DNS name and one short ID from the server's lists. The short ID
 accepts zero to eight bytes in hexadecimal. Almagest sends handshake version
@@ -107,14 +125,18 @@ with custom request headers cannot be exported. Set those headers on the client
 after import.
 
 The gRPC mode `gun` uses `/SERVICE/Tun` by default. Select `multi` for
-`/SERVICE/TunMulti`. To use a custom method, enter the full path in **gRPC
-service name**, for example `/graph/rpc/Batch`.
+`/SERVICE/TunMulti`. An empty service name uses `//Tun` or `//TunMulti`. The
+client escapes a service name as one path segment. For a custom method, enter
+the full path in **gRPC service name**, for example `/graph/rpc/Batch`.
 
 For `httpupgrade`, match the HTTP host and path. For sing-box `http`, also match
 **HTTP method** (default `PUT`). Built-in TLS defaults to HTTP/2. External TLS
 defaults to HTTP/1.1. For an external HTTP/2 forwarder, select ALPN `h2`. For
 WebSocket, HTTPUpgrade, and V2Ray HTTP, enter one `Name: value` per line in
-**HTTP request headers**.
+**HTTP request headers**. Enter an escaped path and optional query in **HTTP
+path and query**. For example, `/graph%2Fv1?route=primary` preserves the escaped
+slash and the query on the request. A WebSocket share link reserves `ed` in the
+path query for early data.
 
 Select the same **Stream transport** on both nodes. With encryption set to
 `none`, use an empty flow. For UDP destinations, enable UDP on both peers and

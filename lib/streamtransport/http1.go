@@ -3,6 +3,8 @@ package streamtransport
 import (
 	"bufio"
 	"context"
+	"crypto/sha1" //nolint:gosec // RFC 6455 upgrade response.
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -121,9 +123,22 @@ func (p Profile) http1Client(endpoint *url.URL, c net.Conn) (net.Conn, error) {
 }
 
 func (p Profile) serveHTTP1(ctx context.Context, w http.ResponseWriter, r *http.Request, handle func(context.Context, net.Conn)) {
-	if r.Method != p.httpMethod() || r.ProtoMajor != 1 || len(r.TransferEncoding) != 0 || p.Network == "httpupgrade" && (r.ProtoMinor != 1 || !upgradeHeaders(r.Header) || r.Header.Get("Sec-WebSocket-Key") != "" || r.ContentLength > 0) {
+	if r.Method != p.httpMethod() || r.ProtoMajor != 1 || len(r.TransferEncoding) != 0 || p.Network == "httpupgrade" && (r.ProtoMinor != 1 || !upgradeHeaders(r.Header) || r.ContentLength > 0) {
 		http.NotFound(w, r)
 		return
+	}
+	response := "HTTP/1.1 200 OK\r\n"
+	if p.Network == "httpupgrade" {
+		response = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+		if keys := r.Header.Values("Sec-WebSocket-Key"); len(keys) != 0 {
+			key, err := base64.StdEncoding.Strict().DecodeString(keys[0])
+			if len(keys) != 1 || err != nil || len(key) != 16 {
+				http.NotFound(w, r)
+				return
+			}
+			digest := sha1.Sum([]byte(keys[0] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")) //nolint:gosec // Required by RFC 6455.
+			response += "Sec-WebSocket-Accept: " + base64.StdEncoding.EncodeToString(digest[:]) + "\r\n"
+		}
 	}
 	conn, rw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -132,11 +147,7 @@ func (p Profile) serveHTTP1(ctx context.Context, w http.ResponseWriter, r *http.
 	defer conn.Close() //nolint:errcheck
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	response := "HTTP/1.1 200 OK\r\n\r\n"
-	if p.Network == "httpupgrade" {
-		response = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-	}
-	if _, err = io.WriteString(conn, response); err == nil {
+	if _, err = io.WriteString(conn, response+"\r\n"); err == nil {
 		handle(ctx, &bufferedConn{Conn: conn, reader: rw.Reader})
 	}
 }

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/asciimoth/almagest/bin/api"
 	"github.com/asciimoth/almagest/bin/internal/tlsplatform"
@@ -61,6 +63,76 @@ func TestTLSDistrustWarnsAndOmitsOSRootFromDefault(t *testing.T) {
 	policy := findTLSPolicyEntry(snapshot.Policies, tlsDefaultPolicyName)
 	if len(cert.DistrustMatches) != 1 || len(policy.Spec.TrustAnchors) != 0 {
 		t.Fatalf("blocked root/default = %#v / %#v", cert, policy)
+	}
+}
+
+func TestTLSPinnedPeerChecksProtectedDistrustAndCRLs(t *testing.T) {
+	now := time.Now()
+	issuer := newTestCRLAuthority(t, "pinned-peer-issuer", 1)
+	good := newTestCRLLeaf(t, issuer, "good", 2, false)
+	blocked := newTestCRLLeaf(t, issuer, "blocked", 3, false)
+	revoked := newTestCRLLeaf(t, issuer, "revoked", 4, false)
+	manager := &bboltKVManager{immutableTLS: immutableTLSData{
+		Certs:    map[string]immutableTLSCert{"issuer": {tlsCertificateRecord: tlsCertificateRecord{PEM: issuer.pem}}},
+		Distrust: immutableTLSDistrust{Findings: []tlsDistrustFinding{{Kind: tlsplatform.DistrustCertificateDER, Value: blocked.Raw}}},
+		Revocations: parsedTestRevocations(t, "revoked", newTestCRLPEM(t, issuer, 1, now.Add(-time.Hour), now.Add(time.Hour),
+			[]x509.RevocationListEntry{testRevocation(4, now.Add(-time.Minute))}, nil), now),
+	}}
+	for _, cert := range []*x509.Certificate{good, blocked, revoked} {
+		for _, presented := range [][]*x509.Certificate{{cert, issuer.cert}, {cert}} {
+			err := manager.VerifyPinnedPeer(tls.ConnectionState{PeerCertificates: presented, VerifiedChains: [][]*x509.Certificate{{cert}}})
+			if (err == nil) != (cert == good) || cert == revoked && !errors.Is(err, errTLSCertificateRevoked) {
+				t.Fatalf("pinned peer %s with %d presented certificates: %v", cert.Subject.CommonName, len(presented), err)
+			}
+		}
+	}
+}
+
+func TestTLSPinnedPeerChecksIssuerWithPlatformRevocation(t *testing.T) {
+	issuer := newTestCRLAuthority(t, "issuer", 1)
+	leaf := newTestCRLLeaf(t, issuer, "pinned-leaf", 2, false)
+	unrelated := newTestCRLAuthority(t, "issuer", 3)
+	checked := 0
+	manager := &bboltKVManager{immutableTLS: immutableTLSData{
+		Certs: map[string]immutableTLSCert{"issuer": {tlsCertificateRecord: tlsCertificateRecord{PEM: issuer.pem}}},
+		PlatformRevocation: tlsplatform.RevocationCheckerFunc(func(_ context.Context, request tlsplatform.RevocationRequest) (tlsplatform.RevocationResult, error) {
+			checked++
+			if len(request.Chains) != 1 || len(request.Chains[0]) != 2 ||
+				!bytes.Equal(request.Chains[0][0], leaf.Raw) || !bytes.Equal(request.Chains[0][1], issuer.cert.Raw) {
+				t.Fatal("platform did not receive the pinned leaf and its signing issuer")
+			}
+			return tlsplatform.RevocationResult{States: []tlsplatform.RevocationState{tlsplatform.RevocationRevoked}}, nil
+		}),
+	}}
+	for _, presented := range [][]*x509.Certificate{{leaf, unrelated.cert, issuer.cert}, {leaf, unrelated.cert}} {
+		state := tls.ConnectionState{PeerCertificates: presented, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+		if err := manager.VerifyPinnedPeer(state); !errors.Is(err, errTLSCertificateRevoked) {
+			t.Fatalf("pinned leaf with %d presented certificates: %v", len(presented), err)
+		}
+	}
+	if checked != 2 {
+		t.Fatalf("platform revocation checks = %d, want 2", checked)
+	}
+}
+
+func TestTLSPinnedPeerChecksDistrustOfSigningIssuer(t *testing.T) {
+	issuer := newTestCRLAuthority(t, "issuer", 1)
+	leaf := newTestCRLLeaf(t, issuer, "pinned-leaf", 2, false)
+	unrelated := newTestCRLAuthority(t, "issuer", 3)
+	state := tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{leaf, unrelated.cert, issuer.cert},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
+	}
+	for _, tc := range []struct {
+		distrust *x509.Certificate
+		wantOK   bool
+	}{{unrelated.cert, true}, {issuer.cert, false}} {
+		manager := &bboltKVManager{immutableTLS: immutableTLSData{
+			Distrust: immutableTLSDistrust{Findings: []tlsDistrustFinding{{Kind: tlsplatform.DistrustCertificateDER, Value: tc.distrust.Raw}}},
+		}}
+		if err := manager.VerifyPinnedPeer(state); (err == nil) != tc.wantOK {
+			t.Fatalf("pinned leaf with distrusted serial %s: %v", tc.distrust.SerialNumber, err)
+		}
 	}
 }
 

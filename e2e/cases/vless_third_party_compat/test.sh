@@ -39,6 +39,16 @@ xray-encryption run -config encryption.json >"$E2E_RUNTIME/encryption.log" 2>&1 
 encryption_pid=$!
 sing-box run -c sing.json >"$E2E_RUNTIME/sing.log" 2>&1 &
 sing_pid=$!
+xray-routing run -config xray-routing.json >"$E2E_RUNTIME/xray-routing.log" 2>&1 &
+split_forwarders+=("$!")
+sing-box-routing run -c sing-routing.json >"$E2E_RUNTIME/sing-routing.log" 2>&1 &
+split_forwarders+=("$!")
+for relay in '20004 19940' '20006 19940' '20010 20011'; do
+ read -r port target <<< "$relay"
+ socat -r "$E2E_RUNTIME/routing-$port.request" -R "$E2E_RUNTIME/routing-$port.response" \
+   "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" "TCP:127.0.0.1:$target" 2>"$E2E_RUNTIME/routing-$port.log" &
+ split_forwarders+=("$!")
+done
 openssl s_server -accept 127.0.0.1:18095 -alpn h2 -cert server.pem -key server.key -www -quiet >"$E2E_RUNTIME/h2-target.log" 2>&1 &
 split_forwarders+=("$!")
 for base in 12500 12510 12520 12530 12540; do
@@ -91,6 +101,93 @@ reverse_get() {
  body="$(get_target "$1" "$2")" || return 1
  [[ "$body" == "$3" ]]
 }
+vless_share() {
+ local method=$1 node=$2 uri=${3:-} security=${4:-}
+ cli raw --surface secrets --method "vless_$method" --payload \
+   "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
+}
+wait_node_label "$(node_id_by_name 'Server httpupgrade')" 127.0.0.1:19940 || fail 'HTTPUpgrade listener unavailable'
+for port in 20003 20005; do
+ wait_socks_listener "$port"
+ reverse_get "$port" http://127.0.0.1:18090/ 'Almagest target' || fail "HTTPUpgrade client on $port"
+done
+python3 - "$E2E_RUNTIME" <<'PY'
+import base64
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
+
+base = Path(sys.argv[1])
+link = json.loads(Path('routing-links.json').read_text())['upgrade']
+identity = UUID(urlsplit(link).username).bytes
+# Version, UUID, empty add-ons, TCP command, port, IPv4 type and address.
+vless_request = b'\x00' + identity + b'\x00\x01' + (18090).to_bytes(2, 'big') + b'\x01\x7f\x00\x00\x01'
+for port, keyed in ((20004, True), (20006, False)):
+    request, body = (base / f'routing-{port}.request').read_bytes().split(b'\r\n\r\n', 1)
+    assert request.startswith(b'GET /transport HTTP/1.1\r\n'), request
+    assert body.startswith(vless_request + b'GET / HTTP/1.1\r\n'), f'wrong first request on {port}'
+    response, body = (base / f'routing-{port}.response').read_bytes().split(b'\r\n\r\n', 1)
+    assert response.startswith(b'HTTP/1.1 101 Switching Protocols\r\n'), response
+    assert b'\r\nConnection: Upgrade' in response and b'\r\nUpgrade: websocket' in response, response
+    assert body.startswith(b'\x00\x00HTTP/1.') and body.endswith(b'Almagest target'), (port, body.hex())
+    if keyed:
+        key = re.search(rb'\r\nSec-WebSocket-Key: ([A-Za-z0-9+/=]+)', request, re.I)[1]
+        accept = base64.b64encode(hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())
+        assert b'\r\nSec-WebSocket-Accept: ' + accept in response, response
+    else:
+        assert b'\r\nsec-websocket-key:' not in request.lower() and b'\r\nsec-websocket-accept:' not in response.lower()
+PY
+for entry in 'upgrade 20012' 'empty 20022' 'escaped 20032' 'reality 20042' 'vision 20052'; do
+ read -r profile port <<< "$entry"
+ id="$(node_id_by_name "Import $profile")"
+ link="$(jq -r --arg profile "$profile" '.[$profile]' routing-links.json)"
+ preview="$(vless_share preview "$id" "$link" | jq -r '.')"
+ user=${link#*://}
+ [[ $preview == *'Transport:'* && $preview != *"${user%%@*}"* ]] || fail "preview for $profile"
+ vless_share import "$id" "$link" >/dev/null
+ wait_socks_listener "$port"
+ retry "$ALMAGEST_E2E_TIMEOUT" "imported $profile" reverse_get "$port" http://127.0.0.1:18091/ 'Xray target' || fail "imported $profile"
+ security=''
+ if [[ $profile == upgrade ]]; then security=none; fi
+ export_link="$(vless_share export "$id" '' "$security" | jq -r '.')"
+ if [[ $profile == reality ]]; then
+   [[ $preview == *'spx: /fallback?q=%2F'* && $export_link == *'spx=%2Ffallback%3Fq%3D%252F'* ]] || fail 'REALITY fallback path round trip'
+ fi
+ vless_share import "$id" "$export_link" >/dev/null
+ retry "$ALMAGEST_E2E_TIMEOUT" "reimported $profile" reverse_get "$port" http://127.0.0.1:18091/ 'Xray target' || fail "reimported $profile"
+ if [[ $profile == vision ]]; then
+   [[ $preview == *'fp: chrome'* && $export_link == *'fp=chrome'* ]] || fail 'Vision link lost the default TLS fingerprint'
+   check_long_transfer "$port"
+ fi
+ if [[ $profile == empty || $profile == escaped ]]; then
+   wait_socks_listener "$((port+1))"
+   reverse_get "$((port+1))" http://127.0.0.1:18090/ 'Almagest target' || fail "Xray gRPC client with $profile service"
+ fi
+done
+grep -aFq 'GET /escape%2Fpart?z=%2f&a=plus+sign HTTP/1.1' "$E2E_RUNTIME/routing-20010.request" || fail 'escaped upgrade request target'
+id="$(node_id_by_name 'Import escaped')"
+link="$(jq -r '.escaped' routing-links.json)"
+for field in pcs vcn; do
+ bad_link="$(python3 - "$link" "$field" <<'PY'
+import sys
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+link = urlsplit(sys.argv[1])
+query = dict(parse_qsl(link.query, keep_blank_values=True))
+field = sys.argv[2]
+query[field] = '00' * 32 if field == 'pcs' else 'wrong.test'
+print(urlunsplit(link._replace(query=urlencode(query))))
+PY
+)"
+ vless_share import "$id" "$bad_link" >/dev/null
+ expect_rejection 20032 http://127.0.0.1:18091/
+ vless_share import "$id" "$link" >/dev/null
+ retry "$ALMAGEST_E2E_TIMEOUT" "restored $field" reverse_get 20032 http://127.0.0.1:18091/ 'Xray target' || fail "restored $field"
+done
 signed_server="$(node_id_by_name 'Signed REALITY')"
 wait_node_label "$signed_server" '127.0.0.1:19200' || fail 'signed REALITY listener unavailable'
 wait_socks_listener 19220

@@ -1817,7 +1817,7 @@
             "label": "HTTP host"
           },
           "path": {
-            "label": "HTTP path"
+            "label": "HTTP path and query"
           },
           "serviceName": {
             "label": "gRPC service name"
@@ -1874,6 +1874,10 @@
           },
           "downloadTLSConfig": {
             "label": "Download TLS policy"
+          },
+          "downloadTLSFingerprint": {
+            "label": "Download TLS client fingerprint",
+            "help": "Leave empty to use Go TLS. The download HTTP protocol and TLS policy must support the selected fingerprint."
           },
           "downloadCertPins": {
             "label": "Download certificate SHA-256 fingerprints",
@@ -1961,6 +1965,18 @@
           "tlsConfig": {
             "label": "TLS config"
           },
+          "tlsFingerprint": {
+            "label": "TLS client fingerprint",
+            "help": "Leave empty or enter unsafe to use Go TLS. Imported TLS links use chrome by default."
+          },
+          "certPins": {
+            "label": "TLS certificate SHA-256 fingerprints",
+            "help": "Enter leaf or CA fingerprints as comma-separated hexadecimal values. A named TLS policy must also trust the certificate chain."
+          },
+          "verifyNames": {
+            "label": "TLS certificate verification names",
+            "help": "Separate names with commas. The certificate must match at least one name. This field does not change SNI."
+          },
           "security": {
             "label": "Built-in security",
             "help": "Leave empty for ordinary TLS or select reality."
@@ -1994,7 +2010,7 @@
             "label": "HTTP host"
           },
           "path": {
-            "label": "HTTP path"
+            "label": "HTTP path and query"
           },
           "serviceName": {
             "label": "gRPC service name"

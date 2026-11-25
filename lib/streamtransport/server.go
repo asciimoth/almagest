@@ -82,7 +82,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		if endpoint.Port() == "" {
 			host = strings.TrimSuffix(host, ":")
 		}
-		if ctx.Err() != nil || !strings.EqualFold(host, endpoint.Host) {
+		if ctx.Err() != nil || !strings.EqualFold(host, endpoint.Host) || !matchesQuery(endpoint, r.URL) {
 			http.NotFound(w, r)
 			return
 		}

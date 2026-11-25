@@ -238,6 +238,24 @@ RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
         && tar -xzf /tmp/sing.tar.gz -C /usr/local/bin --strip-components=1 "$sing_dir/sing-box" && rm /tmp/sing.tar.gz; \
     fi
 
+RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
+        arch=$(dpkg --print-architecture) \
+        && case "$arch" in \
+            amd64) asset=64; xray_sha=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82; sing_sha=699a1b510aa4396b2176d32d1181920399ebf1e267835da6f3b598d0f7c24968 ;; \
+            arm64) asset=arm64-v8a; xray_sha=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be; sing_sha=436441f76ee2f7fe21b5b2d426d3cb261a480455a704865789ad533e4273ec26 ;; \
+            *) exit 1 ;; \
+        esac \
+        && curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-$asset.zip" -o /tmp/xray.zip \
+        && echo "$xray_sha  /tmp/xray.zip" | sha256sum -c - \
+        && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/tmp")' \
+        && install -m 0755 /tmp/xray /usr/local/bin/xray-routing && rm /tmp/xray /tmp/xray.zip \
+        && sing_dir="sing-box-1.14.4-linux-$arch" \
+        && curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v1.14.4/$sing_dir.tar.gz" -o /tmp/sing.tar.gz \
+        && echo "$sing_sha  /tmp/sing.tar.gz" | sha256sum -c - \
+        && tar -xzf /tmp/sing.tar.gz -C /tmp --strip-components=1 "$sing_dir/sing-box" \
+        && install -m 0755 /tmp/sing-box /usr/local/bin/sing-box-routing && rm /tmp/sing-box /tmp/sing.tar.gz; \
+    fi
+
 ARG CHUTNEY_COMMIT=6cc158868d722e652975cb4efd5b278d95ff2fbb
 RUN if [ "$E2E_TOR_PRIVATE" = "1" ]; then \
 		git init /opt/chutney \

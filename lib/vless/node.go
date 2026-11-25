@@ -368,7 +368,10 @@ func (n *settings) block() formular.Block {
 	if c.server {
 		name = "Certificate name"
 	} else {
-		items = append(items, n.policySelector(c.tlsConfig))
+		items = append(items, n.policySelector(c.tlsConfig),
+			formular.TextField("tlsFingerprint", "TLS client fingerprint", c.tlsFingerprint),
+			formular.TextField("certPins", "TLS certificate SHA-256 fingerprints", c.certPins),
+			formular.TextField("verifyNames", "TLS certificate verification names", c.verifyNames))
 	}
 	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
 	for i := start; i < len(items); i++ {
@@ -400,7 +403,7 @@ func (n *settings) streamFields() []formular.Item {
 	host := formular.TextField("host", "HTTP host", c.stream.Host)
 	noHTTP := formular.AnyStateConditions(formular.FieldEquals("network", "raw"), formular.FieldEquals("network", "quic"))
 	formular.ReadonlyWhen(noHTTP)(&host)
-	path := formular.TextField("path", "HTTP path", c.stream.Path)
+	path := formular.TextField("path", "HTTP path and query", c.stream.Path)
 	formular.ReadonlyWhen(formular.AnyStateConditions(noHTTP, formular.FieldEquals("network", "grpc")))(&path)
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
@@ -441,6 +444,7 @@ func (n *settings) streamFields() []formular.Item {
 			formular.TextField("downloadSecurity", "Download security (empty inherits upload)", c.downloadSecurity, splitOnly, formular.AllowedValues("", "none", "tls", "reality")),
 			formular.TextField("downloadServerName", "Download server name", c.downloadServerName, secureOnly),
 			policy,
+			formular.TextField("downloadTLSFingerprint", "Download TLS client fingerprint", c.downloadTLSFingerprint, tlsOnly),
 			formular.TextField("downloadCertPins", "Download certificate SHA-256 fingerprints", c.downloadCertPins, tlsOnly),
 			formular.TextField("downloadVerifyNames", "Download certificate verification names", c.downloadVerifyNames, tlsOnly),
 			formular.TextField("downloadPublicKey", "Download REALITY public key", c.downloadPublicKey, realityOnly),

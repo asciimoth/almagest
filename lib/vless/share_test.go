@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/configer/configer"
 )
 
 const shareBase = "vless://00112233-4455-4677-8899-aabbccddeeff@[2001:db8::1]:8443?"
@@ -20,8 +21,18 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=grpc&mode=multi&serviceName=%2Fgraph%2Frpc%2FPipe%7CBatch",
 		"type=http&security=tls&host=relay.test&path=%2Fgraph",
 		"type=ws&path=%2Fgraph%3Fed%3D128",
+		"type=ws&path=%2Fgraph%3Fed%3D128%26",
 		"type=ws&path=%2Fgraph&ed=128&eh=X-Early",
 		"type=httpupgrade&host=relay.test&path=%2Fgraph",
+		"type=httpupgrade&host=relay.test&path=%2Fgraph%252Fpart%3Fa%3D%252f%26b%3Dplus%2Bsign",
+		"type=ws&path=%2Fgraph%252Fsocket%3Fa%3D%252b%26ed%3D26%26b%3Dyes",
+		"type=grpc&serviceName=",
+		"type=grpc&serviceName=graph%2F%E9%9B%AA",
+		"type=grpc&serviceName=%2FRun%3F",
+		"type=grpc&serviceName=%20graph%20",
+		"security=tls&fp=chrome&pcs=&vcn=&ech=",
+		"security=tls&fp=firefox&vcn=one.test%2Ctwo.test&pcs=" + strings.Repeat("ab", 32),
+		"security=reality&fp=chrome&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&spx=%2Ffallback%3Fq%3D%252F",
 		"type=http&method=PATCH&host=relay.test&path=%2Fgraph",
 		"type=xhttp",
 		"type=xhttp&mode=auto",
@@ -100,12 +111,64 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
 		{"security=tls&fp=random", "fp"}, {"security=reality&fp=random", "fp"}, {"type=xhttp&mode=bad", "mode"},
+		{"security=tls&fp=", "fp"}, {"security=tls&pcs=bad", "pcs"}, {"security=tls&vcn=bad%20name", "vcn"},
+		{"security=tls&ech=required", "ech"}, {"security=reality&fp=chrome&spx=relative", "spx"},
 		{"security=tls&sni=relay.example:443", "sni"},
 		{"security=tls&sni=relay%00.example", "sni"}, {"security=tls&sni=relay%5Cname", "sni"},
 	} {
 		_, err := parseShare(shareBase + tc.query)
 		if err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "00112233") {
 			t.Errorf("%s: expected an error for %s, got %v", tc.query, tc.field, err)
+		}
+	}
+}
+
+func TestShareOptionalTLSFields(t *testing.T) {
+	base, err := parseShare(shareBase + "security=tls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := parseShare(shareBase + "security=tls&fp=Chrome&pcs=&vcn=&ech=")
+	if err != nil || !base.sameRuntime(p.config) || p.clientHello().Client == "" {
+		t.Fatalf("explicit defaults changed the TLS profile: %v", err)
+	}
+	for _, query := range []string{"fp=firefox", "pcs=" + strings.Repeat("ab", 32), "vcn=other.test"} {
+		p, err := parseShare(shareBase + "security=tls&" + query)
+		if err != nil || p.sameRuntime(base.config) {
+			t.Fatalf("%s did not affect TLS: %v", query, err)
+		}
+		if _, _, err := p.preview("local.test:443"); err == nil {
+			t.Fatalf("%s accepted without built-in TLS", query)
+		}
+	}
+	for _, spx := range []string{"", "/", "/fallback?x=%2B"} {
+		p, err := parseShare(shareBase + "security=reality&fp=chrome&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&spx=" + url.QueryEscape(spx))
+		if err != nil || (spx != "" && spx != "/" && p.shareQuery().Get("spx") != spx) {
+			t.Fatalf("spx=%q did not round trip: %v", spx, err)
+		}
+	}
+}
+
+func TestShareTLSSettingsSurviveSave(t *testing.T) {
+	for _, query := range []string{
+		"type=grpc&serviceName=%20graph%20&security=tls&fp=firefox&vcn=alternate.test&pcs=" + strings.Repeat("ab", 32),
+		"security=reality&fp=chrome&sni=s.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&spx=%2Ffallback%3Fq%3D%252F",
+	} {
+		profile, err := parseShare(shareBase + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := configer.NewMemory(nil)
+		node := settings{config: profile.config}
+		if err := node.OnSave(saved); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := readConfig(saved, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !profile.sameRuntime(restored) || restored.shareQuery().Encode() != profile.shareQuery().Encode() {
+			t.Fatal("saving and restoring the node changed its share profile")
 		}
 	}
 }
@@ -144,6 +207,21 @@ func TestShareExternalTLS(t *testing.T) {
 		}
 		if _, _, err = p.preview("local:443"); err == nil {
 			t.Fatal("accepted external mode with direct TLS")
+		}
+	}
+}
+
+func TestShareExportRejectsReservedWebSocketQuery(t *testing.T) {
+	p, err := parseShare(shareBase + "type=ws&security=tls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, earlyBytes := range []int{0, 128} {
+		p.stream.Path = "/graph?route=primary&%65d=64"
+		p.stream.MaxEarlyData = earlyBytes
+		p.stream.EarlyDataHeaderName = "Sec-WebSocket-Protocol"
+		if _, err := p.export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "ed") {
+			t.Fatalf("export with %d early bytes and a reserved query field returned %v", earlyBytes, err)
 		}
 	}
 }
@@ -370,6 +448,18 @@ func TestShareDownloadTLSPolicy(t *testing.T) {
 	next, err = parseShare(link)
 	if err != nil || next.downloadCertPins != "" {
 		t.Fatalf("inherited security exported pins %q: %v", next.downloadCertPins, err)
+	}
+	if got := next.downloadProfile().clientHello(); got != p.clientHello() {
+		t.Fatalf("changed the inherited TLS fingerprint to %v", got)
+	}
+	p.certPins, p.verifyNames = strings.Repeat("aa", 32), "vless.test"
+	link, err = p.export(ShareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err = parseShare(link)
+	if err != nil || next.downloadSecurity != "" || next.downloadProfile().certPins != p.certPins || next.downloadProfile().verifyNames != p.verifyNames {
+		t.Fatalf("changed the inherited TLS identity on reimport: %v", err)
 	}
 }
 

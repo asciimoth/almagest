@@ -25,7 +25,7 @@ func TestWebSocketEarlyData(t *testing.T) {
 	for _, header := range []string{"", "X-Early", "Sec-WebSocket-Protocol", "User-Agent", "Accept-Encoding"} {
 		for _, size := range []int{0, 32, 33} {
 			t.Run(fmt.Sprintf("%s/%d", header, size), func(t *testing.T) {
-				p := Profile{Network: "ws", Host: "route.test", Path: "/socket/", MaxEarlyData: 32, EarlyDataHeaderName: header, Headers: "X-Client: first\nX-Client: second"}
+				p := Profile{Network: "ws", Host: "route.test", Path: "/socket%2F?route=a%2fb+cd", MaxEarlyData: 32, EarlyDataHeaderName: header, Headers: "X-Client: first\nX-Client: second"}
 				first := bytes.Repeat([]byte{0xfb}, size)
 				want := append(bytes.Clone(first), []byte("tail")...)
 				endpoint, _ := p.endpoint()
@@ -38,12 +38,12 @@ func TestWebSocketEarlyData(t *testing.T) {
 					_, _ = c.Write([]byte("ok"))
 				})
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if strings.Join(r.Header.Values("X-Client"), ",") != "first,second" || r.Host != p.Host {
+					if strings.Join(r.Header.Values("X-Client"), ",") != "first,second" || r.Host != p.Host || r.URL.RawQuery != endpoint.RawQuery {
 						t.Error("wrong request fields")
 					}
 					value := r.Header.Get(header)
 					if header == "" {
-						value = strings.TrimPrefix(r.URL.Path, p.Path)
+						value = strings.TrimPrefix(r.URL.EscapedPath(), endpoint.EscapedPath())
 					}
 					if value != base64.RawURLEncoding.EncodeToString(first[:min(32, size)]) {
 						t.Error("incorrect early bytes")
@@ -177,7 +177,7 @@ func TestHTTP1Handshake(t *testing.T) {
 	for _, network := range []string{"httpupgrade", "http"} {
 		for _, valid := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%t", network, valid), func(t *testing.T) {
-				p := Profile{Network: network, Method: "PATCH", Path: "/rpc", Host: "route.test", Headers: "X-Test: graph"}
+				p := Profile{Network: network, Method: "PATCH", Path: "/rpc%2Fv1?z=%2B&a=1+2", Host: "route.test", Headers: "X-Test: graph"}
 				c, s := net.Pipe()
 				defer s.Close() //nolint:errcheck
 				go func() {
@@ -187,7 +187,7 @@ func TestHTTP1Handshake(t *testing.T) {
 						t.Error(err)
 						return
 					}
-					if req.Method != p.httpMethod() || req.Host != p.Host || req.URL.Path != p.Path || req.Header.Get("X-Test") != "graph" {
+					if req.Method != p.httpMethod() || req.Host != p.Host || req.RequestURI != p.Path || req.Header.Get("X-Test") != "graph" {
 						t.Error("incorrect HTTP request")
 					}
 					response := "HTTP/1.1 200 OK\r\n"
@@ -364,8 +364,8 @@ func TestHTTPHandshakeProfiles(t *testing.T) {
 	p = Profile{Network: "grpc", Host: "route.test", ServiceName: "/group/service/One|Many"}
 	for _, tc := range []struct{ mode, path string }{{"gun", "/group/service/One"}, {"multi", "/group/service/Many"}} {
 		p.GRPCMode = tc.mode
-		if err := p.Validate(); err != nil || p.path() != tc.path {
-			t.Fatal(tc.mode, p.path(), err)
+		if endpoint, err := p.endpoint(); err != nil || endpoint.EscapedPath() != tc.path {
+			t.Fatal(tc.mode, endpoint, err)
 		}
 	}
 }
@@ -409,6 +409,77 @@ func TestHTTPUpgradeRejectsInvalidRequests(t *testing.T) {
 		handler.ServeHTTP(w, req)
 		if w.Code != http.StatusNotFound {
 			t.Errorf("HTTP/1.%d: got status %d", minor, w.Code)
+		}
+	}
+}
+
+func TestHTTPUpgradeKeyAndBufferedPayload(t *testing.T) {
+	p := Profile{Network: "httpupgrade", Host: "route.test", Path: "/rpc%2fpart?k=%2B"}
+	endpoint, err := p.endpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(p.handler(t.Context(), endpoint, make(chan struct{}, 2), func(_ context.Context, conn net.Conn) {
+		var buf [7]byte
+		if _, err := io.ReadFull(conn, buf[:]); err != nil || string(buf[:]) != "request" {
+			t.Errorf("first request = %q, %v", buf, err)
+			return
+		}
+		_, _ = io.WriteString(conn, "reply")
+	}))
+	defer server.Close()
+	key := base64.StdEncoding.EncodeToString([]byte("the sample nonce"))
+	for _, tc := range []struct {
+		key, accept, path string
+		status            int
+	}{
+		{"", "", p.Path, 101},
+		{"Sec-WebSocket-Key: " + key + "\r\n", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", p.Path, 101},
+		{"Sec-WebSocket-Key: invalid\r\n", "", p.Path, 404},
+		{"", "", "/rpc%2fpart?k=wrong", 404},
+	} {
+		conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		req := "GET " + tc.path + " HTTP/1.1\r\nHost: route.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" + tc.key + "\r\n"
+		if tc.status == 101 {
+			req += "request"
+		}
+		if _, err = io.WriteString(conn, req); err != nil {
+			t.Fatal(err)
+		}
+		reader := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.status || resp.Header.Get("Sec-WebSocket-Accept") != tc.accept {
+			t.Fatalf("upgrade response = %s, %v", resp.Status, resp.Header)
+		}
+		if tc.status == 101 {
+			data, err := io.ReadAll(reader)
+			if err != nil || string(data) != "reply" {
+				t.Fatalf("first reply = %q, %v", data, err)
+			}
+		}
+	}
+}
+
+func TestGRPCRouteEscaping(t *testing.T) {
+	for _, tc := range []struct{ name, mode, want string }{
+		{"", "gun", "//Tun"}, {"", "multi", "//TunMulti"},
+		{"/Run?", "gun", "//Run%3F"},
+		{"graph/雪", "gun", "/graph%2F%E9%9B%AA/Tun"},
+		{"/graph/雪/One?|Many %", "multi", "/graph/%E9%9B%AA/Many%20%25"},
+	} {
+		p := Profile{Network: "grpc", Host: "route.test", ServiceName: tc.name, GRPCMode: tc.mode}
+		u, err := p.endpoint()
+		if err != nil || u.RequestURI() != tc.want {
+			t.Fatalf("gRPC destination %v, %v, want %s", u, err, tc.want)
 		}
 	}
 }

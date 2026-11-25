@@ -28,6 +28,7 @@ type account struct {
 
 type downloadOptions struct {
 	downloadSecurity, downloadServerName, downloadTLSConfig  string
+	downloadTLSFingerprint                                   string
 	downloadPublicKey, downloadShortID, downloadFingerprint  string
 	downloadCertPins, downloadVerifyNames, downloadVerifyKey string
 }
@@ -44,6 +45,7 @@ type config struct {
 	server, udpEnabled                                           bool
 	packetEncoding                                               string
 	address, uuidSecret, tlsConfig, serverName, alpn, shareLabel string
+	tlsFingerprint, certPins, verifyNames, realitySpiderX        string
 	tlsEnabled                                                   bool
 	users                                                        []user
 }
@@ -101,6 +103,13 @@ func (c config) sameSecurity(next config) bool {
 	if c.tlsEnabled && c.security != "reality" && (c.tlsConfig != next.tlsConfig || c.effectiveALPN() != next.effectiveALPN()) {
 		return false
 	}
+	if c.tlsEnabled && c.security != "reality" {
+		pins, _ := decodeCertPins(c.certPins)
+		nextPins, _ := decodeCertPins(next.certPins)
+		if c.clientHello() != next.clientHello() || !maps.Equal(pins, nextPins) || c.verifyNames != next.verifyNames {
+			return false
+		}
+	}
 	return true
 }
 
@@ -109,7 +118,7 @@ func (c config) sameDownloadSecurity(next config) bool {
 		return false
 	}
 	if c.downloadSecurity == "" {
-		return true // The upload comparison covers inherited settings.
+		return c.downloadProfile().clientHello() == next.downloadProfile().clientHello()
 	}
 	if c.downloadSecurity == "tls" {
 		pins, _ := c.downloadPins()
@@ -136,6 +145,7 @@ func (c config) downloadProfile() config {
 		c.security = "reality"
 	}
 	c.verifyKey = c.downloadVerifyKey
+	c.tlsFingerprint, c.certPins, c.verifyNames = c.downloadTLSFingerprint, "", ""
 	c.serverName, c.tlsConfig, c.publicKey, c.shortID, c.fingerprint = c.downloadServerName, c.downloadTLSConfig, c.downloadPublicKey, c.downloadShortID, c.downloadFingerprint
 	if c.fingerprint == "" {
 		c.fingerprint = "chrome120"
@@ -238,6 +248,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"downloadServerName", &c.downloadServerName},
 		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
 		{"downloadTLSConfig", &c.downloadTLSConfig},
+		{"downloadTLSFingerprint", &c.downloadTLSFingerprint},
 		{"downloadMldsa65Verify", &c.downloadVerifyKey},
 		{"mldsa65Verify", &c.verifyKey}, {"mldsa65SeedSecret", &c.seedSecret},
 		{"minClientVer", &c.minClientVer}, {"maxClientVer", &c.maxClientVer},
@@ -252,6 +263,8 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"fingerprint", &c.fingerprint},
 		{"uuidSecret", &c.uuidSecret},
 		{"tlsConfig", &c.tlsConfig},
+		{"tlsFingerprint", &c.tlsFingerprint}, {"certPins", &c.certPins}, {"verifyNames", &c.verifyNames},
+		{"realitySpiderX", &c.realitySpiderX},
 		{"serverName", &c.serverName},
 		{"alpn", &c.alpn},
 	} {
@@ -260,7 +273,10 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			if !ok {
 				return c, fmt.Errorf("invalid %s", field.id)
 			}
-			*field.ptr = strings.TrimSpace(value)
+			if field.id != "serviceName" {
+				value = strings.TrimSpace(value)
+			}
+			*field.ptr = value
 		}
 	}
 	// Header values can contain significant non-ASCII whitespace.
@@ -492,6 +508,7 @@ func (c config) values() map[string]any {
 		v["downloadSecurity"] = c.downloadSecurity
 		v["downloadServerName"] = c.downloadServerName
 		v["downloadTLSConfig"] = c.downloadTLSConfig
+		v["downloadTLSFingerprint"] = c.downloadTLSFingerprint
 		v["downloadPublicKey"] = c.downloadPublicKey
 		v["downloadShortID"] = c.downloadShortID
 		v["downloadFingerprint"] = c.downloadFingerprint
@@ -522,6 +539,8 @@ func (c config) values() map[string]any {
 		v["publicKey"] = c.publicKey
 		v["fingerprint"] = c.fingerprint
 		v["tlsConfig"] = c.tlsConfig
+		v["tlsFingerprint"], v["certPins"], v["verifyNames"] = c.tlsFingerprint, c.certPins, c.verifyNames
+		v["realitySpiderX"] = c.realitySpiderX
 		v["uuidSecret"] = c.uuidSecret
 		return v
 	}
@@ -695,6 +714,12 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	}
 	if len(protocols) > 0 {
 		cfg.NextProtos = protocols
+	}
+	if c.clientHello().Client != "" && (len(cfg.Certificates) != 0 || cfg.GetClientCertificate != nil || len(cfg.EncryptedClientHelloConfigList) != 0 || len(cfg.CipherSuites) != 0 || len(cfg.CurvePreferences) != 0 || cfg.ClientSessionCache != nil) {
+		return nil, result.EffectiveName, errors.New("the TLS policy requires the native TLS client")
+	}
+	if err := c.applyShareTLSIdentity(base, cfg); err != nil {
+		return nil, result.EffectiveName, err
 	}
 	return cfg, result.EffectiveName, nil
 }

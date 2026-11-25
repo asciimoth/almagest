@@ -118,7 +118,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		if endpoint.Port() == "" {
 			host = strings.TrimSuffix(host, ":")
 		}
-		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || r.ProtoMajor != major ||
+		if ctx.Err() != nil || !ok || err != nil || parsed.String() != id || !strings.EqualFold(host, endpoint.Host) || !matchesQuery(endpoint, r.URL) || r.ProtoMajor != major ||
 			(!download && r.Method != http.MethodPost) || (download && numbered || !download && p.Mode != "auto" && numbered != (p.Mode == "packet-up")) {
 			http.NotFound(w, r)
 			return

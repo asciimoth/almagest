@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/http/httpguts"
 )
@@ -68,22 +70,6 @@ func (p Profile) Validate() error {
 		if p.GRPCMode != "" && p.GRPCMode != "gun" && p.GRPCMode != "multi" {
 			return errors.New("select gRPC mode gun or multi")
 		}
-		parts := strings.Split(strings.TrimPrefix(p.ServiceName, "/"), "/")
-		if strings.HasPrefix(p.ServiceName, "/") != (len(parts) > 1) {
-			return errors.New("enter a service name or an absolute RPC path")
-		}
-		if len(parts) > 1 {
-			method, multi, ok := strings.Cut(parts[len(parts)-1], "|")
-			if ok {
-				parts[len(parts)-1] = method
-				parts = append(parts, multi)
-			}
-		}
-		for _, part := range parts {
-			if part == "" || url.PathEscape(part) != part {
-				return errors.New("invalid gRPC service name or method")
-			}
-		}
 		return nil
 	}
 	if p.Network != "xhttp" {
@@ -109,9 +95,6 @@ func (p Profile) Validate() error {
 			return errors.New("select an HTTP/2 method other than HEAD or CONNECT")
 		}
 	}
-	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, "?#%\r\n") {
-		return errors.New("enter an absolute HTTP path without a query or fragment")
-	}
 	if p.Network == "xhttp" {
 		if p.DownloadALPN != "" && p.DownloadALPN != "h2" && p.DownloadALPN != "h3" {
 			return errors.New("select h2 or h3 for the download ALPN")
@@ -124,12 +107,8 @@ func (p Profile) Validate() error {
 		return errors.New("select XHTTP mode auto, stream-one, stream-up or packet-up")
 	}
 	if p.Split() {
-		down := p.downloadProfile()
-		if _, err := down.endpoint(); err != nil {
+		if _, err := p.downloadProfile().endpoint(); err != nil {
 			return err
-		}
-		if !strings.HasPrefix(down.Path, "/") || strings.ContainsAny(down.Path, "?#%\r\n") {
-			return errors.New("enter an absolute download path without a query or fragment")
 		}
 	}
 	if p.Network == "xhttp" && (p.Mode == "packet-up" || p.Mode == "auto") {
@@ -163,29 +142,72 @@ func (p Profile) endpoint() (*url.URL, error) {
 	if p.HTTP3 || p.Network == "http" && p.HTTP2 {
 		u.Scheme = "https"
 	}
-	u.Path = p.path()
+	target := p.Path
+	if p.Network == "grpc" {
+		target, err = p.grpcPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !strings.HasPrefix(target, "/") || strings.ContainsRune(target, '#') || strings.ContainsFunc(target, unicode.IsControl) {
+		return nil, errors.New("enter an absolute HTTP path with an optional query and no fragment")
+	}
+	route, err := url.ParseRequestURI(target)
+	if err != nil || strings.ContainsRune(route.RawQuery, ' ') {
+		return nil, errors.New("invalid HTTP request target")
+	}
+	if _, err := url.QueryUnescape(route.RawQuery); err != nil {
+		return nil, errors.New("invalid HTTP query escape")
+	}
+	if p.Network == "xhttp" && !strings.HasSuffix(route.EscapedPath(), "/") {
+		appendPath(route, "/")
+	}
+	u.Path, u.RawPath, u.RawQuery, u.ForceQuery = route.Path, route.RawPath, route.RawQuery, route.ForceQuery
 	return u, nil
 }
 
-func (p Profile) path() string {
-	switch p.Network {
-	case "grpc":
-		if strings.HasPrefix(p.ServiceName, "/") {
-			single, multi, paired := strings.Cut(p.ServiceName, "|")
-			if paired && p.GRPCMode == "multi" {
-				return single[:strings.LastIndex(single, "/")+1] + multi
-			}
-			return single
-		}
-		if p.GRPCMode == "multi" {
-			return "/" + p.ServiceName + "/TunMulti"
-		}
-		return "/" + p.ServiceName + "/Tun"
-	case "xhttp":
-		return strings.TrimSuffix(p.Path, "/") + "/"
-	default:
-		return p.Path
+func (p Profile) grpcPath() (string, error) {
+	if !utf8.ValidString(p.ServiceName) || strings.ContainsFunc(p.ServiceName, unicode.IsControl) {
+		return "", errors.New("invalid gRPC service name or method")
 	}
+	method := "Tun"
+	if p.GRPCMode == "multi" {
+		method = "TunMulti"
+	}
+	if !strings.HasPrefix(p.ServiceName, "/") {
+		return "/" + url.PathEscape(p.ServiceName) + "/" + method, nil
+	}
+	// Xray also accepts a custom method with an empty service name.
+	service, methods := "", p.ServiceName[1:]
+	if cut := strings.LastIndex(methods, "/"); cut >= 0 {
+		service, methods = methods[:cut], methods[cut+1:]
+	}
+	method, multi, paired := strings.Cut(methods, "|")
+	if method == "" || paired && (multi == "" || strings.Contains(multi, "|")) {
+		return "", errors.New("invalid gRPC method")
+	}
+	if paired && p.GRPCMode == "multi" {
+		method = multi
+	}
+	parts := strings.Split(service, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return "/" + strings.Join(parts, "/") + "/" + url.PathEscape(method), nil
+}
+
+func appendPath(u *url.URL, suffix string) {
+	if u.RawPath != "" {
+		u.RawPath = u.EscapedPath() + suffix
+	}
+	u.Path += suffix
+}
+
+func matchesQuery(route, request *url.URL) bool {
+	if route.RawQuery == "" && !route.ForceQuery {
+		return true
+	}
+	return route.RawQuery == request.RawQuery && route.ForceQuery == request.ForceQuery
 }
 
 // Active omits settings that have no effect on the current stream.
@@ -198,6 +220,7 @@ func (p Profile) Active() Profile {
 	}
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
+		p.Path = u.RequestURI()
 	}
 	if p.Network != "ws" {
 		p.MaxEarlyData = 0
@@ -234,7 +257,7 @@ func (p Profile) Active() Profile {
 		down := p.downloadProfile()
 		p.DownloadALPN = down.ALPN()
 		if u, err := down.endpoint(); err == nil {
-			p.DownloadHost, p.DownloadPath = strings.ToLower(u.Host), u.Path
+			p.DownloadHost, p.DownloadPath = strings.ToLower(u.Host), u.RequestURI()
 		}
 	}
 	if p.Network == "xhttp" && (p.Mode == "packet-up" || p.Mode == "auto") {
@@ -245,12 +268,11 @@ func (p Profile) Active() Profile {
 		p.MaxPostBytes, p.MinPostIntervalMS, p.MaxBufferedPosts = 0, 0, 0
 	}
 	if p.Network == "grpc" {
-		p.ServiceName = p.path()
+		p.ServiceName = p.Path
 		p.Mode = ""
 		p.Path = ""
 	} else {
 		p.ServiceName = ""
-		p.Path = p.path()
 		if p.Network != "xhttp" {
 			p.Mode = ""
 		}

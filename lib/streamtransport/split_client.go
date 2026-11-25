@@ -27,8 +27,8 @@ func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down req
 	}
 	uploadURL, _ := p.endpoint()
 	downloadURL, _ := p.downloadProfile().endpoint()
-	uploadURL.Path += id.String()
-	downloadURL.Path += id.String()
+	appendPath(uploadURL, id.String())
+	appendPath(downloadURL, id.String())
 	lifetime, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	body, upload := net.Pipe()
 	download, response := net.Pipe()
@@ -111,7 +111,7 @@ func (p Profile) sendPosts(ctx context.Context, cc requestConn, endpoint url.URL
 		}
 		next = time.Now().Add(time.Duration(p.postIntervalMS()) * time.Millisecond)
 		packet := endpoint
-		packet.Path += "/" + strconv.FormatUint(seq, 10)
+		appendPath(&packet, "/"+strconv.FormatUint(seq, 10))
 		req := splitRequest(ctx, http.MethodPost, packet, bytes.NewReader(bytes.Clone(buf[:n])))
 		if err := p.readResponse(cc, req, io.Discard); err != nil {
 			return err

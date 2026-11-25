@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -177,6 +178,65 @@ func (m *bboltKVManager) GetClientConfigForServer(name, node, serverName string)
 		m.trackTLSPolicyWatcher(name, node)
 	}
 	return tlsConfigValue(cfg), nil
+}
+
+// VerifyPinnedPeer applies protected certificate checks when the pin is
+// the trust anchor for a connection using the default TLS policy.
+func (m *bboltKVManager) VerifyPinnedPeer(state tls.ConnectionState) error {
+	m.tlsMu.Lock()
+	distrust := m.immutableTLS.Distrust
+	knownAuthorities := m.immutableTLS.Certs
+	revocation := tlsRevocationVerifier{
+		revocations: m.immutableTLS.Revocations,
+		platform:    m.immutableTLS.PlatformRevocation,
+	}
+	m.tlsMu.Unlock()
+	if len(distrust.Findings) == 0 && !revocation.revocations.Enabled && revocation.platform == nil {
+		return nil
+	}
+	var chains [][]*x509.Certificate
+	blocked := errors.New("TLS peer has no verified chain")
+	for _, chain := range state.VerifiedChains {
+		if len(chain) == 0 {
+			continue
+		}
+		// A pin can end the verified chain before the signing issuer.
+		// Revocation providers need that issuer to check the pinned certificate.
+		last := chain[len(chain)-1]
+		if last.CheckSignatureFrom(last) != nil {
+			issuer := findPinnedPeerIssuer(last, state.PeerCertificates, knownAuthorities)
+			if issuer != nil && !slices.ContainsFunc(chain, issuer.Equal) {
+				chain = append(slices.Clone(chain), issuer)
+			}
+		}
+		if slices.ContainsFunc(chain, func(cert *x509.Certificate) bool { return len(distrust.matches(cert)) != 0 }) {
+			blocked = errors.New("TLS peer certificate is explicitly distrusted")
+			continue
+		}
+		chains = append(chains, chain)
+	}
+	if len(chains) == 0 {
+		return blocked
+	}
+	return revocation.VerifyServer(tlspolicy.ServerVerification{AuthorizedChains: chains})
+}
+
+func findPinnedPeerIssuer(cert *x509.Certificate, presented []*x509.Certificate, known map[string]immutableTLSCert) *x509.Certificate {
+	isIssuer := func(candidate *x509.Certificate) bool {
+		return bytes.Equal(cert.RawIssuer, candidate.RawSubject) && cert.CheckSignatureFrom(candidate) == nil
+	}
+	for _, candidate := range presented {
+		if isIssuer(candidate) {
+			return candidate
+		}
+	}
+	for _, authority := range known {
+		_, candidate, err := parseTLSAuthorityPEM(authority.PEM)
+		if err == nil && isIssuer(candidate) {
+			return candidate
+		}
+	}
+	return nil
 }
 
 func (m *bboltKVManager) GetLocalCA(node string) (tls.Certificate, error) {

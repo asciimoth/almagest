@@ -5,6 +5,7 @@ import os
 import ssl
 import subprocess
 from pathlib import Path
+from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
 
 identity = str(uuid4())
@@ -716,6 +717,88 @@ sing["outbounds"].append({"type": "vless", "tag": "Client quic", "server": "127.
                           "uuid": identity, "tls": sing_client_tls, "transport": {"type": "quic"}})
 sing["route"]["rules"].append({"inbound": ["quic-socks"], "action": "route", "outbound": "Client quic"})
 Path("sing.json").write_text(json.dumps(sing))
+
+# Exercise current peer releases while keeping the original regression pins.
+routing_in, routing_rules = [], []
+routing_out = [{"tag": "target", "protocol": "freedom", "settings": {"finalRules": [
+    {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": 18091},
+]}}]
+
+
+def routing_client(tag, socks, port, settings):
+    routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": socks, "protocol": "socks"})
+    routing_out.append({"tag": tag, "protocol": "vless", "settings": {
+        "address": "127.0.0.1", "port": port, "id": identity, "encryption": "none"},
+        "streamSettings": settings})
+    routing_rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
+
+
+def routing_server(tag, port, settings):
+    routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": port, "protocol": "vless",
+                       "settings": {"clients": [{"id": identity}], "decryption": "none"},
+                       "streamSettings": settings})
+
+
+routing_client("keyed HTTPUpgrade", 20003, 20004, {
+    "network": "httpupgrade", "httpupgradeSettings": {"host": "route.test", "path": "/transport"},
+})
+new_upgrade = {"type": "httpupgrade", "host": "route.test", "path": "/transport"}
+new_sing = {
+    "inbounds": [
+        {"type": "socks", "tag": "keyless", "listen": "127.0.0.1", "listen_port": 20005},
+        {"type": "vless", "listen": "127.0.0.1", "listen_port": 20011, "users": [{"uuid": identity}],
+         "transport": dict(new_upgrade, path="/escape/part")},
+    ],
+    "outbounds": [{"type": "direct", "tag": "direct"},
+                  {"type": "vless", "tag": "upgrade", "server": "127.0.0.1", "server_port": 20006,
+                   "uuid": identity, "transport": new_upgrade}],
+    "route": {"rules": [{"inbound": "keyless", "action": "route", "outbound": "upgrade"}]},
+}
+Path("sing-routing.json").write_text(json.dumps(new_sing))
+
+
+def import_fixture(tag, socks, peer, **fields):
+    node("Import " + tag, "VlessClient", ["out -> [Transport] Network"], tlsEnabled=False)
+    node("SOCKS import " + tag, "LocalProxy", [f"proxy -> [Import {tag}] Network"],
+         socksHost="127.0.0.1", socksPort=socks, wsHost="", wsPort=0)
+    return f"vless://{identity}@127.0.0.1:{peer}?" + urlencode(dict(encryption="none", **fields))
+
+
+share_links = {
+    "upgrade": import_fixture("upgrade", 20012, 20010, type="httpupgrade", security="none",
+                              host="route.test", path="/escape%2Fpart?z=%2f&a=plus+sign"),
+    "reality": import_fixture("reality", 20042, mode_ports["reality"] + 1, type="tcp", security="reality",
+                               sni="vless.test", fp="chrome", pbk=peer_public, sid=short_id, spx="/fallback?q=%2F"),
+    "vision": import_fixture("vision", 20052, mode_ports["vision"] + 1, type="tcp", security="tls",
+                              sni="vless.test", pcs=cert_pin, flow="xtls-rprx-vision"),
+}
+for label, service, base in (("empty", "", 20020), ("escaped", "graph/雪", 20030)):
+    name = "Server routing " + label
+    allowed.append(name)
+    node(name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+         address=f"127.0.0.1:{base}", tlsEnabled=False, network="grpc", serviceName=service, host="route.test",
+         users=[{"id": "peer", "uuidSecret": "peer"}])
+    settings = {"network": "grpc", "grpcSettings": {"serviceName": service, "authority": "route.test"}}
+    cert_file = "server.pem"
+    pin, fp = cert_pin, "chrome"
+    if label == "escaped":
+        cert_file = "server-chain.pem"
+        Path(cert_file).write_bytes(Path("server.pem").read_bytes() + Path("ca.pem").read_bytes())
+        pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path("ca.pem").read_text())).hexdigest()
+        fp = "firefox"
+    routing_client("gRPC " + label, base + 3, base, settings)
+    routing_server("gRPC peer " + label, base + 1, {
+        **settings, "security": "tls", "tlsSettings": {"certificates": [
+            {"certificateFile": str(directory / cert_file), "keyFile": str(directory / "server.key")},
+        ]},
+    })
+    share_links[label] = import_fixture(label, base + 2, base + 1, type="grpc", security="tls", fp=fp,
+                                       sni="routing.test", pcs=pin, vcn="missing.test,vless.test",
+                                       authority="route.test", serviceName=service)
+
+Path("routing-links.json").write_text(json.dumps(share_links))
+Path("xray-routing.json").write_text(json.dumps({"log": {"loglevel": "info"}, "inbounds": routing_in,
+                                               "outbounds": routing_out, "routing": {"rules": routing_rules}}))
 
 # Fallback rules run on the same listener as an authenticated Xray client.
 fallback_rules = [

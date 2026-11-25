@@ -38,6 +38,7 @@ type downloadRealitySettings struct {
 	Fingerprint string `json:"fingerprint"`
 }
 type downloadTLS struct {
+	Fingerprint string   `json:"fingerprint,omitempty"`
 	Pins        string   `json:"pinnedPeerCertSha256,omitempty"`
 	VerifyNames string   `json:"verifyPeerCertByName,omitempty"`
 	ServerName  string   `json:"serverName"`
@@ -79,9 +80,17 @@ func (c *config) parseXHTTPExtra(value string) error {
 	// Xray uses the download address as the TLS identity when SNI is absent.
 	// The HTTP authority defaults to this identity, or to the address on plain streams.
 	host := unscopedHost(d.Address)
+	inheritsIdentity := false
 	if d.Security == "tls" {
 		if d.TLS != nil {
 			c.downloadCertPins, c.downloadVerifyNames = d.TLS.Pins, d.TLS.VerifyNames
+			if d.TLS.Fingerprint != "" {
+				var err error
+				c.downloadTLSFingerprint, err = parseTLSFingerprint(d.TLS.Fingerprint)
+				if err != nil {
+					return err
+				}
+			}
 			if alpn := d.TLS.ALPN; len(alpn) > 0 {
 				if len(alpn) != 1 || (alpn[0] != "h2" && alpn[0] != "h3") {
 					return errors.New("extra: select h2 or h3 for the download ALPN")
@@ -91,6 +100,11 @@ func (c *config) parseXHTTPExtra(value string) error {
 			if d.TLS.ServerName != "" {
 				host = d.TLS.ServerName
 			}
+			// An inherited upload policy is written explicitly for Xray.
+			// Restore it when both routes specify the same link identities.
+			inheritsIdentity = c.tlsEnabled && c.security == "" && (c.certPins != "" || c.verifyNames != "") &&
+				host == c.downloadSNI() && d.TLS.Pins == c.certPins && d.TLS.VerifyNames == c.verifyNames &&
+				c.downloadTLSFingerprint == c.downloadProfile().shareTLSFingerprint()
 		}
 		c.downloadServerName = host
 	} else if d.Security == "reality" {
@@ -114,6 +128,9 @@ func (c *config) parseXHTTPExtra(value string) error {
 	c.downloadSecurity = d.Security
 	if c.downloadSecurity == "" {
 		c.downloadSecurity = "none"
+	}
+	if inheritsIdentity {
+		c.downloadSecurity, c.downloadServerName, c.downloadTLSFingerprint, c.downloadCertPins, c.downloadVerifyNames = "", "", "", "", ""
 	}
 	if strings.TrimSpace(d.HTTP.Path) != d.HTTP.Path {
 		return errors.New("extra: download path has leading or trailing whitespace")
@@ -155,9 +172,11 @@ func (c config) shareXHTTPExtra() string {
 			d.Reality = &downloadRealitySettings{ServerName: leg.serverName, PublicKey: leg.publicKey, ShortID: leg.shortID, Fingerprint: realityFingerprints[leg.fingerprint].shareName, VerifyKey: leg.verifyKey}
 		} else if leg.tlsEnabled {
 			d.Security = "tls"
-			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{leg.effectiveALPN()}}
+			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{leg.effectiveALPN()}, Fingerprint: leg.shareTLSFingerprint()}
 			if c.downloadSecurity == "tls" {
 				d.TLS.Pins, d.TLS.VerifyNames = c.downloadCertPins, c.downloadVerifyNames
+			} else {
+				d.TLS.Pins, d.TLS.VerifyNames = c.certPins, c.verifyNames
 			}
 		}
 		d.HTTP.Host, d.HTTP.Path = c.stream.DownloadHost, c.stream.DownloadPath
