@@ -455,6 +455,8 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 	if s.stream.HTTP() {
 		httpListener := listener
 		if s.reality != nil {
+			// REALITY authenticates the carrier before the HTTP/2 preface.
+			// Xray uses prior knowledge of HTTP/2 in place of TLS ALPN.
 			httpListener = &realityListener{Listener: listener, ctx: ctx, profile: s.reality, proxy: s.proxy}
 			s.reality = nil
 		}

@@ -721,7 +721,8 @@ Path("sing.json").write_text(json.dumps(sing))
 # Exercise current peer releases while keeping the original regression pins.
 routing_in, routing_rules = [], []
 routing_out = [{"tag": "target", "protocol": "freedom", "settings": {"finalRules": [
-    {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": 18091},
+    {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": port}
+    for port in (18091, 18094)
 ]}}]
 
 
@@ -795,6 +796,43 @@ for label, service, base in (("empty", "", 20020), ("escaped", "graph/雪", 2003
     share_links[label] = import_fixture(label, base + 2, base + 1, type="grpc", security="tls", fp=fp,
                                        sni="routing.test", pcs=pin, vcn="missing.test,vless.test",
                                        authority="route.test", serviceName=service)
+
+# Use the published gRPC/REALITY profile with local targets and generated keys.
+# The example leaves both the authority and service name unset.
+grpc_reality_server = "Server reality-grpc"
+node(grpc_reality_server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
+     address="127.0.0.1:20100", network="grpc", host="127.0.0.1:20100", security="reality",
+     serverNames="vless.test\nother.test", shortId=short_id, privateKeySecret="reality-key",
+     realityTarget="handshake.graph.test:18095", users=[{"id": "peer", "uuidSecret": "peer"}])
+allowed.append(grpc_reality_server)
+for port, minimum in ((20101, "1.8.2"), (20105, "1.8.3")):
+    versions = {"minClientVer": minimum}
+    if port == 20101:
+        versions["maxClientVer"] = minimum
+    routing_server(f"gRPC REALITY minimum {minimum}", port, {
+        "network": "grpc", "security": "reality", "grpcSettings": {"serviceName": ""},
+        "realitySettings": {"dest": "127.0.0.1:18095", "serverNames": ["vless.test", "other.test"],
+                            "privateKey": peer_private, "shortIds": [short_id], **versions},
+    })
+for socks, peer, service, key in (
+    (20103, 20100, "", graph_public),
+    (20104, 20100, "wrong", graph_public),
+    (20106, 20100, "", peer_public),
+    (20111, 20105, "", peer_public),
+):
+    routing_client(f"gRPC REALITY client {socks}", socks, peer, {
+        "network": "grpc", "security": "reality", "grpcSettings": {"serviceName": service, "multiMode": False},
+        "realitySettings": {"serverName": "vless.test", "shortId": short_id, "fingerprint": "chrome", "publicKey": key},
+    })
+for label, socks, peer, service, key, fp in (
+    ("reality-grpc", 20102, 20101, "", peer_public, "chrome"),
+    ("reality-grpc-key", 20107, 20101, "", graph_public, "chrome"),
+    ("reality-grpc-route", 20108, 20101, "wrong", peer_public, "chrome"),
+    ("reality-grpc-version", 20109, 20105, "", peer_public, "chrome"),
+    ("reality-grpc-key-share", 20110, 20101, "", peer_public, "hellochrome_120"),
+):
+    share_links[label] = import_fixture(label, socks, peer, type="grpc", serviceName=service, security="reality",
+                                       sni="vless.test", sid=short_id, fp=fp, pbk=key)
 
 Path("routing-links.json").write_text(json.dumps(share_links))
 Path("xray-routing.json").write_text(json.dumps({"log": {"loglevel": "info"}, "inbounds": routing_in,
@@ -900,7 +938,7 @@ protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())
 config["Secrets"]["reality-key"] = {
     "Value": graph_private,
-    "Nodes": [signed_name] + ["Server " + m for m in mode_ports if m.startswith("reality")],
+    "Nodes": [signed_name, grpc_reality_server] + ["Server " + m for m in mode_ports if m.startswith("reality")],
 }
 config["Secrets"]["signed-vision"] = {"Value": signed_vision_id, "Nodes": [signed_name, signed_name + " 7"]}
 config["Secrets"]["signing-seed"] = {"Value": graph_signing_seed, "Nodes": [signed_name]}

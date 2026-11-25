@@ -136,6 +136,37 @@ func TestTLSPinnedPeerChecksDistrustOfSigningIssuer(t *testing.T) {
 	}
 }
 
+func TestTLSPinnedPeerChecksIssuersAboveIntermediate(t *testing.T) {
+	now := time.Now()
+	root := newTestCRLAuthority(t, "root", 1)
+	intermediate, key := newTestCRLIssued(t, root, "intermediate", 2, true)
+	leaf := newTestCRLLeaf(t, testCRLAuthority{cert: intermediate, key: key}, "pinned-leaf", 3, false)
+	state := tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{leaf, intermediate},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
+	}
+	manager := &bboltKVManager{immutableTLS: immutableTLSData{
+		Certs: map[string]immutableTLSCert{"root": {tlsCertificateRecord: tlsCertificateRecord{PEM: root.pem}}},
+	}}
+	manager.immutableTLS.Distrust = immutableTLSDistrust{Findings: []tlsDistrustFinding{{
+		Kind: tlsplatform.DistrustCertificateDER, Value: root.cert.Raw,
+	}}}
+	if err := manager.VerifyPinnedPeer(state); err == nil {
+		t.Error("accepted a pinned leaf with a distrusted root")
+	}
+	manager.immutableTLS.Distrust = immutableTLSDistrust{}
+	manager.immutableTLS.Revocations = parsedTestRevocations(t, "root", newTestCRLPEM(t, root, 1, now.Add(-time.Hour), now.Add(time.Hour),
+		[]x509.RevocationListEntry{testRevocation(2, now.Add(-time.Minute))}, nil), now)
+	if err := manager.VerifyPinnedPeer(state); !errors.Is(err, errTLSCertificateRevoked) {
+		t.Fatalf("pinned leaf with a revoked intermediate: %v", err)
+	}
+	manager.immutableTLS.Revocations = parsedTestRevocations(t, "root", newTestCRLPEM(t, root, 2, now.Add(-time.Hour), now.Add(time.Hour),
+		[]x509.RevocationListEntry{testRevocation(4, now.Add(-time.Minute))}, nil), now)
+	if err := manager.VerifyPinnedPeer(state); err != nil {
+		t.Fatalf("valid pinned chain: %v", err)
+	}
+}
+
 func TestTLSDistrustManualRefreshAtomicallyRebuildsDefault(t *testing.T) {
 	root := newTestCRLAuthority(t, "refresh-root", 12)
 	name := "os-ca:refresh"

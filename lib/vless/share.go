@@ -137,6 +137,10 @@ func parseShare(raw string) (shareProfile, error) {
 				p.realitySpiderX = v
 			}
 		case key == "fp" && security == "reality":
+			if p.stream.Network == "grpc" && v == "chrome" {
+				// Match Xray's Chrome profile for gRPC over REALITY.
+				v = realityFingerprints["chrome133"].shareName
+			}
 			p.fingerprint, err = parseRealityFingerprint(v)
 			if err != nil {
 				return p, err
@@ -226,6 +230,10 @@ func isWSEarlyDataParam(key string) bool {
 }
 
 func (p shareProfile) defaultHTTPHost(u *url.URL) string {
+	if p.stream.Network == "grpc" && p.security == "reality" {
+		// Xray uses the dial address as authority for gRPC over REALITY.
+		return net.JoinHostPort(unscopedHost(u.Hostname()), u.Port())
+	}
 	// Xray prefers the TLS server name. Without one, gRPC uses the
 	// full dial address for an IP target and only the host for a DNS target.
 	host := p.serverName

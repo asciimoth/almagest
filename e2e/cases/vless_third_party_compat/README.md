@@ -188,9 +188,8 @@ download. The case checks that each forwarding port carried a connection. The
 Xray client uses `download.test/receive` for the GET and `vless.test/graph` for
 the POST. Packet-up sends a request larger than its 8192-byte POST limit in each
 direction. Built-in and external TLS both verify `vless.test` and use ALPN `h2`.
-XHTTP also supports built-in REALITY. WebSocket and gRPC use ordinary TLS or an
-external TLS endpoint. These split fixtures use empty flow and encryption
-`none`.
+XHTTP and gRPC also support built-in REALITY. These split fixtures use empty
+flow and encryption `none`.
 
 The `encrypted` and `encrypted-external` fixtures run a separate Xray 26.3.27
 process. They use raw TCP, one X25519 key pair per server, and empty flow. Xray
@@ -322,3 +321,27 @@ reimports before sending a second request. `ws-path` continues to check the
 sing-box WebSocket path with early bytes. Go tests also send initial raw bytes
 with the upgrade request and verify escaped XHTTP paths on both split routes.
 The compatibility case passed on 2026-11-25.
+
+## gRPC over REALITY
+
+The `reality-grpc` fixtures use the
+[published Xray example](https://github.com/XTLS/Xray-examples/tree/main/VLESS-gRPC-REALITY)
+with Xray 26.11.9 in both roles. They generate independent keys and use local
+TLS 1.3 targets with HTTP/2. The Almagest listener dials its handshake target
+through the graph. The example uses the Chrome fingerprint, empty flow and
+service name, and the dial address as the HTTP authority. Both clients start
+HTTP/2 after REALITY authentication and use the `//Tun` RPC.
+
+Each role checks the first HTTP response and transfers a 512 KiB file over TLS
+inside the VLESS stream. The Almagest client previews and imports a share link,
+then exports and reimports it and repeats the request. Both roles reject a wrong
+REALITY key and a wrong RPC route. Almagest uses Chrome 133 with the hybrid
+X25519/ML-KEM key share. `reality-grpc-key-share` checks that Chrome 120 fails
+with the same key and version range. The `reality-grpc` Xray listener sets both
+version bounds to `1.8.2`. The `reality-grpc-version` Xray listener sets its
+minimum to `1.8.3`. Almagest advertises `1.8.2` and connects to the first
+listener. The Xray client connects to the second listener, which rejects
+Almagest.
+
+The compatibility case and the VLESS and stream transport race tests passed on
+2026-11-25.

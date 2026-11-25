@@ -71,15 +71,22 @@ Encryption. On an HTTP transport, Vision requires VLESS Encryption.
 
 For REALITY, select `reality` in **Built-in security**. Enter the server's DNS
 name, X25519 public key (unpadded base64url), and short ID. Select a client
-fingerprint: `chrome120` (default), `edge85`, `firefox120`, `ios14`, or
-`safari16`. Each supports empty flow and Vision. The public key verifies the
-server. The UUID secret authenticates the VLESS user. The client retains a
-link's `spx` fallback path for export. It closes the connection if REALITY
-authentication fails.
+fingerprint: `chrome120` (default), `chrome133`, `edge85`, `firefox120`,
+`ios14`, or `safari16`. The public key verifies the server. The UUID secret
+authenticates the VLESS user. The client retains a link's `spx` fallback path
+for export. It closes the connection if REALITY authentication fails.
 
 Choose one DNS name and one short ID from the server's lists. The short ID
 accepts zero to eight bytes in hexadecimal. Almagest sends handshake version
-`1.8.2` and the current Unix time in whole seconds.
+`1.8.2` and the current Unix time in whole seconds. The server's version range
+must include `1.8.2`.
+
+For gRPC over REALITY, use empty flow and set VLESS encryption to `none`.
+Almagest starts HTTP/2 after the REALITY handshake, as Xray does. Leave the
+service name empty to use the published Xray example's `//Tun` route. For Xray
+26.11.9, select `chrome133` to offer the required X25519/ML-KEM key share.
+Importing a gRPC REALITY link with `fp=chrome` selects this fingerprint. A link
+with no explicit authority uses the peer address and port as its HTTP host.
 
 If the server signs with ML-DSA-65, enter its public **Verify** value in
 **ML-DSA-65 verification key**. The client then requires both X25519

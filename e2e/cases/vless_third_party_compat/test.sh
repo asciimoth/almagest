@@ -168,6 +168,38 @@ for entry in 'upgrade 20012' 'empty 20022' 'escaped 20032' 'reality 20042' 'visi
    reverse_get "$((port+1))" http://127.0.0.1:18090/ 'Almagest target' || fail "Xray gRPC client with $profile service"
  fi
 done
+wait_node_label "$(node_id_by_name 'Server reality-grpc')" 127.0.0.1:20100 || fail 'gRPC REALITY listener unavailable'
+wait_socks_listener 20111
+retry "$ALMAGEST_E2E_TIMEOUT" 'Xray client with REALITY minimum version 1.8.3' reverse_get 20111 http://127.0.0.1:18091/ 'Xray target'
+for entry in 'reality-grpc 20102' 'reality-grpc-key 20107' 'reality-grpc-route 20108' 'reality-grpc-version 20109' 'reality-grpc-key-share 20110'; do
+ read -r profile port <<< "$entry"
+ id="$(node_id_by_name "Import $profile")"
+ link="$(jq -r --arg profile "$profile" '.[$profile]' routing-links.json)"
+ if [[ $profile == reality-grpc ]]; then
+   preview="$(vless_share preview "$id" "$link" | jq -r '.')"
+   user=${link#*://}
+   [[ $preview == *'Transport: grpc'* && $preview == *'security: reality'* && $preview == *'fp: hellochrome_133'* && $preview != *"${user%%@*}"* ]] || fail 'gRPC REALITY share preview'
+ fi
+ vless_share import "$id" "$link" >/dev/null
+ wait_socks_listener "$port"
+ if [[ $profile == reality-grpc ]]; then
+   retry "$ALMAGEST_E2E_TIMEOUT" 'Xray gRPC REALITY server with exact version 1.8.2' reverse_get "$port" http://127.0.0.1:18091/ 'Xray target'
+   export_link="$(vless_share export "$id" | jq -r '.')"
+   [[ $export_link == *'fp=hellochrome_133&'* && $export_link == *'authority=127.0.0.1%3A20101&'* ]] || fail 'gRPC REALITY fingerprint and authority round trip'
+   vless_share import "$id" "$export_link" >/dev/null
+   retry "$ALMAGEST_E2E_TIMEOUT" 'reimported gRPC REALITY link' reverse_get "$port" http://127.0.0.1:18091/ 'Xray target'
+   check_long_transfer "$port"
+ else
+   expect_rejection "$port" http://127.0.0.1:18091/
+ fi
+done
+wait_socks_listener 20103
+retry "$ALMAGEST_E2E_TIMEOUT" 'Xray gRPC REALITY client' reverse_get 20103 http://target.almagest.test:18090/ 'Almagest target'
+check_long_transfer 20103
+for port in 20104 20106; do
+ wait_socks_listener "$port"
+ expect_rejection "$port" http://target.almagest.test:18090/
+done
 grep -aFq 'GET /escape%2Fpart?z=%2f&a=plus+sign HTTP/1.1' "$E2E_RUNTIME/routing-20010.request" || fail 'escaped upgrade request target'
 id="$(node_id_by_name 'Import escaped')"
 link="$(jq -r '.escaped' routing-links.json)"

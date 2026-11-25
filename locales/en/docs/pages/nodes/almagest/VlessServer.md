@@ -77,6 +77,12 @@ this node access. Set **REALITY handshake target** to a TLS 1.3 service
 reachable through **proxy**. The server connects to this target for each
 handshake.
 
+For gRPC over REALITY, use an HTTP/2 handshake target, set VLESS decryption to
+`none`, and use empty user flows. Almagest completes REALITY before it reads the
+HTTP/2 preface. For the published Xray example, leave the gRPC service name
+empty and set **HTTP host** to the address and port that the Xray client dials.
+If the client sets an authority, use that value for **HTTP host**.
+
 Set **Minimum REALITY client version** and **Maximum REALITY client version** to
 limit the accepted handshake versions. The bounds are inclusive. Each component
 of `major.minor.patch` is 0 to 255. Leave either bound empty to omit it.

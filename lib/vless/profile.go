@@ -135,7 +135,8 @@ func (c config) validateProfile() error {
 		return errors.New("VLESS Encryption requires TCP destinations")
 	}
 	if c.stream.HTTP() || encrypted {
-		if c.security != "" && c.stream.Network != "xhttp" {
+		realityHTTP := c.stream.Network == "xhttp" || c.stream.Network == "grpc" && !encrypted
+		if c.security != "" && !realityHTTP {
 			return errors.New("this profile requires ordinary TLS or external TLS")
 		}
 		if c.stream.Network == "xhttp" && c.alpn == "h3" && (!c.tlsEnabled || c.security != "") {
@@ -251,6 +252,7 @@ var realityFingerprints = map[string]struct {
 	shareName, alias string
 }{
 	"chrome120":  {utls.HelloChrome_120, "hellochrome_120", "chrome"},
+	"chrome133":  {utls.HelloChrome_133, "hellochrome_133", ""},
 	"edge85":     {utls.HelloEdge_85, "helloedge_85", "edge"},
 	"firefox120": {utls.HelloFirefox_120, "hellofirefox_120", "firefox"},
 	"ios14":      {utls.HelloIOS_14, "helloios_14", "ios"},
@@ -259,7 +261,7 @@ var realityFingerprints = map[string]struct {
 
 func parseRealityFingerprint(value string) (string, error) {
 	for name, preset := range realityFingerprints {
-		if value == preset.shareName || value == preset.alias {
+		if value == preset.shareName || preset.alias != "" && value == preset.alias {
 			return name, nil
 		}
 	}
@@ -358,7 +360,10 @@ func (p *realityProfile) verifyCertificate(cert *x509.Certificate, authKey, clie
 // Authenticate the REALITY certificate with the key derived from the actual
 // ClientHello key share. An ordinary certificate cannot authorize a UUID write.
 func (p *realityProfile) client(ctx context.Context, raw net.Conn) (net.Conn, error) {
-	return p.clientHello(ctx, raw, [3]byte{1, 8, 2}, time.Now())
+	// The session ID uses the original X25519 REALITY handshake format.
+	// Keep its compatibility version independent of the peer's Xray release.
+	version := [3]byte{1, 8, 2}
+	return p.clientHello(ctx, raw, version, time.Now())
 }
 
 func (p *realityProfile) clientHello(ctx context.Context, raw net.Conn, version [3]byte, now time.Time) (net.Conn, error) {

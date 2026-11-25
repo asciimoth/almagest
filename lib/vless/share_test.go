@@ -250,16 +250,38 @@ func TestEncryptedVisionShareExternalTLS(t *testing.T) {
 }
 
 func TestShareDefaultHTTPHost(t *testing.T) {
+	const grpcReality = "type=grpc&security=reality&sni=sni.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	for _, tc := range []struct{ endpoint, query, want string }{
 		{"[2001:db8::1]:8443", "type=ws", "[2001:db8::1]"},
 		{"[2001:db8::1]:8443", "type=xhttp&mode=stream-one", "[2001:db8::1]"},
 		{"[2001:db8::1]:8443", "type=grpc&serviceName=Graph", "[2001:db8::1]:8443"},
 		{"192.0.2.1:8443", "type=grpc&serviceName=Graph", "192.0.2.1:8443"},
 		{"relay.example:8443", "type=grpc&serviceName=Graph", "relay.example"},
+		{"[2001:db8::1]:8443", grpcReality + "&fp=chrome", "[2001:db8::1]:8443"},
+		{"[fe80::1%25eth0]:8443", grpcReality + "&fp=chrome", "[fe80::1]:8443"},
+		{"relay.example:8443", grpcReality + "&fp=chrome", "relay.example:8443"},
+		{"relay.example:8443", grpcReality + "&fp=hellochrome_120&authority=rpc.example", "rpc.example"},
 	} {
 		p, err := parseShare(strings.Replace(shareBase, "[2001:db8::1]:8443", tc.endpoint, 1) + tc.query)
 		if err != nil || p.stream.Host != tc.want {
 			t.Errorf("%s, %s: HTTP host = %q, want %q, err = %v", tc.endpoint, tc.query, p.stream.Host, tc.want, err)
+		}
+	}
+}
+
+func TestShareGRPCRealityFingerprint(t *testing.T) {
+	const profile = shareBase + "type=grpc&security=reality&sni=relay.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&fp="
+	if _, err := parseShare(profile); err == nil {
+		t.Error("accepted an empty REALITY fingerprint")
+	}
+	for _, tc := range []struct{ input, name, pinned string }{
+		{"chrome", "chrome133", "hellochrome_133"},
+		{"hellochrome_133", "chrome133", "hellochrome_133"},
+		{"hellochrome_120", "chrome120", "hellochrome_120"},
+	} {
+		p, err := parseShare(profile + tc.input)
+		if err != nil || p.fingerprint != tc.name || p.shareQuery().Get("fp") != tc.pinned {
+			t.Errorf("%s: fingerprint = %q, err = %v", tc.input, p.fingerprint, err)
 		}
 	}
 }

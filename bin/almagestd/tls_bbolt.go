@@ -200,14 +200,19 @@ func (m *bboltKVManager) VerifyPinnedPeer(state tls.ConnectionState) error {
 		if len(chain) == 0 {
 			continue
 		}
-		// A pin can end the verified chain before the signing issuer.
-		// Revocation providers need that issuer to check the pinned certificate.
-		last := chain[len(chain)-1]
-		if last.CheckSignatureFrom(last) != nil {
-			issuer := findPinnedPeerIssuer(last, state.PeerCertificates, knownAuthorities)
-			if issuer != nil && !slices.ContainsFunc(chain, issuer.Equal) {
-				chain = append(slices.Clone(chain), issuer)
+		// A pin can end the verified chain before the issuers needed for
+		// distrust and revocation checks. Follow each available signing issuer.
+		chain = slices.Clone(chain)
+		for {
+			last := chain[len(chain)-1]
+			if bytes.Equal(last.RawIssuer, last.RawSubject) && last.CheckSignatureFrom(last) == nil {
+				break
 			}
+			issuer := findPinnedPeerIssuer(last, state.PeerCertificates, knownAuthorities)
+			if issuer == nil || slices.ContainsFunc(chain, issuer.Equal) {
+				break
+			}
+			chain = append(chain, issuer)
 		}
 		if slices.ContainsFunc(chain, func(cert *x509.Certificate) bool { return len(distrust.matches(cert)) != 0 }) {
 			blocked = errors.New("TLS peer certificate is explicitly distrusted")
