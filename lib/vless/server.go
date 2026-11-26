@@ -3,8 +3,10 @@ package vless
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"maps"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,6 +30,7 @@ type serverNode struct {
 	listenHost                                                   string
 	worker                                                       *nodekit.RestartableWorker
 	activeReality                                                *realityProfile
+	activeECHKeys                                                []tls.EncryptedClientHelloKey
 	activeDecryptionKey                                          string
 	activeForwardUsers                                           map[uuid.UUID]account
 	activeReverse                                                *reverseAccounts
@@ -110,6 +113,7 @@ func (n *serverNode) OnStop() {
 		n.activeReverse.replace(nil)
 		n.activeReverse = nil
 		n.activeReality = nil
+		n.activeECHKeys = nil
 		n.activeDecryptionKey = ""
 	}
 	_ = links.CloseNetwork(n.listenNetwork)
@@ -346,7 +350,7 @@ func (n *serverNode) updateUsers() bool {
 	if n.config.decryption != "none" {
 		key, _ = nodeSecret(&n.Base, n.config.decryptionSecret)
 	}
-	if len(users) == 0 || !maps.Equal(forwardAccounts(users), n.activeForwardUsers) || !n.sameRealityKey() || key != n.activeDecryptionKey {
+	if len(users) == 0 || !maps.Equal(forwardAccounts(users), n.activeForwardUsers) || !n.sameRealityKey() || !n.sameECHKeys() || key != n.activeDecryptionKey {
 		return false
 	}
 	n.activeReverse.replace(users)
@@ -360,6 +364,16 @@ func (n *serverNode) sameRealityKey() bool {
 	}
 	next, err := n.config.realitySettings(&n.Base)
 	return err == nil && next != nil && bytes.Equal(next.privateKey, n.activeReality.privateKey) && bytes.Equal(next.signingKey, n.activeReality.signingKey)
+}
+
+func (n *serverNode) sameECHKeys() bool {
+	if n.config.echKeySecret == "" {
+		return len(n.activeECHKeys) == 0
+	}
+	keys, err := n.config.echServerKeys(&n.Base)
+	return err == nil && slices.EqualFunc(keys, n.activeECHKeys, func(a, b tls.EncryptedClientHelloKey) bool {
+		return bytes.Equal(a.Config, b.Config) && bytes.Equal(a.PrivateKey, b.PrivateKey)
+	})
 }
 
 func (n *serverNode) OnFormularMsg(m any) error {
@@ -399,6 +413,7 @@ func (n *serverNode) restart() {
 		n.activeReverse.replace(nil)
 		n.activeReverse = nil
 		n.activeReality = nil
+		n.activeECHKeys = nil
 		n.activeDecryptionKey = ""
 		n.stopping = old
 		old.Stop()
@@ -500,6 +515,9 @@ func (n *serverNode) start() {
 	n.activeReverse = reverse
 	n.activeDecryptionKey = key
 	n.activeReality = reality
+	if cfg != nil {
+		n.activeECHKeys = cfg.EncryptedClientHelloKeys
+	}
 }
 
 func (n *serverNode) updateLabel() {

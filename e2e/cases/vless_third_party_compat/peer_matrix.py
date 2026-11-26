@@ -90,10 +90,10 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     sing_server = PeerConfig("sing-server", sing=True)
     sing_server.outbound("direct", "direct")
     sing_client = PeerConfig("sing-client", sing=True)
-    checks = {"reference": [], "almagest": []}
+    checks = {}
 
     def probe(phase, kind, label, *args):
-        checks[phase].append([kind, label, *args])
+        checks.setdefault(phase, []).append([kind, label, *args])
 
     def graph(kind, name, address, secret="peer", proxy="Transport", **fields):
         name = "Matrix " + name
@@ -457,6 +457,7 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
         ["xray-routing", "tls", "ech", "--serverName", "other.test"], text=True,
     ).splitlines()
     ech_list, ech_keys = ech_result[1], ech_result[3]
+    Path("matrix-ech-keys").write_text(ech_keys)
     ech_server = stream(True, "builtin")
     ech_server["tlsSettings"].update(echServerKeys=ech_keys, minVersion="1.3")
     xray_in(xray_server, 20650, [{"id": identity}], ech_server)
@@ -466,6 +467,12 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     graph("server", "external ECH inbound", 20652, tlsEnabled=False)
     xray_server.inbound("dokodemo-door", 20653, settings={"address": LOOPBACK, "port": 20652},
                         streamSettings=ech_server)
+    graph("server", "native ECH inbound", 20676, tlsEnabled=True, serverName="", echKeySecret="matrix-ech")
+    for port, name in ((20677, "vless.test"), (20678, "other.test")):
+        profile = deepcopy(ech_server)
+        cert = profile["tlsSettings"]["certificates"][0]
+        cert["certificateFile"] = str(Path(f"ech-{name}.pem").resolve())
+        xray_in(xray_server, port, [{"id": identity}], profile)
 
     def share_link(port, **fields):
         query = urlencode({"security": "tls", "sni": "vless.test", "encryption": "none", **fields})
@@ -474,6 +481,9 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     links = {
         "ech": share_link(20650, type="tcp", ech=ech_list),
         "ech-control": share_link(20650, type="tcp"),
+        "ech-native": share_link(20677, type="tcp", ech=ech_list),
+        "ech-no-keys": share_link(20651, type="tcp", ech=ech_list),
+        "ech-wrong-inner": share_link(20678, type="tcp", ech=ech_list),
         "guna": share_link(20510, type="grpc", serviceName="GraphTunnel", mode="guna"),
         "guna-control": share_link(20510, type="grpc", serviceName="GraphTunnel", mode="gun"),
     }
@@ -485,17 +495,27 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
         "log-level": "debug",
         "listeners": [
             {"name": name, "type": "socks", "listen": LOOPBACK, "port": socks, "proxy": name}
-            for name, socks in (("ech", 20654), ("no-ech", 20655), ("graph", 20656))
+            for name, socks in (("ech", 20654), ("no-keys", 20655), ("graph", 20656),
+                                ("native", 20679), ("plain", 20681))
         ],
         "proxies": [{**proxy, "name": name, "port": port}
-                    for name, port in (("ech", ech_uri.port), ("no-ech", 20651), ("graph", 20653))],
+                    for name, port in (("ech", ech_uri.port), ("no-keys", 20651), ("graph", 20653), ("native", 20676))]
+        + [{**proxy, "name": "plain", "port": 20676, "ech-opts": {"enable": False}}],
     }
     Path("matrix-mihomo-client.json").write_text(json.dumps(mihomo))
     probe("reference", "tcp", "Mihomo ECH to Xray", 20654)
     probe("reference", "ech-rejected", "Mihomo ECH to Xray without ECH keys", 20655)
     probe("reference", "guna", "Xray gRPC codec capability")
     probe("almagest", "tcp", "Mihomo ECH through Xray TLS termination to Almagest", 20656)
+    probe("almagest", "tcp", "Mihomo ECH to the Almagest TLS listener", 20679)
+    probe("almagest", "tcp-rejected", "Almagest rejects a ClientHello without ECH", 20681)
+    probe("ech-client", "tcp", "Almagest ECH to Xray with an inner-name-only certificate", 20680)
+    probe("ech-no-keys", "tcp-rejected", "Almagest ECH client rejects Xray without ECH keys", 20680)
+    probe("ech-wrong-inner", "tcp-rejected", "Almagest ECH client rejects Xray's wrong inner certificate", 20680)
+    probe("ech-key-removed", "tcp-rejected", "Mihomo to Almagest after the ECH key is removed", 20679)
+    probe("ech-key-restored", "tcp", "Mihomo ECH to Almagest after the ECH key is restored", 20679)
     node("Matrix share client", "VlessClient", ["out -> [Transport] Network"], tlsEnabled=False)
+    graph_socks("Matrix share SOCKS", 20680, "Matrix share client")
     Path("matrix-links.json").write_text(json.dumps(links))
 
     # A missing client route must fail instead of reaching the target directly.

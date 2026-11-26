@@ -52,13 +52,16 @@ func (c config) validateProfile() error {
 	if strings.EqualFold(c.stream.Network, "xdrive") {
 		return errXDriveUnsupported
 	}
+	if err := c.validateECH(); err != nil {
+		return err
+	}
 	if c.tlsEnabled && !c.server && c.security == "" {
 		if c.tlsFingerprint != "" {
 			fp, err := parseTLSFingerprint(c.tlsFingerprint)
 			if err != nil {
 				return err
 			}
-			if (c.stream.Network == "quic" || c.configuredStream().HTTP3) && fp != "chrome" && fp != "unsafe" {
+			if c.echConfigList == "" && (c.stream.Network == "quic" || c.configuredStream().HTTP3) && fp != "chrome" && fp != "unsafe" {
 				return errors.New("fp: custom TLS fingerprints require a TCP carrier")
 			}
 		}
@@ -112,6 +115,9 @@ func (c config) validateProfile() error {
 	if (c.stream.Mode == "packet-up" || c.stream.Mode == "auto") && c.stream.Split() && (c.server && c.stream.MinPostIntervalMS != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
 		return errors.New("XHTTP POST control belongs to the other endpoint")
 	}
+	if c.stream.Split() && c.downloadECHConfigList != "" && c.downloadSecurity != "tls" {
+		return errors.New("ech: an independent download ECH config list requires download TLS")
+	}
 	if c.stream.Split() && c.downloadSecurity != "" {
 		if c.server || (c.downloadSecurity != "tls" && c.downloadSecurity != "reality" && c.downloadSecurity != "none") {
 			return errors.New("invalid download security")
@@ -124,6 +130,10 @@ func (c config) validateProfile() error {
 				return err
 			}
 			if c.downloadVerifyNames != "" {
+				leg := c.downloadProfile()
+				if leg.echConfigList != "" && !sameECHName(strings.TrimSpace(c.downloadVerifyNames), leg.tlsServerName()) {
+					return errors.New("ech: the download certificate verification name must match the download inner server name")
+				}
 				for name := range strings.SplitSeq(c.downloadVerifyNames, ",") {
 					if !validShareServerName(strings.TrimSpace(name)) {
 						return errors.New("invalid download certificate verification name")

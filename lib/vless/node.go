@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
@@ -147,6 +148,17 @@ func (n *settings) form(msg any, rebuild func()) error {
 			candidate := n.config
 			candidate.decryptionSecret, _ = formular.StringValue(m.Value)
 			_, err = candidate.decryptionKeySequence(&n.Base)
+		case "echKeySecret":
+			candidate := n.config
+			candidate.echKeySecret, _ = formular.StringValue(m.Value)
+			if candidate.echKeySecret != "" {
+				_, err = candidate.echServerKeys(&n.Base)
+			}
+		case "echConfigList", "downloadECHConfigList":
+			value, _ := formular.StringValue(m.Value)
+			if value = strings.TrimSpace(value); value != "" {
+				_, err = decodeECHConfigList(value)
+			}
 		case "privateKeySecret", "mldsa65SeedSecret":
 			if n.config.security == "reality" {
 				candidate := n.config
@@ -242,6 +254,7 @@ func (n *settings) changed(msg any) bool {
 			change(&c.privateKeySecret)
 			change(&c.seedSecret)
 			change(&c.decryptionSecret)
+			change(&c.echKeySecret)
 			for i := range c.users {
 				change(&c.users[i].Secret)
 			}
@@ -396,11 +409,16 @@ func (n *settings) block() formular.Block {
 	name := "Server name (SNI)"
 	if c.server {
 		name = "Certificate name"
+		key := nodekit.ConfigSecretNameField("echKeySecret", "ECH key secret", c.echKeySecret, false, "")
+		key.Help = "Store the base64 ECH Server Keys from xray tls ech in this secret. A selected secret requires ECH on every connection."
+		items = append(items, key)
 	} else {
+		ech := formular.TextField("echConfigList", "ECH config list", c.echConfigList)
+		ech.Help = "Enter the public base64 ECHConfigList. The client uses native TLS and verifies the inner server name."
 		items = append(items, n.policySelector(c.tlsConfig),
 			formular.TextField("tlsFingerprint", "TLS client fingerprint", c.tlsFingerprint),
 			formular.TextField("certPins", "TLS certificate SHA-256 fingerprints", c.certPins),
-			formular.TextField("verifyNames", "TLS certificate verification names", c.verifyNames))
+			formular.TextField("verifyNames", "TLS certificate verification names", c.verifyNames), ech)
 	}
 	items = append(items, formular.TextField("serverName", name, c.serverName), formular.MultilineTextField("alpn", "ALPN", c.alpn))
 	for i := start; i < len(items); i++ {
@@ -479,12 +497,15 @@ func (n *settings) streamFields() []formular.Item {
 		policy := n.policySelector(c.downloadTLSConfig)
 		policy.ID, policy.Label = "downloadTLSConfig", "Download TLS policy"
 		tlsOnly(&policy)
+		ech := formular.TextField("downloadECHConfigList", "Download ECH config list", c.downloadECHConfigList, tlsOnly)
+		ech.Help = "Leave empty to use the upload ECH config list. Enter a public base64 ECHConfigList for a separate TLS endpoint."
 		items = append(items,
 			formular.TextField("downloadAddress", "Download address", c.downloadAddress, splitOnly),
 			formular.TextField("downloadSecurity", "Download security (empty inherits upload)", c.downloadSecurity, splitOnly, formular.AllowedValues("", "none", "tls", "reality")),
 			formular.TextField("downloadServerName", "Download server name", c.downloadServerName, secureOnly),
 			policy,
 			formular.TextField("downloadTLSFingerprint", "Download TLS client fingerprint", c.downloadTLSFingerprint, tlsOnly),
+			ech,
 			formular.TextField("downloadCertPins", "Download certificate SHA-256 fingerprints", c.downloadCertPins, tlsOnly),
 			formular.TextField("downloadVerifyNames", "Download certificate verification names", c.downloadVerifyNames, tlsOnly),
 			formular.TextField("downloadPublicKey", "Download REALITY public key", c.downloadPublicKey, realityOnly),

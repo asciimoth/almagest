@@ -611,13 +611,20 @@ stream after the UDP clients close.
 - Almagest replaces each endpoint in the bare RAW and encrypted Vision reverse
   UDP exchanges. The bridge uses two UDP PortMapping nodes on its Reverse
   Network. The portal routes UDP from its authenticated access users.
-- Mihomo transfers the same first bytes to Almagest on port 20652 through Xray
-  ECH termination on port 20653. The Xray fixture disables TCP splicing with
-  `XRAY_BUF_SPLICE=false` so both directions use TLS. Almagest share preview and
-  import reject required `ech` and `mode=guna` fields. Share preview accepts the
-  corresponding links with `ech` omitted or with `mode=gun`. Native ECH requires
-  TLS configuration support. The raw codec requires a distinct RPC message
-  codec.
+- The Almagest ECH listener on port 20676 issues a certificate for the inner SNI
+  `vless.test`. Mihomo transfers the same first bytes through that listener. A
+  client without ECH cannot open the destination. Deleting the ECH key from
+  Secrets stops the listener. Restoring the key brings it back. The listener
+  exports its public ECH config.
+- An imported `ech` link lets Almagest connect to Xray on port 20677. Xray's
+  certificate has only the inner name. The client re-exports the ECH config and
+  checks the same first bytes in both directions. Xray without ECH keys or with
+  a certificate that has only the outer name cannot open the destination.
+- Mihomo also transfers the same first bytes to Almagest on port 20652 through
+  Xray ECH termination on port 20653. The Xray fixture disables TCP splicing
+  with `XRAY_BUF_SPLICE=false` so both directions use TLS.
+- Almagest share preview and import reject `mode=guna`. Share preview accepts
+  `mode=gun`. The raw codec requires a distinct RPC message codec.
 - `TestAdditionalPeerProfileLimits` checks transport compatibility in both
   endpoint roles. Sing-box mux and reverse use raw transport with ordinary or
   external TLS.

@@ -1,6 +1,8 @@
 package vless
 
 import (
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -79,6 +81,61 @@ func TestShareProfileRoundTrip(t *testing.T) {
 				t.Fatal("profile changed on export", err)
 			}
 		})
+	}
+}
+
+func TestShareECH(t *testing.T) {
+	// One X25519 configuration for outer.test with SHA-256 and AES-128-GCM.
+	const list = "AD3+DQA5AQAgACCFIPAJiTCnVHSLfdy0PvdaDb86DSY4GvTrpKmOqptOagAEAAEAAQAKb3V0ZXIudGVzdAAA"
+	const separateList = "AD3+DQA5AgAgACCFIPAJiTCnVHSLfdy0PvdaDb86DSY4GvTrpKmOqptOagAEAAEAAQAKb3V0ZXIudGVzdAAA"
+	tlsLink := shareBase + "security=tls&sni=inner.test&fp=chrome"
+	link := tlsLink + "&ech=" + url.QueryEscape(list)
+	download := func(fields string) string {
+		return "&type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"serverName":"down.test"`+fields+`}}}`)
+	}
+	for _, carrier := range []struct{ name, uri, upload, download string }{
+		{"raw", link + "&type=tcp", list, ""},
+		{"inherited XHTTP ECH list", link + download(""), list, list},
+		{"separate XHTTP ECH lists", link + download(`,"echConfigList":"`+separateList+`"`), list, separateList},
+		{"XHTTP download-only ECH", tlsLink + download(`,"echConfigList":"`+separateList+`"`), "", separateList},
+	} {
+		t.Run(carrier.name, func(t *testing.T) {
+			p, err := parseShare(carrier.uri)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.echConfigList != carrier.upload || carrier.upload != "" && (p.clientHello().Client != "" || p.shareQuery().Get("fp") != "unsafe") {
+				t.Fatal("ECH import did not select native TLS")
+			}
+			saved, err := defaults(false).withValues(p.values(), true)
+			if err != nil || !saved.sameRuntime(p.config) {
+				t.Fatal("ECH profile changed after a config save", err)
+			}
+			if carrier.download != "" {
+				cfg, _, err := saved.downloadTLSSettings(&nodekit.Base{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saved.downloadProfile().clientHello().Client != "" || cfg.MinVersion != tls.VersionTLS13 ||
+					cfg.ServerName != "down.test" || base64.StdEncoding.EncodeToString(cfg.EncryptedClientHelloConfigList) != carrier.download {
+					t.Fatal("XHTTP download did not select its ECH configuration")
+				}
+			}
+			if _, _, err := p.preview("forwarder.test:443"); err == nil {
+				t.Fatal("ECH import accepted an external TLS endpoint")
+			}
+			exported, err := p.export(ShareOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := parseShare(exported)
+			if err != nil || !next.sameRuntime(p.config) {
+				t.Fatal("ECH profile changed on export", err)
+			}
+		})
+	}
+	if _, err := parseShare(link + "&vcn=outer.test"); err == nil {
+		t.Fatal("ECH import accepted the outer name for certificate verification")
 	}
 }
 

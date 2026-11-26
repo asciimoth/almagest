@@ -107,19 +107,12 @@ type downloadRealitySettings struct {
 	Fingerprint string `json:"fingerprint"`
 }
 type downloadTLS struct {
-	Fingerprint string   `json:"fingerprint,omitempty"`
-	Pins        string   `json:"pinnedPeerCertSha256,omitempty"`
-	VerifyNames string   `json:"verifyPeerCertByName,omitempty"`
-	ServerName  string   `json:"serverName"`
-	ALPN        []string `json:"alpn"`
-}
-
-func (c config) downloadSNI() string {
-	if c.serverName != "" {
-		return c.serverName
-	}
-	host, _, _ := net.SplitHostPort(c.address)
-	return unscopedHost(host)
+	Fingerprint   string   `json:"fingerprint,omitempty"`
+	ECHConfigList string   `json:"echConfigList,omitempty"`
+	Pins          string   `json:"pinnedPeerCertSha256,omitempty"`
+	VerifyNames   string   `json:"verifyPeerCertByName,omitempty"`
+	ServerName    string   `json:"serverName"`
+	ALPN          []string `json:"alpn"`
 }
 
 func (c *config) parseXHTTPExtra(value string) error {
@@ -169,6 +162,7 @@ func (c *config) parseXHTTPExtra(value string) error {
 	inheritsIdentity := false
 	if d.Security == "tls" {
 		if d.TLS != nil {
+			c.downloadECHConfigList = d.TLS.ECHConfigList
 			c.downloadCertPins, c.downloadVerifyNames = d.TLS.Pins, d.TLS.VerifyNames
 			if d.TLS.Fingerprint != "" {
 				var err error
@@ -189,7 +183,8 @@ func (c *config) parseXHTTPExtra(value string) error {
 			// An inherited upload policy is written explicitly for Xray.
 			// Restore it when both routes specify the same link identities.
 			inheritsIdentity = c.tlsEnabled && c.security == "" && (c.certPins != "" || c.verifyNames != "") &&
-				host == c.downloadSNI() && d.TLS.Pins == c.certPins && d.TLS.VerifyNames == c.verifyNames &&
+				host == c.tlsServerName() && d.TLS.Pins == c.certPins && d.TLS.VerifyNames == c.verifyNames &&
+				(c.downloadECHConfigList == "" || c.downloadECHConfigList == c.echConfigList) &&
 				c.downloadTLSFingerprint == c.downloadProfile().shareTLSFingerprint()
 		}
 		c.downloadServerName = host
@@ -220,6 +215,7 @@ func (c *config) parseXHTTPExtra(value string) error {
 	}
 	if inheritsIdentity {
 		c.downloadSecurity, c.downloadServerName, c.downloadTLSFingerprint, c.downloadCertPins, c.downloadVerifyNames = "", "", "", "", ""
+		c.downloadECHConfigList = ""
 		// The nested TLS settings select HTTP/2 when they omit ALPN.
 		if c.stream.DownloadALPN == "" {
 			c.stream.DownloadALPN = "h2"
@@ -270,7 +266,10 @@ func (c config) shareXHTTPExtra() string {
 			d.Reality = &downloadRealitySettings{ServerName: leg.serverName, PublicKey: leg.publicKey, ShortID: leg.shortID, Fingerprint: realityFingerprints[leg.fingerprint].shareName, VerifyKey: leg.verifyKey}
 		} else if leg.tlsEnabled {
 			d.Security = "tls"
-			d.TLS = &downloadTLS{ServerName: leg.downloadSNI(), ALPN: []string{leg.effectiveALPN()}, Fingerprint: leg.shareTLSFingerprint()}
+			d.TLS = &downloadTLS{
+				ServerName: leg.tlsServerName(), ALPN: []string{leg.effectiveALPN()},
+				Fingerprint: leg.shareTLSFingerprint(), ECHConfigList: leg.echConfigList,
+			}
 			if c.downloadSecurity == "tls" {
 				d.TLS.Pins, d.TLS.VerifyNames = c.downloadCertPins, c.downloadVerifyNames
 			} else {

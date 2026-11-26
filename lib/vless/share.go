@@ -126,7 +126,8 @@ func parseShare(raw string) (shareProfile, error) {
 		case key == "alpn" && !p.tlsEnabled && p.stream.Network == "xhttp" && (v == "http/1.1" || v == "h2"):
 			p.alpn = v
 		case key == "allowInsecure" && security == "tls" && (v == "0" || v == "false"):
-		case key == "ech" && security == "tls" && v == "":
+		case key == "ech" && security == "tls":
+			p.echConfigList = v
 		case key == "fp" && security == "tls":
 			p.tlsFingerprint, err = parseTLSFingerprint(v)
 			if err != nil {
@@ -179,6 +180,9 @@ func parseShare(raw string) (shareProfile, error) {
 		default:
 			return p, fmt.Errorf("%s: unsupported for this profile", key)
 		}
+	}
+	if p.echConfigList != "" {
+		p.tlsFingerprint = "unsafe"
 	}
 	if p.stream.Network == "ws" {
 		size := q.Get("ed")
@@ -345,6 +349,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		summary += "\nTLS is handled by this node."
 	}
 	if local != "" {
+		if c.echConfigList != "" || c.effectiveDownloadAddress() != "" && c.downloadECHConfigList != "" {
+			return c, "", errors.New("localEndpoint: ECH requires built-in TLS")
+		}
 		if c.downloadAddress != "" && c.downloadAddress != c.address {
 			return c, "", errors.New("localEndpoint: separate download address requires its own TLS forwarder")
 		}
@@ -366,7 +373,7 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		summary += "\nExternal TLS: the configured wrapper or forwarder at " + local + " must provide the TLS settings above."
 		if c.effectiveDownloadAddress() != "" && c.downloadSecurity != "" {
 			download := c.downloadProfile()
-			if c.downloadSecurity != "tls" || download.downloadSNI() != c.downloadSNI() || c.downloadCertPins != "" || c.downloadVerifyNames != "" ||
+			if c.downloadSecurity != "tls" || download.tlsServerName() != c.tlsServerName() || c.downloadCertPins != "" || c.downloadVerifyNames != "" ||
 				c.downloadTLSFingerprint != "" && c.downloadTLSFingerprint != "chrome" {
 				return c, "", errors.New("localEndpoint: independent download security requires a separate forwarder")
 			}
@@ -409,13 +416,14 @@ func (c config) shareQuery() url.Values {
 			set("spx", c.realitySpiderX)
 		} else {
 			set("alpn", strings.Join(nodekit.SplitListText(c.effectiveALPN()), ","))
-			if c.tlsFingerprint == "" && !c.server {
+			if c.echConfigList != "" || c.tlsFingerprint == "" && !c.server {
 				q.Set("fp", "unsafe") // Explicit Go TLS preserves saved client profiles.
 			} else {
 				set("fp", c.tlsFingerprint)
 			}
 			set("pcs", c.certPins)
 			set("vcn", c.verifyNames)
+			set("ech", c.echConfigList)
 		}
 	}
 	switch network {
@@ -511,7 +519,7 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 	}
 	if o.Endpoint != "" {
 		if p.downloadSecurity == "tls" && p.downloadServerName == "" && p.effectiveDownloadAddress() == p.address {
-			p.downloadServerName = p.downloadProfile().downloadSNI()
+			p.downloadServerName = p.downloadProfile().tlsServerName()
 		}
 		if p.tlsEnabled && p.serverName == "" {
 			// Moving the dial endpoint must preserve the certificate identity.

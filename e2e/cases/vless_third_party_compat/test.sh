@@ -163,9 +163,10 @@ reverse_get() {
  [[ "$body" == "$3" ]]
 }
 vless_share() {
- local method=$1 node=$2 uri=${3:-} security=${4:-}
+ local method=$1 node=$2 uri=${3:-} security=${4:-} endpoint=${5:-} row=${6:-}
  cli raw --surface secrets --method "vless_$method" --payload \
-   "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
+   "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" \
+     --arg endpoint "$endpoint" --arg row "$row" '{node:$node,uri:$uri,security:$security,endpoint:$endpoint,row:$row}')"
 }
 log 'checking Xray route values in VLESS UUIDs'
 for entry in 'UUID routes|20400' 'UUID routes Vision|20401' 'UUID exact|20402'; do
@@ -204,20 +205,54 @@ wait_node_label "$(node_id_by_name 'Matrix external ECH inbound')" '127.0.0.1:20
 wait_node_label "$(node_id_by_name 'Matrix encrypted UDP inbound')" '127.0.0.1:20661'
 wait_node_label "$(node_id_by_name 'Matrix QUIC UDP inbound')" '127.0.0.1:20667'
 wait_node_label "$(node_id_by_name 'Matrix REALITY UDP inbound')" '127.0.0.1:20672'
+matrix_ech_inbound="$(node_id_by_name 'Matrix native ECH inbound')"
+wait_node_label "$matrix_ech_inbound" 'ECH key secret unavailable'
+cli secrets set --key matrix-ech --value "$(cat matrix-ech-keys)" >/dev/null
+cli secrets set-nodes --key matrix-ech --node 'Matrix native ECH inbound' >/dev/null
+wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
 python3 peer_matrix_probe.py almagest
 matrix_share_node="$(node_id_by_name 'Matrix share client')"
-for field in ech guna; do
- link="$(jq -r --arg field "$field" '.[$field]' matrix-links.json)"
- control="$(jq -r --arg field "$field-control" '.[$field]' matrix-links.json)"
- vless_share preview "$matrix_share_node" "$control" >/dev/null || fail "cannot preview the $field control link"
- rejected_field="$field"
- if [[ $field == guna ]]; then rejected_field=mode; fi
- for action in preview import; do
-   if result="$(vless_share "$action" "$matrix_share_node" "$link" 2>&1)"; then
-     fail "Almagest accepted the required $field link field during $action"
-   fi
-   [[ $result == *"$rejected_field: unsupported for this profile"* ]] || fail "unexpected $field $action result"
- done
+ech_link="$(jq -r '."ech-native"' matrix-links.json)"
+vless_share preview "$matrix_share_node" "$(jq -r '."ech-control"' matrix-links.json)" >/dev/null
+vless_share preview "$matrix_share_node" "$ech_link" >/dev/null
+vless_share import "$matrix_share_node" "$ech_link" >/dev/null
+wait_node_label "$matrix_share_node" '127.0.0.1:20677'
+wait_socks_listener 20680
+ech_client_export="$(vless_share export "$matrix_share_node" | jq -r '.')"
+ech_listener_export="$(vless_share export "$matrix_ech_inbound" '' '' vless.test:20676 matrix | jq -r '.')"
+python3 - "$ech_link" "$ech_client_export" "$ech_listener_export" <<'PY'
+from sys import argv
+from urllib.parse import parse_qs, urlsplit
+
+original, client, listener = (urlsplit(uri) for uri in argv[1:])
+assert all(url.username == original.username for url in (client, listener))
+assert client.netloc == original.netloc and listener.hostname == "vless.test" and listener.port == 20676
+settings = parse_qs(original.query)
+for url in (client, listener):
+    fields = parse_qs(url.query)
+    assert all(fields[key] == settings[key] for key in ("ech", "sni", "security", "type"))
+PY
+python3 peer_matrix_probe.py ech-client
+cli secrets delete --key matrix-ech >/dev/null
+wait_node_label "$matrix_ech_inbound" 'ECH key secret unavailable'
+python3 peer_matrix_probe.py ech-key-removed
+for entry in 'ech-no-keys 20651' 'ech-wrong-inner 20678'; do
+ read -r field port <<< "$entry"
+ vless_share import "$matrix_share_node" "$(jq -r --arg field "$field" '.[$field]' matrix-links.json)" >/dev/null
+ wait_node_label "$matrix_share_node" "127.0.0.1:$port"
+ python3 peer_matrix_probe.py "$field"
+done
+cli secrets set --key matrix-ech --value "$(cat matrix-ech-keys)" >/dev/null
+cli secrets set-nodes --key matrix-ech --node 'Matrix native ECH inbound' >/dev/null
+wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
+python3 peer_matrix_probe.py ech-key-restored
+link="$(jq -r '.guna' matrix-links.json)"
+vless_share preview "$matrix_share_node" "$(jq -r '."guna-control"' matrix-links.json)" >/dev/null
+for action in preview import; do
+ if result="$(vless_share "$action" "$matrix_share_node" "$link" 2>&1)"; then
+   fail "Almagest accepted the required mode=guna link field during $action"
+ fi
+ [[ $result == *'mode: unsupported for this profile'* ]] || fail "unexpected guna $action result"
 done
 stop_matrix_peers
 log 'checking the Xray mKCP seed profile in both peer roles'

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/asciimoth/almagest/lib/storage"
@@ -202,6 +203,20 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 			p.encryption, err = peerEncryption(p.decryption, keys)
 			if err != nil {
 				return p, err
+			}
+		}
+		if p.echKeySecret != "" {
+			keys, err := p.echServerKeys(&n.Base)
+			if err != nil {
+				return p, err
+			}
+			p.echConfigList, err = echShareList(keys)
+			if err != nil {
+				return p, err
+			}
+			p.echKeySecret = ""
+			if !validECHInnerName(p.serverName) {
+				p.serverName, _, _ = net.SplitHostPort(o.Endpoint)
 			}
 		}
 		p.stream.Headers = ""         // Request headers apply only to clients.

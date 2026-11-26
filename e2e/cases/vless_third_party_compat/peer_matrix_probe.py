@@ -423,6 +423,8 @@ def check(kind, args):
                 pass
     elif kind == "tcp":
         tcp(args[0])
+    elif kind == "tcp-rejected":
+        tcp(args[0], rejected=True, timeout=10)
     elif kind == "reverse":
         reverse(*args)
     elif kind == "reverse-replace":

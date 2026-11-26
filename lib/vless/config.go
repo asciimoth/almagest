@@ -29,7 +29,7 @@ type account struct {
 
 type downloadOptions struct {
 	downloadSecurity, downloadServerName, downloadTLSConfig  string
-	downloadTLSFingerprint                                   string
+	downloadTLSFingerprint, downloadECHConfigList            string
 	downloadPublicKey, downloadShortID, downloadFingerprint  string
 	downloadCertPins, downloadVerifyNames, downloadVerifyKey string
 }
@@ -49,6 +49,7 @@ type config struct {
 	packetEncoding                                               string
 	address, uuidSecret, tlsConfig, serverName, alpn, shareLabel string
 	tlsFingerprint, certPins, verifyNames, realitySpiderX        string
+	echConfigList, echKeySecret                                  string
 	tlsEnabled                                                   bool
 	users                                                        []user
 }
@@ -112,6 +113,9 @@ func (c config) sameSecurity(next config) bool {
 		return false
 	}
 	if c.tlsEnabled && c.security != "reality" {
+		if c.echConfigList != next.echConfigList || c.echKeySecret != next.echKeySecret {
+			return false
+		}
 		pins, _ := decodeCertPins(c.certPins)
 		nextPins, _ := decodeCertPins(next.certPins)
 		if c.clientHello() != next.clientHello() || !maps.Equal(pins, nextPins) || c.verifyNames != next.verifyNames {
@@ -154,11 +158,14 @@ func (c config) downloadProfile() config {
 	}
 	c.verifyKey = c.downloadVerifyKey
 	c.tlsFingerprint, c.certPins, c.verifyNames = c.downloadTLSFingerprint, "", ""
+	if c.downloadECHConfigList != "" {
+		c.echConfigList = c.downloadECHConfigList
+	}
 	c.serverName, c.tlsConfig, c.publicKey, c.shortID, c.fingerprint = c.downloadServerName, c.downloadTLSConfig, c.downloadPublicKey, c.downloadShortID, c.downloadFingerprint
 	if c.fingerprint == "" {
 		c.fingerprint = "chrome120"
 	}
-	c.downloadSecurity, c.downloadAddress = "", ""
+	c.downloadSecurity, c.downloadAddress, c.downloadECHConfigList = "", "", ""
 	return c
 }
 
@@ -260,6 +267,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
 		{"downloadTLSConfig", &c.downloadTLSConfig},
 		{"downloadTLSFingerprint", &c.downloadTLSFingerprint},
+		{"downloadECHConfigList", &c.downloadECHConfigList},
 		{"downloadMldsa65Verify", &c.downloadVerifyKey},
 		{"mldsa65Verify", &c.verifyKey}, {"mldsa65SeedSecret", &c.seedSecret},
 		{"minClientVer", &c.minClientVer}, {"maxClientVer", &c.maxClientVer},
@@ -275,6 +283,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"uuidSecret", &c.uuidSecret},
 		{"tlsConfig", &c.tlsConfig},
 		{"tlsFingerprint", &c.tlsFingerprint}, {"certPins", &c.certPins}, {"verifyNames", &c.verifyNames},
+		{"echConfigList", &c.echConfigList}, {"echKeySecret", &c.echKeySecret},
 		{"realitySpiderX", &c.realitySpiderX},
 		{"serverName", &c.serverName},
 		{"alpn", &c.alpn},
@@ -579,6 +588,7 @@ func (c config) values() map[string]any {
 		v["downloadServerName"] = c.downloadServerName
 		v["downloadTLSConfig"] = c.downloadTLSConfig
 		v["downloadTLSFingerprint"] = c.downloadTLSFingerprint
+		v["downloadECHConfigList"] = c.downloadECHConfigList
 		v["downloadPublicKey"] = c.downloadPublicKey
 		v["downloadShortID"] = c.downloadShortID
 		v["downloadFingerprint"] = c.downloadFingerprint
@@ -611,6 +621,7 @@ func (c config) values() map[string]any {
 		v["fingerprint"] = c.fingerprint
 		v["tlsConfig"] = c.tlsConfig
 		v["tlsFingerprint"], v["certPins"], v["verifyNames"] = c.tlsFingerprint, c.certPins, c.verifyNames
+		v["echConfigList"] = c.echConfigList
 		v["realitySpiderX"] = c.realitySpiderX
 		v["uuidSecret"] = c.uuidSecret
 		return v
@@ -625,6 +636,7 @@ func (c config) values() map[string]any {
 	v["minClientVer"], v["maxClientVer"], v["maxTimeDiff"] = c.minClientVer, c.maxClientVer, c.maxTimeDiff
 	v["mldsa65SeedSecret"] = c.seedSecret
 	v["privateKeySecret"] = c.privateKeySecret
+	v["echKeySecret"] = c.echKeySecret
 	v["realityTarget"] = c.target
 	rows := make([]any, 0, len(c.users))
 	for _, u := range c.users {
@@ -656,12 +668,20 @@ func unscopedHost(host string) string {
 	return host
 }
 
+func (c config) tlsServerName() string {
+	if c.serverName != "" {
+		return c.serverName
+	}
+	host, _, _ := net.SplitHostPort(c.address)
+	return unscopedHost(host)
+}
+
 func (c config) validate() error {
 	if err := validateAddress(c.address, c.server); err != nil {
 		return err
 	}
 	if c.tlsEnabled && c.security != "reality" {
-		if c.server && c.serverName == "" {
+		if c.server && c.serverName == "" && c.echKeySecret == "" {
 			return errors.New("enter a fallback certificate name")
 		}
 		total := 0
@@ -763,6 +783,14 @@ func (c config) effectiveALPN() string {
 }
 
 func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
+	cfg, name, err := c.resolveTLSSettings(base)
+	if err == nil && cfg != nil && c.echConfigList != "" {
+		requireClientECH(cfg)
+	}
+	return cfg, name, err
+}
+
+func (c config) resolveTLSSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	if !c.tlsEnabled || c.security == "reality" {
 		return nil, "", nil
 	}
@@ -773,12 +801,21 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 			return nil, "", err
 		}
 		cfg, err := nodekit.LocalTLSServerConfig(ca, 0, c.serverName, protocols)
-		return cfg, "", err
+		if err != nil || c.echKeySecret == "" {
+			return cfg, "", err
+		}
+		keys, err := c.echServerKeys(base)
+		if err != nil {
+			return nil, "", err
+		}
+		cfg.MinVersion = tls.VersionTLS13
+		cfg.EncryptedClientHelloKeys = keys
+		cfg.VerifyConnection = requireECH
+		return cfg, "", nil
 	}
-	peer := c.serverName
-	if peer == "" {
-		peer, _, _ = net.SplitHostPort(c.address)
-		peer = unscopedHost(peer)
+	peer := c.tlsServerName()
+	if c.echConfigList != "" {
+		peer = strings.TrimSuffix(peer, ".")
 	}
 	result, err := nodekit.ResolveTLSClientConfigForServer(base, c.tlsConfig, peer)
 	if err != nil {
@@ -787,6 +824,8 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	cfg := result.Config
 	var requiresTLS13 string
 	switch {
+	case c.echConfigList != "":
+		requiresTLS13 = "ECH"
 	case c.stream.Network == "quic":
 		requiresTLS13 = "V2Ray QUIC"
 	case usesVision(c.flow) && c.encryption == "none":
@@ -805,6 +844,16 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	}
 	if len(protocols) > 0 {
 		cfg.NextProtos = protocols
+	}
+	if c.echConfigList != "" {
+		if cfg.InsecureSkipVerify {
+			return nil, result.EffectiveName, errors.New("ECH requires a TLS policy that verifies the peer certificate")
+		}
+		cfg.ServerName = peer
+		cfg.EncryptedClientHelloConfigList, err = decodeECHConfigList(c.echConfigList)
+		if err != nil {
+			return nil, result.EffectiveName, err
+		}
 	}
 	if c.clientHello().Client != "" && (len(cfg.Certificates) != 0 || cfg.GetClientCertificate != nil || len(cfg.EncryptedClientHelloConfigList) != 0 || len(cfg.CipherSuites) != 0 || len(cfg.CurvePreferences) != 0 || cfg.ClientSessionCache != nil) {
 		return nil, result.EffectiveName, errors.New("the TLS policy requires the native TLS client")

@@ -37,8 +37,11 @@ func decodeCertPins(text string) (map[[sha256.Size]byte]bool, error) {
 
 func (c config) downloadTLSSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	leg := c.downloadProfile()
-	cfg, effective, err := leg.tlsSettings(base)
-	if err != nil || cfg == nil || c.downloadSecurity != "tls" || c.downloadCertPins == "" && c.downloadVerifyNames == "" {
+	if c.downloadSecurity != "tls" || c.downloadCertPins == "" && c.downloadVerifyNames == "" {
+		return leg.tlsSettings(base)
+	}
+	cfg, effective, err := leg.resolveTLSSettings(base)
+	if err != nil {
 		return cfg, effective, err
 	}
 	pins, err := c.downloadPins()
@@ -48,11 +51,11 @@ func (c config) downloadTLSSettings(base *nodekit.Base) (*tls.Config, string, er
 	// Resolve each verification name against its own workspace trust policy.
 	// The TLS ClientHello still carries the download SNI.
 	policies := []*tls.Config{cfg.Clone()}
-	if c.downloadVerifyNames != "" {
+	if c.downloadVerifyNames != "" && leg.echConfigList == "" {
 		policies = nil
 		for name := range strings.SplitSeq(c.downloadVerifyNames, ",") {
 			leg.serverName = strings.TrimSpace(name)
-			policy, _, err := leg.tlsSettings(base)
+			policy, _, err := leg.resolveTLSSettings(base)
 			if err != nil {
 				return nil, effective, err
 			}
@@ -60,6 +63,9 @@ func (c config) downloadTLSSettings(base *nodekit.Base) (*tls.Config, string, er
 		}
 	}
 	peerCertificateVerification{policies: policies, pins: pins}.apply(cfg)
+	if leg.echConfigList != "" {
+		requireClientECH(cfg)
+	}
 	return cfg, effective, nil
 }
 

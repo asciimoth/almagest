@@ -229,7 +229,7 @@ func TestVlessShareAdminAPI(t *testing.T) {
 		name, uri, localEndpoint, message string
 	}{
 		{"invalid endpoint", link, "forwarder/path:443", "localEndpoint"},
-		{"required ECH", "vless://" + id + "@vpn.example:8443?security=tls&ech=required", "", "ech: unsupported for this profile"},
+		{"invalid ECH config list", "vless://" + id + "@vpn.example:8443?security=tls&ech=required", "", "ech: enter a base64 ECHConfigList"},
 		{"raw gRPC codec", "vless://" + id + "@vpn.example:8443?security=tls&type=grpc&serviceName=GraphTunnel&mode=guna", "", "mode: unsupported for this profile"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

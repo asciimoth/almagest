@@ -36,7 +36,7 @@ func parseTLSFingerprint(value string) (string, error) {
 }
 
 func (c config) clientHello() utls.ClientHelloID {
-	if c.server || !c.tlsEnabled || c.security != "" || c.stream.Network == "quic" || c.configuredStream().HTTP3 {
+	if c.server || !c.tlsEnabled || c.security != "" || c.echConfigList != "" || c.stream.Network == "quic" || c.configuredStream().HTTP3 {
 		return utls.ClientHelloID{}
 	}
 	name := strings.ToLower(c.tlsFingerprint)
@@ -67,7 +67,7 @@ func (c config) applyShareTLSIdentity(base *nodekit.Base, cfg *tls.Config) error
 		return err
 	}
 	verifyNames := []string{cfg.ServerName}
-	if c.verifyNames != "" {
+	if c.verifyNames != "" && c.echConfigList == "" {
 		verifyNames = strings.Split(c.verifyNames, ",")
 	}
 	verification := peerCertificateVerification{pins: pins, trustPins: len(pins) != 0 && c.tlsConfig == "", leafPinIdentity: c.verifyNames == ""}
@@ -78,7 +78,7 @@ func (c config) applyShareTLSIdentity(base *nodekit.Base, cfg *tls.Config) error
 			verification.policies = append(verification.policies, &tls.Config{ServerName: name, Time: cfg.Time, VerifyConnection: pinnedStore.VerifyPinnedPeer})
 			continue
 		}
-		if c.verifyNames == "" {
+		if c.verifyNames == "" || c.echConfigList != "" {
 			verification.policies = append(verification.policies, cfg.Clone())
 			continue
 		}
