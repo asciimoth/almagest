@@ -404,7 +404,7 @@ func closeWrite(c net.Conn) error {
 }
 
 type inbound struct {
-	portal     *streammux.ReversePortal
+	reverse    *reverseAccounts
 	fallbacks  fallbackTable
 	fallback   gonnect.Network
 	mux        streammux.Config
@@ -479,7 +479,9 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		conn = prefixConn{Conn: carrier, reader: io.MultiReader(bytes.NewReader(first), carrier)}
 		var known bool
 		if count >= 18 && first[0] == wire.Version {
-			_, known = s.users[accountKey(uuid.UUID(first[1:17]), s.vlessRoute)]
+			key := accountKey(uuid.UUID(first[1:17]), s.vlessRoute)
+			_, known = s.users[key]
+			known = known || s.reverse.lookup(key) != nil
 		}
 		if !known {
 			var state tls.ConnectionState
@@ -496,12 +498,32 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	identity := accountKey(req.UUID, s.vlessRoute)
 	user, ok := s.users[identity]
+	var reverse *reverseAccount
+	if !ok {
+		reverse = s.reverse.lookup(identity)
+		if reverse == nil {
+			return
+		}
+		user = reverse.account
+	}
 	flow := user.Flow
-	if !ok || flow != req.Flow {
+	if flow != req.Flow || handshake.Err() != nil {
 		return
 	}
-	if handshake.Err() != nil {
-		return
+	if reverse != nil {
+		var cancelSession context.CancelFunc
+		ctx, cancelSession = context.WithCancel(ctx)
+		defer cancelSession()
+		stopAccount := context.AfterFunc(reverse.ctx, func() {
+			// Cancel the relay even if neither direction is waiting on raw I/O.
+			cancelSession()
+			cancel()
+			_ = raw.Close()
+		})
+		defer stopAccount()
+		if reverse.ctx.Err() != nil {
+			return
+		}
 	}
 	if user.Reverse == roleBridge {
 		if req.Command != commandReverse {
@@ -515,11 +537,11 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			}
 		}
 		if finishHandshake() {
-			s.portal.Serve(ctx, payload)
+			reverse.portal.Serve(ctx, payload)
 		}
 		return
 	}
-	if user.Reverse == roleAccess && req.Command != vmess.CommandTCP {
+	if user.Reverse == roleAccess && (req.Command != vmess.CommandTCP || reverse.portal == nil) {
 		return
 	}
 	var route uint16
@@ -594,7 +616,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	var target net.Conn
 	if user.Reverse == roleAccess {
-		target, err = s.portal.Dial(handshake, req.Destination)
+		target, err = reverse.portal.Dial(handshake, req.Destination)
 	} else {
 		target, err = s.proxy.Dial(handshake, "tcp", req.Destination.String())
 	}

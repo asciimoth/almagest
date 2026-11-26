@@ -9,7 +9,7 @@ import struct
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
@@ -174,7 +174,8 @@ def reverse_relay(port, portal):
                     os.killpg(relay.pid, signal.SIGTERM)
 
 
-def reverse_stream(socks, target):
+@contextmanager
+def open_reverse_stream(socks, target):
     # Xray's gRPC client can back off for over 19 seconds after a failed dial.
     deadline = time.monotonic() + 30
     while True:
@@ -191,14 +192,39 @@ def reverse_stream(socks, target):
             with bridge:
                 bridge.settimeout(3)
                 assert read(bridge, len(TCP_UPLOAD)) == TCP_UPLOAD
-                bridge.sendall(TCP_REPLY)
-                assert read(access, len(TCP_REPLY)) == TCP_REPLY
-                for payload in (bytes(range(256)) * 128, TCP_UPLOAD[::-1]):
-                    access.sendall(payload)
-                    assert read(bridge, len(payload)) == payload
-                    bridge.sendall(payload[::-1])
-                    assert read(access, len(payload)) == payload[::-1]
+                yield access, bridge
                 return
+
+
+def reverse_exchange(access, bridge, payload, reply):
+    access.sendall(payload)
+    assert read(bridge, len(payload)) == payload
+    bridge.sendall(reply)
+    assert read(access, len(reply)) == reply
+
+
+def reverse_stream(socks, target):
+    with open_reverse_stream(socks, target) as (access, bridge):
+        bridge.sendall(TCP_REPLY)
+        assert read(access, len(TCP_REPLY)) == TCP_REPLY
+        for payload in (bytes(range(256)) * 128, TCP_UPLOAD[::-1]):
+            reverse_exchange(access, bridge, payload, payload[::-1])
+
+
+def reverse_isolation():
+    with ExitStack() as stack:
+        targets = [stack.enter_context(socket.create_server((LOOPBACK, port))) for port in (20708, 20709)]
+        for target in targets:
+            target.settimeout(2)
+        second = stack.enter_context(open_reverse_stream(20707, targets[1]))
+        with reverse_relay(20705, 20704):
+            first = stack.enter_context(open_reverse_stream(20706, targets[0]))
+            reverse_exchange(*first, TCP_UPLOAD, b"bridge-0")
+            reverse_exchange(*second, TCP_UPLOAD, b"bridge-1")
+        with suppress(ConnectionResetError):
+            assert first[0].recv(1) == b"", "disconnected bridge left its access stream open"
+        reverse_exchange(*second, TCP_UPLOAD, b"bridge-1 still connected")
+        reverse_stream(20707, targets[1])
 
 
 def reverse_replace(socks, relay, portal, port, tag=None, peer="xray-server"):
@@ -391,6 +417,8 @@ def check(kind, args):
         reverse(*args)
     elif kind == "reverse-replace":
         reverse_replace(*args)
+    elif kind == "reverse-isolation":
+        reverse_isolation()
     elif kind == "reverse-rejected":
         reverse_rejected(*args)
     elif kind in ("udp", "quic-udp"):

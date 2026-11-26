@@ -68,8 +68,9 @@ UUIDv5 mapping with the zero namespace. Case, spaces, and UTF-8 bytes must match
 exactly. Grant this node access to each secret. Unavailable, invalid, or
 duplicate IDs disable the affected rows. Duplicate checks use the mapped UUID: a
 custom ID and its mapped UUID cannot occupy separate rows. The listener stops
-when no valid users remain. Credential changes close current sessions before the
-new user table takes effect.
+when no valid users remain. Forward credential changes close current sessions
+before the new user table takes effect. Reverse credential changes close the
+affected reverse sessions.
 
 Enable **Xray UUID routing** (`vlessRoute`) to use the third UUID group as a
 route value. In this mode, the server authenticates the other 14 bytes and
@@ -320,12 +321,20 @@ graph.
 
 ## Reverse proxy
 
-Set **Reverse role** to `bridge` on one user row. Give this UUID to the client
-that hosts the service. Set the role to `access` on each row that can use the
-service. Give each access user its own UUID. An access user sends an ordinary
-VLESS TCP request to the service address through **listen**. The server routes
-that request over the registered bridge connection. If the bridge is offline,
-the request fails. Users with an empty role continue to use **proxy**.
+Set **Reverse role** to `bridge` on each row with a UUID for a client that hosts
+services. Set the role to `access` on each row that can use a bridge. Give each
+access user its own UUID.
+
+With multiple bridges, give each bridge a unique **Reverse tag** (`reverseTag`).
+Set the same tag on each access row for that bridge. With one bridge, an empty
+access tag selects that bridge. The tag is local to this server.
+
+An access user sends an ordinary VLESS TCP request to the service address
+through **listen**. The authenticated access UUID selects the bridge, so two
+bridges can serve the same address. Disconnecting a bridge, removing its row, or
+revoking its credential closes its active access streams. New requests to its
+tag fail until a bridge with that tag connects. Other bridges continue to serve
+their access users. Users with an empty role use **proxy**.
 
 Use raw TCP, empty flow, and decryption `none` for the reverse profile. Each
 carrier supports up to 64 TCP service streams. An Xray bridge can register with

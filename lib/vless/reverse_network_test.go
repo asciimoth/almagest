@@ -101,11 +101,12 @@ func TestReverseFirstDialAfterRegistration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		var portal streammux.ReversePortal
 		peer, server := net.Pipe()
 		defer peer.Close() //nolint:errcheck
 		id := uuid.Must(uuid.NewV4())
-		s := inbound{portal: &portal, users: map[uuid.UUID]account{id: {Reverse: roleBridge}}}
+		reverse := &reverseAccounts{ctx: ctx}
+		reverse.replace(map[uuid.UUID]account{id: {Reverse: roleBridge}})
+		s := inbound{reverse: reverse}
 		go s.serve(ctx, server, handshakeTimeout)
 		header := append([]byte{wire.Version}, id[:]...)
 		if _, err := peer.Write(append(header, 0, commandReverse)); err != nil {
@@ -119,7 +120,7 @@ func TestReverseFirstDialAfterRegistration(t *testing.T) {
 		// before the bridge has consumed the portal's control frame.
 		opened := make(chan error, 1)
 		go func() {
-			stream, err := portal.Dial(ctx, M.ParseSocksaddr("service.test:80"))
+			stream, err := reverse.lookup(id).portal.Dial(ctx, M.ParseSocksaddr("service.test:80"))
 			opened <- err
 			if stream != nil {
 				_ = stream.Close()
@@ -145,8 +146,10 @@ func TestReverseAccessShutdown(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				a, b := net.Pipe()
-				var portal streammux.ReversePortal
-				go portal.Serve(ctx, a)
+				bridgeID, accessID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+				reverse := &reverseAccounts{ctx: ctx}
+				reverse.replace(map[uuid.UUID]account{bridgeID: {Reverse: roleBridge}, accessID: {Reverse: roleAccess}})
+				go reverse.lookup(bridgeID).portal.Serve(ctx, a)
 				target, service := net.Pipe()
 				defer service.Close() //nolint:errcheck
 				go streammux.ServeReverseBridge(ctx, b, func(context.Context, string, string) (net.Conn, error) {
@@ -154,8 +157,7 @@ func TestReverseAccessShutdown(t *testing.T) {
 				}, nil)
 				synctest.Wait() // Wait for the portal to register the carrier.
 
-				id := uuid.Must(uuid.NewV4())
-				s := inbound{tls: serverTLS, portal: &portal, users: map[uuid.UUID]account{id: {Reverse: roleAccess}}}
+				s := inbound{tls: serverTLS, reverse: reverse}
 				raw, server := net.Pipe()
 				client := tls.Client(raw, clientTLS)
 				defer raw.Close() //nolint:errcheck
@@ -164,7 +166,7 @@ func TestReverseAccessShutdown(t *testing.T) {
 					defer close(done)
 					s.serve(ctx, server, handshakeTimeout)
 				}()
-				req := wire.Request{UUID: id, Command: vmess.CommandTCP, Destination: M.ParseSocksaddr("service.test:80")}
+				req := wire.Request{UUID: accessID, Command: vmess.CommandTCP, Destination: M.ParseSocksaddr("service.test:80")}
 				if err := wire.WriteRequest(client, req, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -199,6 +201,74 @@ func TestReverseAccessShutdown(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestReverseAccessRevokedDuringUpload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		bridgeID, accessID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+		bridge := account{Reverse: roleBridge}
+		reverse := &reverseAccounts{ctx: ctx}
+		reverse.replace(map[uuid.UUID]account{bridgeID: bridge, accessID: {Reverse: roleAccess}})
+		carrier, peer := net.Pipe()
+		defer peer.Close() //nolint:errcheck
+		go reverse.lookup(bridgeID).portal.Serve(ctx, carrier)
+		readFrameStatus := func() byte {
+			t.Helper()
+			var header [6]byte
+			if _, err := io.ReadFull(peer, header[:]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.CopyN(io.Discard, peer, int64(binary.BigEndian.Uint16(header[:2]))-4); err != nil {
+				t.Fatal(err)
+			}
+			if header[5]&vmess.OptionData != 0 {
+				var size [2]byte
+				if _, err := io.ReadFull(peer, size[:]); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.CopyN(io.Discard, peer, int64(binary.BigEndian.Uint16(size[:]))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return header[4]
+		}
+		if readFrameStatus() != vmess.StatusNew || readFrameStatus() != vmess.StatusKeep {
+			t.Fatal("expected reverse control stream")
+		}
+
+		client, raw := net.Pipe()
+		defer client.Close() //nolint:errcheck
+		s := inbound{reverse: reverse}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.serve(ctx, raw, handshakeTimeout)
+		}()
+		req := wire.Request{UUID: accessID, Command: vmess.CommandTCP, Destination: M.ParseSocksaddr("service.test:80")}
+		if err := wire.WriteRequest(client, req, nil); err != nil {
+			t.Fatal(err)
+		}
+		if readFrameStatus() != vmess.StatusNew {
+			t.Fatal("expected an access stream")
+		}
+		if err := wire.ReadResponse(client); err != nil {
+			t.Fatal(err)
+		}
+
+		// Block the relay on the carrier with more data waiting on the access connection.
+		go func() { _, _ = client.Write(make([]byte, 128*1024)) }()
+		synctest.Wait()
+		reverse.replace(map[uuid.UUID]account{bridgeID: bridge})
+		synctest.Wait()
+		if readFrameStatus() != vmess.StatusKeep {
+			t.Fatal("expected the frame that was already in progress")
+		}
+		if got := readFrameStatus(); got != vmess.StatusEnd {
+			t.Fatalf("expected the revoked stream to end, got frame status %d", got)
+		}
+		<-done
+	})
 }
 
 func TestReverseListenerBindings(t *testing.T) {

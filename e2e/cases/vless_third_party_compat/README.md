@@ -588,11 +588,12 @@ fixture keys. It uses Vision, native VLESS Encryption, a `0rtt` client, and
   a padded request with an unknown protocol ID.
 - V2Fly to Almagest and Almagest to sing-box pass the same packetaddr probe.
 - Two Almagest RAW bridges register on one Xray portal with distinct UUIDs. The
-  same destination returns each bridge's own response. The existing reverse
-  fixture covers one Xray bridge on an Almagest portal with a separate access
-  UUID. The Almagest portal rejects two bridge rows. Supporting multiple bridge
-  users would require a per-identity portal and access routing to the selected
-  bridge.
+  same destination returns each bridge's own response. The same two Xray bridge
+  identities register on one Almagest portal at port 20704. Separate access
+  UUIDs request `127.0.0.1:20644` and receive replies from their assigned
+  bridges. The probe drops the first bridge's carrier while both streams are
+  active. It checks that the first stream closes and that both an active and a
+  new stream through the second bridge still receive replies.
 - Almagest replaces the Xray bridge and then the portal over TLS WebSocket, TLS
   gRPC, TLS HTTP/2 XHTTP stream-one, RAW + REALITY, and RAW with VLESS
   Encryption and Vision. Each probe checks the first reply, transfers multiple

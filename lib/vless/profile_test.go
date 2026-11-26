@@ -107,7 +107,9 @@ func TestReverseRoleValidation(t *testing.T) {
 	}{
 		{"unknown role", []map[string]any{{"id": "one", "reverseRole": "unknown"}}},
 		{"non-string role", []map[string]any{{"id": "one", "reverseRole": true}}},
-		{"two bridges", []map[string]any{{"id": "one", "reverseRole": "bridge"}, {"id": "two", "reverseRole": "bridge"}}},
+		{"untagged bridges", []map[string]any{{"id": "one", "reverseRole": "bridge"}, {"id": "two", "reverseRole": "bridge"}}},
+		{"non-string tag", []map[string]any{{"id": "one", "reverseRole": "bridge", "reverseTag": true}}},
+		{"tag on forward user", []map[string]any{{"id": "one", "reverseTag": "west"}}},
 		{"access with flow", []map[string]any{{"id": "one", "reverseRole": "access", "flow": visionFlow}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1012,18 +1014,43 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 			{"id": "first", "uuidSecret": "first-key", "reverseRole": roleBridge},
 			{"id": "second", "uuidSecret": "second-key", "reverseRole": roleAccess},
 		}
-		cfg, err := readConfig(configer.NewMemory(map[string]any{"users": users}), true)
+		values := map[string]any{"users": users}
+		cfg, err := readConfig(configer.NewMemory(values), true)
 		if err != nil {
 			t.Fatalf("one bridge and one access user: %v", err)
 		}
 		users[1]["reverseRole"] = roleBridge
-		values := map[string]any{"users": users}
-		const message = "select one reverse bridge per server"
-		if _, err := cfg.withValues(menuValues(t, values), false); err == nil || !strings.Contains(err.Error(), message) {
-			t.Fatalf("editing profile: got %v, want %q", err, message)
-		}
-		if _, err := readConfig(configer.NewMemory(values), true); err == nil || !strings.Contains(err.Error(), message) {
-			t.Fatalf("restoring profile: got %v, want %q", err, message)
+		users = append(users, map[string]any{"id": "access", "uuidSecret": "access-key", "reverseRole": roleAccess})
+		values["users"] = users
+		for _, tc := range []struct {
+			first, second, access, message string
+		}{
+			{"", "", "", "reverse bridge tags must be unique"},
+			{"west", "west", "west", "reverse bridge tags must be unique"},
+			{"west", "", "west", "each bridge needs a reverse tag"},
+			{"west", "east", "", "each access user needs a reverse tag"},
+			{"west", "east", "north", ""},
+			{"west", "east", "east", ""},
+		} {
+			users[0]["reverseTag"], users[1]["reverseTag"], users[2]["reverseTag"] = tc.first, tc.second, tc.access
+			edited, editErr := cfg.withValues(menuValues(t, values), false)
+			restored, restoreErr := readConfig(configer.NewMemory(values), true)
+			if tc.message == "" {
+				if editErr != nil || restoreErr != nil || !edited.sameRuntime(restored) {
+					t.Fatalf("valid multiple-bridge routes: edit %v, restore %v", editErr, restoreErr)
+				}
+				saved, err := readConfig(configer.NewMemory(edited.values()), true)
+				if err != nil || !saved.sameRuntime(edited) {
+					t.Fatalf("saved reverse tags changed on reload: %v", err)
+				}
+				continue
+			}
+			if editErr == nil || !strings.Contains(editErr.Error(), tc.message) {
+				t.Errorf("editing profile: got %v, want %q", editErr, tc.message)
+			}
+			if restoreErr == nil || !strings.Contains(restoreErr.Error(), tc.message) {
+				t.Errorf("restoring profile: got %v, want %q", restoreErr, tc.message)
+			}
 		}
 	})
 }

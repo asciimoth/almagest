@@ -42,7 +42,7 @@ func (c config) validateReverse() error {
 			return err
 		}
 	}
-	bridges := 0
+	bridges := make(map[string]bool)
 	for _, u := range c.users {
 		if u.Reverse != "" {
 			reverse = true
@@ -50,12 +50,24 @@ func (c config) validateReverse() error {
 				return err
 			}
 			if u.Reverse == roleBridge {
-				bridges++
+				if bridges[u.ReverseTag] {
+					return errors.New("reverse bridge tags must be unique")
+				}
+				bridges[u.ReverseTag] = true
 			}
+		} else if u.ReverseTag != "" {
+			return errors.New("a reverse tag requires a bridge or access role")
 		}
 	}
-	if bridges > 1 {
-		return errors.New("select one reverse bridge per server")
+	if len(bridges) > 1 && bridges[""] {
+		return errors.New("each bridge needs a reverse tag when there are multiple bridges")
+	}
+	if len(bridges) > 1 {
+		for _, u := range c.users {
+			if u.Reverse == roleAccess && u.ReverseTag == "" {
+				return errors.New("each access user needs a reverse tag when there are multiple bridges")
+			}
+		}
 	}
 	if !reverse {
 		return nil

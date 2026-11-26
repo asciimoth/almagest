@@ -321,6 +321,29 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
                 xray_server.socks(port + 4 + slot, f"portal-{name}-{slot}-graph")
                 probe("almagest", "reverse", f"Almagest bridge user {slot}", port + 4 + slot, slot)
 
+    multi_portal = "Matrix two-bridge portal"
+    allowed.append(multi_portal)
+    multi_access = {}
+    users = []
+    for slot, (bridge_id, bridge_secret, carrier_port) in enumerate(
+        ((identity, "peer", 20705), (bridge_b, "matrix-bridge", 20704))
+    ):
+        route = f"site-{slot}"
+        bridge = f"multi-bridge-{slot}"
+        access = f"multi-access-{slot}"
+        access_id = str(uuid4())
+        for role, secret in (("bridge", bridge_secret), ("access", access)):
+            users.append({"id": f"{role}-{slot}", "uuidSecret": secret, "reverseRole": role, "reverseTag": route})
+        multi_access[access] = {"Value": access_id, "Nodes": [multi_portal]}
+        xray_out(xray_client, bridge, carrier_port, bridge_id, reverse=bridge)
+        xray_client.outbound(bridge + "-target", "freedom", settings=local_freedom(f"{LOOPBACK}:{20708 + slot}"))
+        xray_client.route(bridge, bridge + "-target")
+        xray_out(xray_client, access, 20704, access_id)
+        xray_client.socks(20706 + slot, access)
+    node(multi_portal, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+         address=f"{LOOPBACK}:20704", tlsEnabled=False, users=users)
+    probe("almagest", "reverse-isolation", "Two Xray bridge identities on one Almagest portal")
+
     reverse_access = str(uuid4())
     reverse_portals = []
     reverse_target = 20790
@@ -454,7 +477,8 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     for peer in (xray_server, xray_client, reverse_reference, xhttp_server, xhttp_client, sing_server, sing_client, v2fly):
         peer.write()
     Path("matrix-checks.json").write_text(json.dumps(checks))
-    return {"matrix-bridge": {"Value": bridge_b, "Nodes": [graph_bridge_b]},
+    return {**multi_access,
+            "matrix-bridge": {"Value": bridge_b, "Nodes": [graph_bridge_b, multi_portal]},
             "matrix-reverse-access": {"Value": reverse_access, "Nodes": reverse_portals},
             "matrix-reality": {"Value": graph_private, "Nodes": [graph_reality, mux_reality_inbound,
                                                                "Matrix reverse portal reality"]}}

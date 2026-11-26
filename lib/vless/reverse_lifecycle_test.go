@@ -3,6 +3,7 @@ package vless_test
 import (
 	"io"
 	"net"
+	"strconv"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/asciimoth/almagest/lib/testkit/e2etest"
 	"github.com/asciimoth/almagest/lib/vless"
 	"github.com/asciimoth/formular"
+	"github.com/asciimoth/pasta/pasta"
 	"github.com/gofrs/uuid/v5"
 	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
@@ -171,4 +173,140 @@ func TestReversePortOnLegacyPaste(t *testing.T) {
 	if saved["reverseEnabled"] != true || saved["reverseTarget"] != nil {
 		t.Fatal("legacy bridge settings did not migrate")
 	}
+}
+
+func TestReverseBridgeRevocation(t *testing.T) {
+	e := e2etest.NewNodeE2E(t)
+	const service = "service.test:8080"
+	const address = "127.0.0.1:18909"
+	server := e.AddNode(vless.NodeTypeVlessServer, "portal")
+	transport := e.AddNode("almagest/OutNetwork", "transport")
+	isolated := e.AddNode("almagest/MockNetwork", "isolated")
+	link := func(source uint64, output string, dest uint64, input string) {
+		e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", output, dest, "right", input)
+	}
+	var rows []formular.ArrayElementValue
+	var accessIDs [2]string
+	var bridges [2]uint64
+	var revokedID string
+	for slot := range bridges {
+		tag := strconv.Itoa(slot)
+		name, access := "bridge-"+tag, "access-"+tag
+		bridgeID := uuid.Must(uuid.NewV4()).String()
+		if slot == 0 {
+			revokedID = bridgeID
+		}
+		accessIDs[slot] = uuid.Must(uuid.NewV4()).String()
+		e.Secrets.SetSecret(name, storage.Secret{Value: bridgeID}, "portal", name)
+		e.Secrets.SetSecret(access, storage.Secret{Value: accessIDs[slot]}, "portal")
+		rows = append(rows,
+			formular.ArrayElementValue{ID: name, Template: "user", Values: map[string]any{"uuidSecret": name, "reverseRole": "bridge", "reverseTag": tag}},
+			formular.ArrayElementValue{ID: access, Template: "user", Values: map[string]any{"uuidSecret": access, "reverseRole": "access", "reverseTag": tag}},
+		)
+		port := 18910 + slot
+		listener, err := e.DebugSystem.LocalNet().Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer conn.Close() //nolint:errcheck
+					var request [1]byte
+					for {
+						if _, err := io.ReadFull(conn, request[:]); err != nil {
+							return
+						}
+						if _, err := conn.Write([]byte(tag)); err != nil {
+							return
+						}
+					}
+				}()
+			}
+		}()
+		bridges[slot] = e.AddNode(vless.NodeTypeVlessClient, name)
+		mapping := e.AddNode("almagest/PortMapping", "mapping-"+tag)
+		applyConfig(e, bridges[slot], map[string]any{"uuidSecret": name, "reverseEnabled": true, "address": address, "tlsEnabled": false})
+		applyConfig(e, mapping, map[string]any{"listenHost": "service.test", "listenPort": 8080, "targetPort": port})
+		link(bridges[slot], "Reverse", mapping, "Network")
+		e.WaitNodeLabel(mapping, "tcp "+service)
+	}
+	applyConfig(e, server, map[string]any{"users": rows, "address": address, "tlsEnabled": false})
+	link(transport, "Network", server, "listen")
+	link(isolated, "Network", server, "proxy")
+	e.WaitNodeLabel(server, address)
+	for _, bridge := range bridges {
+		link(transport, "Network", bridge, "out")
+		e.WaitNodeLabel(bridge, "reverse bridge connected")
+	}
+	dial := func(slot int) net.Conn {
+		t.Helper()
+		raw, err := e.DebugSystem.OutNetwork.Dial(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		client, err := wire.NewClient(accessIDs[slot], "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := client.DialEarlyConn(raw, M.ParseSocksaddr(service))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	exchange := func(conn net.Conn, want string) {
+		t.Helper()
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		if _, err := conn.Write([]byte("?")); err != nil {
+			t.Fatal(err)
+		}
+		var reply [1]byte
+		if _, err := io.ReadFull(conn, reply[:]); err != nil || string(reply[:]) != want {
+			t.Fatalf("reply %q, want %q, error %v", reply, want, err)
+		}
+	}
+	first, second := dial(0), dial(1)
+	exchange(first, "0")
+	exchange(second, "1")
+	setBridgeOwners := func(owners ...string) {
+		t.Helper()
+		e.Secrets.SetSecret("bridge-0", storage.Secret{Value: revokedID}, owners...)
+		if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "bridge-0", SecretNameNew: "bridge-0"}}}) {
+			t.Fatal("secret update was not delivered")
+		}
+	}
+	setBridgeOwners("bridge-0")
+	requireClosedConnection(t, first)
+	unavailable := dial(0)
+	_, _ = unavailable.Write([]byte("?"))
+	requireClosedConnection(t, unavailable)
+	exchange(second, "1")
+
+	e.WaitNodeLabel(bridges[0], "connecting reverse bridge")
+	setBridgeOwners("portal", "bridge-0")
+	e.WaitNodeLabel(bridges[0], "reverse bridge connected")
+	first = dial(0)
+	exchange(first, "0")
+	exchange(second, "1")
+
+	// Remove the bridge row while its access row still names the same tag.
+	rows = rows[1:]
+	applyConfig(e, server, map[string]any{"users": rows})
+	requireClosedConnection(t, first)
+	unavailable = dial(0)
+	_, _ = unavailable.Write([]byte("?"))
+	requireClosedConnection(t, unavailable)
+	exchange(second, "1")
+
+	rows[0].Values["reverseTag"] = "1"
+	applyConfig(e, server, map[string]any{"users": rows})
+	exchange(dial(0), "1")
+	exchange(second, "1")
 }

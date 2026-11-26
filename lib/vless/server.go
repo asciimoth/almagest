@@ -11,7 +11,6 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
-	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
 	"github.com/asciimoth/pasta/pasta"
@@ -30,7 +29,8 @@ type serverNode struct {
 	worker                                                       *nodekit.RestartableWorker
 	activeReality                                                *realityProfile
 	activeDecryptionKey                                          string
-	activeUsers                                                  map[uuid.UUID]account
+	activeForwardUsers                                           map[uuid.UUID]account
+	activeReverse                                                *reverseAccounts
 	stopping                                                     *nodekit.RestartableWorker
 	generation                                                   uint64
 	boundLabel                                                   string
@@ -106,7 +106,9 @@ func (n *serverNode) OnStop() {
 	if n.worker != nil {
 		n.worker.Stop()
 		n.worker = nil
-		n.activeUsers = nil
+		n.activeForwardUsers = nil
+		n.activeReverse.replace(nil)
+		n.activeReverse = nil
 		n.activeReality = nil
 		n.activeDecryptionKey = ""
 	}
@@ -266,7 +268,11 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 
 func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 	if msg, ok := m.Payload.(credentialSaved); ok {
-		n.finishSave(msg, n.restart)
+		n.finishSave(msg, func() {
+			if !n.updateUsers() {
+				n.restart()
+			}
+		})
 		return nil
 	}
 	if req, ok := m.Payload.(*shareRequest); ok {
@@ -310,21 +316,42 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		if !n.changed(msg) {
 			return nil
 		}
-		if _, ok := msg.(storage.SecretValueChanged); ok && n.worker != nil {
-			users, issues := n.config.credentials(&n.Base)
-			key := ""
-			if n.config.decryption != "none" {
-				key, _ = nodeSecret(&n.Base, n.config.decryptionSecret)
-			}
-			if maps.Equal(users, n.activeUsers) && n.sameRealityKey() && key == n.activeDecryptionKey {
-				n.issues = issues
-				n.sendConfig()
-				return nil
-			}
+		if _, ok := msg.(storage.SecretValueChanged); ok && n.updateUsers() {
+			n.sendConfig()
+			return nil
 		}
 		n.restart()
 	}
 	return nil
+}
+
+func forwardAccounts(users map[uuid.UUID]account) map[uuid.UUID]account {
+	forward := make(map[uuid.UUID]account)
+	for id, user := range users {
+		if user.Reverse == "" {
+			forward[id] = user
+		}
+	}
+	return forward
+}
+
+// Reverse-only changes can take effect without closing the listener or other
+// routes. Forward sessions keep their existing worker-level lifecycle.
+func (n *serverNode) updateUsers() bool {
+	if n.worker == nil {
+		return false
+	}
+	users, issues := n.config.credentials(&n.Base)
+	key := ""
+	if n.config.decryption != "none" {
+		key, _ = nodeSecret(&n.Base, n.config.decryptionSecret)
+	}
+	if len(users) == 0 || !maps.Equal(forwardAccounts(users), n.activeForwardUsers) || !n.sameRealityKey() || key != n.activeDecryptionKey {
+		return false
+	}
+	n.activeReverse.replace(users)
+	n.issues = issues
+	return true
 }
 
 func (n *serverNode) sameRealityKey() bool {
@@ -337,9 +364,12 @@ func (n *serverNode) sameRealityKey() bool {
 
 func (n *serverNode) OnFormularMsg(m any) error {
 	var reviewErr error
+	previous := n.config
 	err := n.form(m, func() {
 		reviewErr = n.reviewRoutePorts(false)
-		n.restart()
+		if !previous.sameRuntimeExceptUsers(n.config) || !n.updateUsers() {
+			n.restart()
+		}
 	})
 	if reviewErr != nil {
 		n.formError = reviewErr.Error()
@@ -365,7 +395,9 @@ func (n *serverNode) restart() {
 	n.runtimeError = ""
 	if old := n.worker; old != nil {
 		n.worker = nil
-		n.activeUsers = nil
+		n.activeForwardUsers = nil
+		n.activeReverse.replace(nil)
+		n.activeReverse = nil
 		n.activeReality = nil
 		n.activeDecryptionKey = ""
 		n.stopping = old
@@ -417,10 +449,13 @@ func (n *serverNode) start() {
 		n.runtimeError = err.Error()
 		return
 	}
+	reverse := &reverseAccounts{ctx: ctx}
+	reverse.replace(users)
+	forward := forwardAccounts(users)
 	service := inbound{
-		portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork,
+		reverse: reverse, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork,
 		mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.runtimeStream(),
-		decryption: dec, reality: reality, tls: cfg, users: users, udpEnabled: n.config.udpEnabled,
+		decryption: dec, reality: reality, tls: cfg, users: forward, udpEnabled: n.config.udpEnabled,
 		proxy: n.proxyNetwork, vlessRoute: n.config.vlessRoute, routes: n.routeNetworks(),
 	}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
@@ -453,6 +488,7 @@ func (n *serverNode) start() {
 		}
 	})
 	if err != nil {
+		reverse.replace(nil)
 		if dec != nil {
 			_ = dec.Close()
 		}
@@ -460,7 +496,8 @@ func (n *serverNode) start() {
 		return
 	}
 	n.worker = worker
-	n.activeUsers = users
+	n.activeForwardUsers = forward
+	n.activeReverse = reverse
 	n.activeDecryptionKey = key
 	n.activeReality = reality
 }

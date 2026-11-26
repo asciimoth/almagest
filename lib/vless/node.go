@@ -298,17 +298,22 @@ func (n *settings) block() formular.Block {
 		items = append(items, formular.PlainLabel("configError", msg))
 	}
 	if c.server {
+		tag := formular.TextField("reverseTag", "Reverse tag", "")
+		tag.Help = "Give each bridge a unique tag. Set the same tag on its access users. With one bridge, an empty access tag selects that bridge."
 		t := formular.ArrayTemplate{Name: "user", Label: "User", Items: []formular.Item{
 			formular.TextField("name", "Display name", ""),
 			nodekit.ConfigSecretNameField("uuidSecret", "UUID secret", "", false, ""),
 			formular.TextField("flow", "VLESS flow", "", formular.AllowedValues("", visionFlow)),
 			formular.TextField("reverseRole", "Reverse role", "", formular.AllowedValues("", roleBridge, roleAccess)),
+			tag,
 			formular.Button("generateUUID", "Generate UUID"),
 			formular.Button("exportShare", "Export share link"),
 		}}
 		f := &formular.Field{Kind: formular.FieldArray, Templates: []formular.ArrayTemplate{t}}
 		for _, u := range c.users {
-			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{"name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow, "reverseRole": u.Reverse})
+			row := formular.InstantiateArrayTemplate(t, u.ID, map[string]any{
+				"name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow, "reverseRole": u.Reverse, "reverseTag": u.ReverseTag,
+			})
 			if reason := n.issues[u.ID]; reason != "" {
 				row.Items[1].Status = formular.StatusError
 				row.Items[1].StatusText = reason

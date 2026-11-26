@@ -21,10 +21,10 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
-type user struct{ ID, Name, Secret, Flow, Reverse string }
+type user struct{ ID, Name, Secret, Flow, Reverse, ReverseTag string }
 
 type account struct {
-	Flow, Reverse string
+	Flow, Reverse, ReverseTag string
 }
 
 type downloadOptions struct {
@@ -55,6 +55,10 @@ type config struct {
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
+	return c.sameRuntimeExceptUsers(next) && maps.Equal(c.userSelectors(), next.userSelectors())
+}
+
+func (c config) sameRuntimeExceptUsers(next config) bool {
 	if c.reverseEnabled != next.reverseEnabled || c.vlessRoute != next.vlessRoute ||
 		(c.vlessRoute && !slices.Equal(c.routes, next.routes)) {
 		return false
@@ -82,7 +86,7 @@ func (c config) sameRuntime(next config) bool {
 	if c.address != next.address || c.uuidSecret != next.uuidSecret || c.runtimeFlow() != next.runtimeFlow() {
 		return false
 	}
-	return c.sameSecurity(next) && maps.Equal(c.userSelectors(), next.userSelectors())
+	return c.sameSecurity(next)
 }
 
 func (c config) sameSecurity(next config) bool {
@@ -206,11 +210,11 @@ func (c config) runtimeFlow() string {
 	return c.flow
 }
 
-func (c config) userSelectors() map[[3]string]int {
-	selectors := make(map[[3]string]int, len(c.users))
+func (c config) userSelectors() map[[4]string]int {
+	selectors := make(map[[4]string]int, len(c.users))
 	for _, u := range c.users {
 		if u.Secret != "" {
-			selectors[[3]string{u.Secret, u.Flow, u.Reverse}]++
+			selectors[[4]string{u.Secret, u.Flow, u.Reverse, u.ReverseTag}]++
 		}
 	}
 	return selectors
@@ -536,7 +540,11 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 		if _, exists := row.Values["reverseRole"]; exists && (!ok || role != "" && role != roleBridge && role != roleAccess) {
 			return nil, errors.New("invalid reverse role")
 		}
-		users = append(users, user{row.ID, strings.TrimSpace(name), strings.TrimSpace(secret), flow, role})
+		tag, ok := row.Values["reverseTag"].(string)
+		if _, exists := row.Values["reverseTag"]; exists && !ok {
+			return nil, errors.New("invalid reverse tag")
+		}
+		users = append(users, user{row.ID, strings.TrimSpace(name), strings.TrimSpace(secret), flow, role, strings.TrimSpace(tag)})
 	}
 	return users, nil
 }
@@ -620,7 +628,11 @@ func (c config) values() map[string]any {
 	v["realityTarget"] = c.target
 	rows := make([]any, 0, len(c.users))
 	for _, u := range c.users {
-		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow, "reverseRole": u.Reverse})
+		row := map[string]any{"id": u.ID, "name": u.Name, "uuidSecret": u.Secret, "flow": u.Flow, "reverseRole": u.Reverse}
+		if u.ReverseTag != "" {
+			row["reverseTag"] = u.ReverseTag
+		}
+		rows = append(rows, row)
 	}
 	v["users"] = rows
 	v["fallbacks"] = fallbackValues(c.fallbacks)
@@ -697,7 +709,7 @@ func normalizeUserID(value string) (uuid.UUID, error) {
 	return uuid.Nil, errors.New("enter a canonical UUID or a custom ID of 1 to 30 UTF-8 bytes")
 }
 
-// Each worker owns an immutable table. Disable all rows that match the same key.
+// Disable all rows that match the same key.
 func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[string]string) {
 	ids := map[uuid.UUID]account{}
 	issues := map[string]string{}
@@ -705,6 +717,14 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[stri
 	duplicate := "duplicate UUID"
 	if c.vlessRoute {
 		duplicate = "duplicate UUID when ignoring the VLESS route bytes"
+	}
+	// Resolve the default from configured rows, including rows with revoked secrets.
+	defaultTag := ""
+	for _, u := range c.users {
+		if u.Reverse == roleBridge {
+			defaultTag = u.ReverseTag
+			break
+		}
 	}
 	for _, u := range c.users {
 		if u.Secret == "" {
@@ -723,7 +743,11 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[stri
 			continue
 		}
 		owner[id] = u.ID
-		ids[id] = account{u.Flow, u.Reverse}
+		tag := u.ReverseTag
+		if u.Reverse == roleAccess && tag == "" {
+			tag = defaultTag
+		}
+		ids[id] = account{u.Flow, u.Reverse, tag}
 	}
 	return ids, issues
 }

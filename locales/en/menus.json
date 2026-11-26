@@ -2141,6 +2141,10 @@
                     "label": "Reverse role",
                     "help": "Select bridge to register the connection or access to dial through it. Leave empty to use the proxy Network."
                   },
+                  "reverseTag": {
+                    "label": "Reverse tag",
+                    "help": "Give each bridge a unique tag. Set the same tag on its access users. With one bridge, an empty access tag selects that bridge."
+                  },
                   "generateUUID": {
                     "label": "Generate UUID"
                   },
