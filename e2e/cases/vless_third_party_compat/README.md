@@ -199,13 +199,28 @@ The `Server XUDP recovery` fixture uses Xray 26.11.9 as a client with SOCKS5 UDP
 ingress, empty VLESS flow, and cone UDP enabled. The Almagest server uses raw
 TCP with UDP enabled. `xudp_recovery.py` replaces the carrier, checks the same
 nonzero global ID in both requests, and verifies the source port and delivery of
-a delayed reply. The server retains a detached association for one minute within
-the same authenticated UUID and listener route. A second carrier that uses an
-active ID receives an XUDP error. Each listener allows up to 256 recoverable
-associations. Go tests cover expiration, simultaneous reuse, isolation by UUID
-and route, and cleanup when the route stops.
+a delayed reply. The probe allows one repeat of the last reply because a carrier
+can close before the server gets the result of that write. The server retains a
+detached association for one minute within the same authenticated UUID and
+listener route. A second carrier that uses an active ID receives an XUDP error.
+Each listener allows up to 256 recoverable associations. Go tests cover
+expiration, simultaneous reuse, isolation by UUID and route, and cleanup when
+the route stops.
 
 The isolated compatibility case and the Go race tests passed on 2026-11-25.
+
+The `Client XUDP recovery` fixture uses Almagest as the client and Xray 26.11.9
+as the server over raw TCP. The probe holds a reply, cuts the carrier, and sends
+the next datagram on the original SOCKS5 UDP association. It verifies that the
+replacement request carries the same global ID, the target sees the same source
+port, and the original association receives the delayed reply. A second
+association uses a distinct ID and keeps exchanging traffic when the first
+carrier fails. Go tests verify that closing a socket cancels a pending
+replacement dial and that a client route or credential change closes its
+existing sockets. Once an association has sent a datagram, a partial write
+timeout discards its carrier. The next datagram uses the original association
+ID. On close, the client can tell an Almagest server to free its UDP socket
+immediately.
 
 A SOCKS5 UDP association on the Almagest client sends to two sockets through the
 Xray server. Both sockets receive their datagrams before either replies. The

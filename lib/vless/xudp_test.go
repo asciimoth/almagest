@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -20,6 +22,202 @@ import (
 )
 
 var testGlobalID = [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+
+func TestClientXUDPRecoveryClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, raw, peer := packetPipe(t, "xudp")
+		late, latePeer := net.Pipe()
+		t.Cleanup(func() { _ = late.Close(); _ = latePeer.Close() })
+		started := make(chan struct{})
+		var dials atomic.Int32
+		client.upstream = &dialNetwork{dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if dials.Add(1) == 1 {
+				return raw, nil
+			}
+			close(started)
+			<-ctx.Done()
+			return late, nil
+		}}
+		received := make(chan error, 1)
+		go func() {
+			_, err := wire.ReadRequest(peer)
+			if err == nil {
+				_, err = readFrame(packetReader(peer), "xudp")
+			}
+			received <- err
+		}()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		socket, err := client.PacketDial(ctx, "udp", "127.0.0.1:53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer socket.Close() //nolint:errcheck
+		cancel()             // The context only applies to opening the socket.
+		if _, err := socket.Write([]byte("first")); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-received; err != nil {
+			t.Fatal(err)
+		}
+		read := make(chan error, 1)
+		go func() { _, err := socket.Read(make([]byte, 8)); read <- err }()
+		_ = peer.Close()
+		synctest.Wait()
+		write := make(chan error, 1)
+		writeNext := func() { _, err := socket.Write([]byte("next")); write <- err }
+		go writeNext()
+		<-started
+		p := socket.(*packetSocket)
+		p.stateMu.Lock()
+		attempt := p.recovery.attempt
+		p.stateMu.Unlock()
+		if attempt == nil {
+			t.Fatal("missing replacement dial")
+		}
+		if err := socket.SetWriteDeadline(time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-write; !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("write waiting for replacement: %v", err)
+		}
+		if err := socket.SetWriteDeadline(time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		go writeNext()
+		synctest.Wait()
+		if err := socket.Close(); err != nil {
+			t.Fatal(err)
+		}
+		<-attempt.done
+		if err := <-write; !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("write after close: %v", err)
+		}
+		if err := <-read; !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("read after close: %v", err)
+		}
+		if _, err := latePeer.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("late carrier after close: %v", err)
+		}
+		if dials.Load() != 2 || client.packetCount.Load() != 0 {
+			t.Fatalf("after close: %d dials and %d active sockets", dials.Load(), client.packetCount.Load())
+		}
+	})
+}
+
+func TestClientXUDPRecoversAfterWriteFailure(t *testing.T) {
+	t.Run("partial", func(t *testing.T) { testClientXUDPRecoversAfterWriteFailure(t, true, os.ErrDeadlineExceeded) })
+	t.Run("closed", func(t *testing.T) { testClientXUDPRecoversAfterWriteFailure(t, false, io.ErrClosedPipe) })
+}
+
+func testClientXUDPRecoversAfterWriteFailure(t *testing.T, partial bool, wantErr error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		client, raw, peer := packetPipe(t, "xudp")
+		replacement, nextPeer := net.Pipe()
+		t.Cleanup(func() { _ = replacement.Close(); _ = nextPeer.Close() })
+		var dials atomic.Int32
+		client.upstream = &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+			if dials.Add(1) == 1 {
+				return raw, nil
+			}
+			return replacement, nil
+		}}
+		type result struct {
+			frame packetFrame
+			err   error
+		}
+		readNew := func(peer net.Conn) result {
+			if _, err := wire.ReadRequest(peer); err != nil {
+				return result{err: err}
+			}
+			f, err := readFrame(packetReader(peer), "xudp")
+			return result{frame: f, err: err}
+		}
+		first, next := make(chan result, 1), make(chan result, 1)
+		go func() {
+			first <- readNew(peer)
+			if !partial {
+				_ = peer.Close()
+				return
+			}
+			_, _ = io.ReadFull(peer, make([]byte, 1))
+			_ = raw.SetWriteDeadline(time.Now())
+		}()
+		go func() {
+			next <- readNew(nextPeer)
+			_, _ = io.Copy(io.Discard, nextPeer)
+		}()
+		socket, err := client.PacketDial(t.Context(), "udp", "127.0.0.1:53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer socket.Close() //nolint:errcheck
+		if _, err := socket.Write([]byte("first")); err != nil {
+			t.Fatal(err)
+		}
+		before := <-first
+		if before.err != nil || before.frame.status != vmess.StatusNew || before.frame.globalID == [8]byte{} {
+			t.Fatalf("initial frame: %+v, %v", before.frame, before.err)
+		}
+		if _, err := socket.Write([]byte("failed")); !errors.Is(err, wantErr) {
+			t.Fatalf("write on failed carrier: %v", err)
+		}
+		if dials.Load() != 1 {
+			t.Fatal("failed datagram was retried")
+		}
+		if _, err := socket.Write([]byte("next")); err != nil {
+			t.Fatal(err)
+		}
+		after := <-next
+		if after.err != nil || after.frame.status != vmess.StatusNew ||
+			after.frame.globalID != before.frame.globalID || string(after.frame.payload) != "next" {
+			t.Fatalf("replacement frame: %+v, %v", after.frame, after.err)
+		}
+	})
+}
+
+func TestClientXUDPCloseReleasesServerAssociation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		proxy := gonnect.NewLoopbackNetwork()
+		t.Cleanup(func() { _ = proxy.Close() })
+		server, user, _ := recoveryServer(t, proxy)
+		target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+		carrier, peer := net.Pipe()
+		t.Cleanup(func() { _ = carrier.Close(); _ = peer.Close() })
+		go server.serve(t.Context(), peer, handshakeTimeout)
+		client := clientNetwork{
+			credential: user, udpEnabled: true, packetEncoding: "xudp",
+			upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+				return carrier, nil
+			}},
+		}
+		socket, err := client.PacketDial(t.Context(), "udp", target.LocalAddr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer socket.Close() //nolint:errcheck
+		if _, err := socket.Write([]byte("request")); err != nil {
+			t.Fatal(err)
+		}
+		source := receive(t, target, "request")
+		if err := socket.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		server.xudp.mu.Lock()
+		retained := len(server.xudp.sessions)
+		server.xudp.mu.Unlock()
+		if retained != 0 {
+			t.Fatalf("server retained %d associations after client close", retained)
+		}
+		_, port, err := net.SplitHostPort(source.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		targetSocket(t, proxy, "udp4", net.JoinHostPort("0.0.0.0", port))
+	})
+}
 
 func TestXUDPGlobalIDFrame(t *testing.T) {
 	for _, address := range []string{"192.0.2.1:1234", "[2001:db8::1]:1234", "backend.test:1234"} {

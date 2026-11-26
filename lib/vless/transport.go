@@ -28,6 +28,8 @@ import (
 
 const handshakeTimeout = 10 * time.Second
 
+var errInvalidResponseVersion = errors.New("invalid VLESS response version")
+
 type clientNetwork struct {
 	mkcpLifetime           context.Context
 	cancelMKCP             context.CancelFunc
@@ -100,6 +102,10 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 	defer cancel()
 	carrier, abort, err := n.openTransport(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		abort()
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, abort)
@@ -298,7 +304,7 @@ func (c *responseConn) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		if version[0] != wire.Version {
-			return 0, errors.New("invalid VLESS response version")
+			return 0, errInvalidResponseVersion
 		}
 		header, err := peekFull(c.reader, 2)
 		if err != nil {

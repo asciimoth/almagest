@@ -1149,7 +1149,10 @@ func TestRealityVisionXUDPReplacement(t *testing.T) {
 	proxy := linkProxy()
 	e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", server, "right", "listen")
 	e.MustAddTypedLinkByPortName(links.TypeNetwork, client, "left", "Network", sink, "right", "Network")
-	e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", client, "right", "out")
+	linkClient := func() uint64 {
+		return e.MustAddTypedLinkByPortName(links.TypeNetwork, carrier, "left", "Network", client, "right", "out")
+	}
+	route := linkClient()
 	// Use the first published output, as an application can dial immediately.
 	var out links.NetworkPayload
 	select {
@@ -1190,12 +1193,28 @@ func TestRealityVisionXUDPReplacement(t *testing.T) {
 	current := connect()
 	e.Engine.RemoveLink("main", proxy)
 	e.WaitNodeLabel(server, "waiting for proxy")
-	requireClosedConnection(t, current)
+	_ = current.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err := current.Read(make([]byte, 1)); err == nil {
+		t.Fatal("read succeeded after server proxy removal")
+	}
 	linkProxy()
 	current = connect()
-	secrets.DeleteSecret("peer")
-	if !engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "peer"}}}) {
-		t.Fatal("credential change was not delivered")
-	}
+	e.Engine.RemoveLink("main", route)
+	e.WaitNodeLabel(client, "waiting for out")
 	requireClosedConnection(t, current)
+	linkClient()
+	out = networktest.ReceivePayload(t, rc.receiver.Events)
+	current = connect()
+	secrets.SetSecret("peer", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "client", "server")
+	changeCredential := func(node uint64) {
+		t.Helper()
+		if !engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: node, Payload: storage.SecretValueChanged{SecretNamePrev: "peer"}}}) {
+			t.Fatal("credential change was not delivered")
+		}
+	}
+	changeCredential(client)
+	requireClosedConnection(t, current)
+	changeCredential(server)
+	out = networktest.ReceivePayload(t, rc.receiver.Events)
+	connect()
 }

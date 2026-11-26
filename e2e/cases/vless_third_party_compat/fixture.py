@@ -826,6 +826,19 @@ routing_out.append({"tag": "recover-udp", "protocol": "vless", "settings": {
     "address": "127.0.0.1", "port": 20311, "id": identity, "encryption": "none"}})
 routing_rules.append({"type": "field", "inboundTag": recovery_sources, "outboundTag": "recover-udp"})
 
+recovery_client = "Client XUDP recovery"
+allowed.append(recovery_client)
+node(recovery_client, "VlessClient", ["out -> [Transport] Network"],
+     address="127.0.0.1:20315", tlsEnabled=False, udpEnabled=True, packetEncoding="xudp", uuidSecret="peer")
+node("SOCKS XUDP recovery", "SocksServer", ["listen -> [Transport] Network", f"proxy -> [{recovery_client}] Network"],
+     socksHost="127.0.0.1", socksPort=20317, commands={"cmdUDPAssoc": True})
+routing_in.append({"tag": recovery_client, "listen": "127.0.0.1", "port": 20316, "protocol": "vless",
+                   "settings": {"decryption": "none", "clients": [{"id": identity}]}})
+routing_out.append({"tag": "recover-udp-target", "protocol": "freedom", "settings": {"finalRules": [
+    {"action": "allow", "network": "udp", "ip": ["127.0.0.1"], "port": 20314},
+]}})
+routing_rules.append({"type": "field", "inboundTag": [recovery_client], "outboundTag": "recover-udp-target"})
+
 new_sing["inbounds"].append({"type": "socks", "tag": "packetaddr", "listen": "127.0.0.1", "listen_port": 20305})
 new_sing["outbounds"].append({"type": "vless", "tag": "packetaddr", "server": "127.0.0.1", "server_port": 20301,
                              "uuid": identity, "packet_encoding": "packetaddr"})

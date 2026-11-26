@@ -653,6 +653,8 @@ PYTHON
 done
 log 'checking Xray XUDP association recovery across carriers'
 wait_node_label "$(node_id_by_name 'Server XUDP recovery')" '127.0.0.1:20310' || fail 'XUDP recovery listener unavailable'
+wait_node_label "$(node_id_by_name 'Client XUDP recovery')" '127.0.0.1:20315' || fail 'XUDP recovery client unavailable'
+wait_socks_listener 20317
 python3 xudp_recovery.py
 mapfile -t packet_cases < packet-cases
 for packet_case in "${packet_cases[@]}"; do

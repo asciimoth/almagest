@@ -111,7 +111,10 @@ func (n *clientNetwork) openPacket(ctx context.Context, network string, dst M.So
 		return nil, err
 	}
 	p := &packetSocket{
-		Conn: carrier, owner: n, bound: dst, network: network, encoding: encoding, reader: packetReader(carrier),
+		carrier: newPacketCarrier(carrier), owner: n, bound: dst, network: network, encoding: encoding,
+	}
+	if encoding == "xudp" {
+		p.recovery = newClientXUDPRecovery(ctx)
 	}
 	if carrierDone != nil {
 		p.done = make(chan struct{})
@@ -155,36 +158,63 @@ func (n *clientNetwork) openDirectPacket(ctx context.Context, dst M.Socksaddr) (
 	})
 }
 
-type packetSocket struct {
+type packetCarrier struct {
 	net.Conn
+	reader *bufio.Reader
+	// Some peers omit the address when replying from this carrier's first destination.
+	first atomic.Pointer[M.Socksaddr]
+}
+
+func newPacketCarrier(conn net.Conn) *packetCarrier {
+	return &packetCarrier{Conn: conn, reader: packetReader(conn)}
+}
+
+type packetSocket struct {
 	stateMu           sync.Mutex
 	owner             *clientNetwork
 	idle              *time.Timer
 	done              chan struct{}
+	carrier           *packetCarrier
+	recovery          *clientXUDPRecovery
 	bound             M.Socksaddr
 	network           string
 	encoding          string
-	reader            *bufio.Reader
 	readErr, writeErr error
 	readMu, writeMu   sync.Mutex
-	// Some peers omit the address when replying from the first destination.
-	first atomic.Pointer[M.Socksaddr]
 }
 
 func (p *packetSocket) Close() error {
+	_, err := p.close(nil)
+	return err
+}
+
+func (p *packetSocket) close(expected *packetCarrier) (bool, error) {
 	p.stateMu.Lock()
-	defer p.stateMu.Unlock()
-	if p.idle == nil {
-		return nil
+	if p.idle == nil || (expected != nil && p.carrier != expected) {
+		p.stateMu.Unlock()
+		return false, nil
 	}
 	p.idle.Stop()
 	p.idle = nil
 	p.owner.packetCount.Add(-1)
-	err := p.Conn.Close()
-	if p.done != nil {
-		close(p.done)
+	carrier := p.carrier
+	p.carrier = nil
+	if r := p.recovery; r != nil {
+		r.cancel()
+		r.readWait.Set(time.Time{})
+		r.writeWait.Set(time.Time{})
 	}
-	return err
+	p.stateMu.Unlock()
+	if p.done != nil {
+		defer close(p.done)
+	}
+	if carrier != nil {
+		if expected == nil && p.recovery != nil {
+			p.endCarrier(carrier)
+		}
+		return true, carrier.Close()
+	}
+	return true, nil
 }
 
 func (p *packetSocket) active() {
@@ -246,38 +276,54 @@ func (p *packetSocket) WriteTo(data []byte, addr net.Addr) (int, error) {
 	if p.writeErr != nil {
 		return 0, p.writeErr
 	}
-	f := packetFrame{status: vmess.StatusKeep, destination: dst, payload: data}
-	if p.encoding == "xudp" && p.first.Load() == nil {
-		p.first.Store(&dst)
-		f.status = vmess.StatusNew
-	}
-	n, err := writeFrame(p.Conn, p.encoding, f)
+	carrier, err := p.writeCarrier()
 	if err != nil {
-		if errors.Is(err, errPacketFrame) {
-			return 0, err
-		}
-		// Smux can queue a partial datagram before reporting a timeout.
-		// Stop further writes immediately. Sending FIN can block on the
-		// same carrier, so release the stream in the background.
-		if p.owner.mux.Protocol == streammux.Smux && isTimeout(err) {
-			p.writeErr = net.ErrClosed
-			go func() { _ = p.Close() }()
-			return 0, err
-		}
-		// TLS and VLESS Encryption can advance their record state without
-		// reporting any payload bytes. QUIC streams report bytes accepted.
-		owner := p.owner
-		recordCarrier := !owner.mux.Sing() && owner.quic == nil &&
-			(owner.tls != nil || owner.reality != nil || owner.encryption != nil)
-		if n != 0 || !isTimeout(err) || recordCarrier {
-			_ = p.Close()
-		} else if f.status == vmess.StatusNew {
-			p.first.Store(nil)
-		}
 		return 0, err
 	}
-	p.active()
-	return len(data), nil
+	f := packetFrame{status: vmess.StatusKeep, destination: dst, payload: data}
+	if p.recovery != nil && carrier.first.Load() == nil {
+		carrier.first.Store(&dst)
+		f.status = vmess.StatusNew
+		f.globalID = p.recovery.id
+	}
+	n, err := writeFrame(carrier, p.encoding, f)
+	if err == nil {
+		if p.recovery != nil {
+			p.recovery.sent = true
+		}
+		p.active()
+		return len(data), nil
+	}
+	if errors.Is(err, errPacketFrame) {
+		return 0, err
+	}
+	// Smux can queue a partial datagram before reporting a timeout.
+	// Stop further writes immediately. Sending FIN can block on the
+	// same carrier, so release the stream in the background.
+	timedOut := isTimeout(err)
+	if p.owner.mux.Protocol == streammux.Smux && timedOut {
+		p.writeErr = net.ErrClosed
+		go func() { _ = p.Close() }()
+		return 0, err
+	}
+	// TLS and VLESS Encryption can advance their record state without
+	// reporting any payload bytes. QUIC streams report bytes accepted.
+	owner := p.owner
+	recordCarrier := !owner.mux.Sing() && owner.quic == nil &&
+		(owner.tls != nil || owner.reality != nil || owner.encryption != nil)
+	switch {
+	case n == 0 && timedOut && !recordCarrier:
+		if f.status == vmess.StatusNew {
+			carrier.first.Store(nil)
+		}
+	case p.recovery != nil && (!timedOut || p.recovery.sent):
+		// The peer may have received the datagram before the carrier reported
+		// an error. Let the next application write attach the replacement.
+		p.detachCarrier(carrier)
+	default:
+		_ = p.Close()
+	}
+	return 0, err
 }
 
 func (p *packetSocket) Read(data []byte) (int, error) {
@@ -294,20 +340,28 @@ func (p *packetSocket) ReadFrom(data []byte) (int, net.Addr, error) {
 	if p.readErr != nil {
 		return 0, nil, p.readErr
 	}
-	// The reader may already hold complete datagrams when Close or the idle
-	// timer shuts down the carrier.
-	p.stateMu.Lock()
-	closed := p.idle == nil
-	p.stateMu.Unlock()
-	if closed {
-		return 0, nil, net.ErrClosed
+	for {
+		carrier, err := p.readCarrier()
+		if err != nil {
+			return 0, nil, err
+		}
+		n, addr, err := p.readDatagram(carrier, data)
+		switch {
+		case err == nil || isTimeout(err):
+			return n, addr, err
+		case p.recovery != nil && !errors.Is(err, errPacketFrame) &&
+			!errors.Is(err, errInvalidResponseVersion) && !errors.Is(err, errXUDPPeerEnd):
+			p.detachCarrier(carrier)
+		default:
+			if closed, _ := p.close(carrier); closed {
+				if err == errXUDPPeerEnd {
+					err = io.EOF
+				}
+				p.readErr = err
+				return n, addr, err
+			}
+		}
 	}
-	n, addr, err := p.readDatagram(data)
-	if err != nil && !isTimeout(err) {
-		p.readErr = err
-		_ = p.Close()
-	}
-	return n, addr, err
 }
 
 func isTimeout(err error) bool {
@@ -315,9 +369,11 @@ func isTimeout(err error) bool {
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
-func (p *packetSocket) readDatagram(data []byte) (int, net.Addr, error) {
+var errXUDPPeerEnd = errors.New("VLESS peer ended the UDP association")
+
+func (p *packetSocket) readDatagram(carrier *packetCarrier, data []byte) (int, net.Addr, error) {
 	for {
-		f, err := readFrame(p.reader, p.encoding)
+		f, err := readFrame(carrier.reader, p.encoding)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -325,9 +381,9 @@ func (p *packetSocket) readDatagram(data []byte) (int, net.Addr, error) {
 		if p.encoding == "xudp" {
 			if f.status == vmess.StatusEnd {
 				if f.failed {
-					return 0, nil, fmt.Errorf("VLESS peer ended the UDP association with an error: %w", net.ErrClosed)
+					return 0, nil, fmt.Errorf("%w with an error: %w", errXUDPPeerEnd, net.ErrClosed)
 				}
-				return 0, nil, io.EOF
+				return 0, nil, errXUDPPeerEnd
 			}
 			if f.status == vmess.StatusKeepAlive {
 				continue
@@ -342,7 +398,7 @@ func (p *packetSocket) readDatagram(data []byte) (int, net.Addr, error) {
 		if p.encoding == "xudp" || p.encoding == "packetaddr" || p.encoding == singPacketEncoding {
 			dst = f.destination
 			if !dst.IsValid() {
-				if first := p.first.Load(); first != nil {
+				if first := carrier.first.Load(); first != nil {
 					dst = *first
 				}
 			}

@@ -137,7 +137,13 @@ func testInterleavedReplies(t *testing.T, encoding string) {
 	send(t, c, first.LocalAddr(), "")
 	receive(t, first, "")
 	cancel()
-	if _, _, err = c.ReadFrom(make([]byte, 1)); !errors.Is(err, io.EOF) {
+	want := io.EOF
+	if encoding == "xudp" {
+		// A carrier failure leaves XUDP reads pending for a replacement.
+		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		want = os.ErrDeadlineExceeded
+	}
+	if _, _, err = c.ReadFrom(make([]byte, 1)); !errors.Is(err, want) {
 		t.Fatal("canceled relay", err)
 	}
 }
