@@ -442,6 +442,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
 func validateExtensions(values map[string]any) error {
+	if _, exists := values["xdriveSettings"]; exists {
+		return errXDriveUnsupported
+	}
 	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "httpSettings", "httpupgradeSettings", "xhttpSettings", "quicSettings", "kcpSettings", "mkcpSettings", "finalmask"} {
 		if _, exists := values[key]; exists {
 			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)

@@ -38,6 +38,8 @@ func usesVision(flow string) bool {
 
 var realityServerName = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.VerifyDNSLength(true))
 
+var errXDriveUnsupported = errors.New("VLESS transport XDRIVE is unsupported")
+
 type profile struct {
 	serverNames, shortIDs                                                     []string
 	minClientVer, maxClientVer, seedSecret, verifyKey                         string
@@ -46,6 +48,9 @@ type profile struct {
 }
 
 func (c config) validateProfile() error {
+	if strings.EqualFold(c.stream.Network, "xdrive") {
+		return errXDriveUnsupported
+	}
 	if c.tlsEnabled && !c.server && c.security == "" {
 		if c.tlsFingerprint != "" {
 			fp, err := parseTLSFingerprint(c.tlsFingerprint)

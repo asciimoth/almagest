@@ -78,6 +78,9 @@ func parseShare(raw string) (shareProfile, error) {
 	}
 	if q.Has("type") {
 		p.stream.Network = q.Get("type")
+		if strings.EqualFold(p.stream.Network, "xdrive") {
+			return p, errXDriveUnsupported
+		}
 		switch p.stream.Network {
 		case "tcp", "raw", "grpc", "ws", "xhttp", "quic", "http", "httpupgrade", "kcp", "mkcp":
 		default:

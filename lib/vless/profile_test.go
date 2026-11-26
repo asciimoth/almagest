@@ -755,6 +755,25 @@ func TestMKCPSeedAffectsOnlyMKCPRuntime(t *testing.T) {
 	}
 }
 
+func TestXDriveUnsupported(t *testing.T) {
+	for _, fields := range []map[string]any{
+		{"network": "xdrive", "muxProtocol": "xray"},
+		{"xdriveSettings": map[string]any{"service": "local"}},
+	} {
+		for _, server := range []bool{false, true} {
+			if _, err := readConfig(configer.NewMemory(fields), server); !errors.Is(err, errXDriveUnsupported) {
+				t.Errorf("restore %v, server=%t: got %v", fields, server, err)
+			}
+			if _, err := defaults(server).withValues(fields, false); !errors.Is(err, errXDriveUnsupported) {
+				t.Errorf("edit %v, server=%t: got %v", fields, server, err)
+			}
+		}
+	}
+	if _, err := parseShare(shareBase + "type=xdrive"); !errors.Is(err, errXDriveUnsupported) {
+		t.Errorf("XDRIVE share link: got %v", err)
+	}
+}
+
 func TestMKCPRejectsNativePeerSettings(t *testing.T) {
 	for _, key := range []string{"kcpSettings", "mkcpSettings", "finalmask"} {
 		t.Run(key, func(t *testing.T) {
