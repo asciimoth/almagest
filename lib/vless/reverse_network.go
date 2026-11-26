@@ -12,19 +12,21 @@ import (
 	"time"
 
 	"github.com/asciimoth/gonnect"
+	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/common/pipe"
 )
 
-// Each bridge has a private TCP address space. The graph gets the listen
-// methods. Only authenticated reverse streams can call connect.
+// Each bridge has a private address space. The graph gets the listen methods.
 type reverseNetwork struct {
 	gonnect.RejectNetwork
-	mu        sync.Mutex
-	listeners map[string]*reverseListener
+	mu           sync.Mutex
+	listeners    map[string]*reverseListener
+	packets      map[string]*reversePacketSocket
+	nextPeerPort uint16
 }
 
 func newReverseNetwork() *reverseNetwork {
-	return &reverseNetwork{listeners: make(map[string]*reverseListener)}
+	return &reverseNetwork{listeners: make(map[string]*reverseListener), packets: make(map[string]*reversePacketSocket), nextPeerPort: 49152}
 }
 
 func (n *reverseNetwork) Listen(ctx context.Context, network, address string) (net.Listener, error) {
@@ -38,35 +40,14 @@ func (n *reverseNetwork) ListenTCP(ctx context.Context, network, address string)
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, gonnect.ErrUnsupported
 	}
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	ip := net.ParseIP(host)
-	if host == "" || ip.IsUnspecified() {
-		if (host == "" && network == "tcp6") || (ip != nil && ip.To4() == nil) {
-			host = "::1"
-		} else {
-			host = "127.0.0.1"
-		}
-	}
-	// Port zero requests an available port in this virtual address space.
-	number, err := strconv.ParseUint(port, 10, 16)
-	if err != nil {
-		return nil, err
-	}
-	candidate := int(number)
-	if candidate == 0 {
-		candidate = 49152
-	}
-	dst, err := parseDestination(network, net.JoinHostPort(strings.ToLower(host), strconv.Itoa(candidate)))
+	dst, dynamic, err := reverseBindAddress(network, address)
 	if err != nil {
 		return nil, err
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for n.listeners[dst.String()] != nil {
-		if number != 0 {
+		if !dynamic {
 			return nil, syscall.EADDRINUSE
 		}
 		if dst.Port == 65535 {
@@ -77,6 +58,32 @@ func (n *reverseNetwork) ListenTCP(ctx context.Context, network, address string)
 	l := &reverseListener{owner: n, addr: gonnect.NetAddr{Net: network, Addr: dst.String()}, incoming: make(chan gonnect.TCPConn), done: make(chan struct{}), deadline: pipe.MakeDeadline()}
 	n.listeners[l.addr.Addr] = l
 	return l, nil
+}
+
+func reverseBindAddress(network, address string) (M.Socksaddr, bool, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return M.Socksaddr{}, false, err
+	}
+	ip := net.ParseIP(host)
+	if host == "" || ip.IsUnspecified() {
+		if (host == "" && strings.HasSuffix(network, "6")) || (ip != nil && ip.To4() == nil) {
+			host = "::1"
+		} else {
+			host = "127.0.0.1"
+		}
+	}
+	// Port zero requests an available port in this virtual address space.
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return M.Socksaddr{}, false, err
+	}
+	candidate := int(number)
+	if candidate == 0 {
+		candidate = 49152
+	}
+	dst, err := parseDestination(network, net.JoinHostPort(strings.ToLower(host), strconv.Itoa(candidate)))
+	return dst, number == 0, err
 }
 
 func (n *reverseNetwork) connect(ctx context.Context, network, address string) (net.Conn, error) {

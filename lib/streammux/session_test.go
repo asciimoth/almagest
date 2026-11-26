@@ -609,6 +609,45 @@ func TestReverseControlDrain(t *testing.T) {
 	}
 }
 
+func TestReverseRejectsInvalidUDPWithoutClosingTCP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		a, b := net.Pipe()
+		portal := (&xraySession{reverse: true}).start(a, 4)
+		defer portal.Close() //nolint:errcheck
+		target, service := net.Pipe()
+		defer service.Close() //nolint:errcheck
+		go ServeReverseBridgePackets(ctx, b, func(context.Context, string, string) (net.Conn, error) {
+			return target, nil
+		}, func(context.Context, net.PacketConn) {
+			t.Error("invalid UDP destination reached the relay")
+		}, nil)
+		tcp, err := portal.open(ctx, M.ParseSocksaddr("service.test:80"), streamTCP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tcp.Close() //nolint:errcheck
+
+		st, err := portal.add(0, vmess.NetworkUDP, M.Socksaddr{Fqdn: "service.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		incompatible, err := portal.openStream(ctx, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer incompatible.Close() //nolint:errcheck
+		if _, err := incompatible.Read(make([]byte, 1)); err == nil || st.reset.Err() == nil {
+			t.Fatalf("expected UDP reset, got %v", err)
+		}
+		go func() { _, _ = service.Write([]byte("ok")) }()
+		var data [2]byte
+		if _, err := io.ReadFull(tcp, data[:]); err != nil || string(data[:]) != "ok" {
+			t.Fatalf("active TCP stream returned %q, %v", data, err)
+		}
+	})
+}
+
 func TestReversePortalConcurrentCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const carriers = 2

@@ -33,7 +33,7 @@ func (c config) validateReverse() error {
 	}
 	if reverse {
 		if c.mux.Enabled() || c.udpEnabled {
-			return errors.New("reverse bridge requires UDP and forward mux to be disabled")
+			return errors.New("reverse bridge requires forward UDP and forward mux to be disabled")
 		}
 		if c.server {
 			return errors.New("reverseEnabled requires a VLESS client")
@@ -183,7 +183,7 @@ func (n *clientNetwork) runReverse(ctx context.Context, listeners *reverseNetwor
 			workers.Go(func() {
 				defer close(done)
 				defer func() { <-slots }()
-				streammux.ServeReverseBridge(ctx, conn, listeners.connect, draining)
+				streammux.ServeReverseBridgePackets(ctx, conn, listeners.connect, listeners.relayPackets, draining)
 				_ = conn.Close()
 			})
 			select {

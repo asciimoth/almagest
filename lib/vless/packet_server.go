@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	vmess "github.com/sagernet/sing-vmess"
@@ -20,6 +21,7 @@ const maxMuxAssociations = 16
 type packetRelay struct {
 	stream       net.Conn
 	proxy        gonnect.Network
+	portal       *streammux.ReversePortal
 	encoding     string
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -113,13 +115,16 @@ func (b *packetBinding) release(keep bool) {
 	}
 }
 
-func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, encoding string, destination M.Socksaddr, user uuid.UUID, route uint16) {
+func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, encoding string, destination M.Socksaddr, user uuid.UUID, route uint16, portal *streammux.ReversePortal) {
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
-		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: encoding,
+		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: encoding, portal: portal,
 		ctx: ctx, cancel: cancel, idle: time.AfterFunc(packetIdleTimeout, cancel),
 		sessions: make(map[uint16]*packetBinding), recovery: s.xudp, user: user, route: route,
+	}
+	if portal != nil {
+		relay.recovery = nil
 	}
 	defer func() {
 		// Publish retained associations before the peer sees the carrier close.
@@ -242,7 +247,7 @@ func (r *packetRelay) forward(b *packetBinding, f packetFrame) error {
 		dst = b.destination
 	}
 	family := "udp"
-	if r.encoding != "native" {
+	if r.encoding != "native" && r.portal == nil {
 		if dst.IsFqdn() {
 			ips, err := r.proxy.LookupNetIP(ctx, "ip", dst.Fqdn)
 			if err != nil || len(ips) == 0 {
@@ -259,13 +264,16 @@ func (r *packetRelay) forward(b *packetBinding, f packetFrame) error {
 	open := socket == nil
 	var err error
 	if open {
-		if r.encoding != "native" {
+		switch {
+		case r.portal != nil:
+			socket, err = r.portal.DialPacket(ctx, dst)
+		case r.encoding != "native":
 			bind := "[::]:0"
 			if family == "udp4" {
 				bind = "0.0.0.0:0"
 			}
 			socket, err = r.proxy.ListenPacket(ctx, family, bind)
-		} else {
+		default:
 			socket, err = r.proxy.PacketDial(ctx, family, dst.String())
 		}
 		if err != nil {
@@ -303,7 +311,7 @@ func (r *packetRelay) forward(b *packetBinding, f packetFrame) error {
 		}
 	}
 	if r.encoding != "native" {
-		_, err = socket.WriteTo(f.payload, dst.UDPAddr())
+		_, err = socket.WriteTo(f.payload, packetAddr(dst))
 	} else {
 		_, err = socket.Write(f.payload)
 	}

@@ -329,8 +329,10 @@ func (n *settings) block() formular.Block {
 		items = append(items, mode, routes)
 		items = append(items, fallbackField(c.fallbacks))
 	} else {
+		reverse := formular.CheckboxField("reverseEnabled", "Reverse bridge", c.reverseEnabled)
+		reverse.Help = "Connect a TCP or UDP service or PortMapping to the Reverse output. Enable UDP on the portal to forward UDP associations."
 		items = append(items,
-			formular.CheckboxField("reverseEnabled", "Reverse bridge", c.reverseEnabled),
+			reverse,
 			formular.TextField("shareLabel", "Share label", c.shareLabel),
 			formular.Button("importShare", "Import share link"),
 			formular.Button("exportShare", "Export share link"),
@@ -354,7 +356,7 @@ func (n *settings) block() formular.Block {
 	udp := formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled)
 	udp.Help = "Use raw TCP without an HTTP header for UDP with VLESS Encryption. V2Ray QUIC carries UDP in bidirectional streams."
 	if c.server {
-		udp.Help += " Accept native UDP, XUDP, and packetaddr. Vision users use XUDP. XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
+		udp.Help += " Accept native UDP, XUDP, and packetaddr for forward and reverse access users. Vision users use XUDP. Forward XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
 	}
 	items = append(items, udp)
 	if !c.server {

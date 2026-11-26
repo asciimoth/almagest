@@ -238,6 +238,16 @@ def reverse_replace(socks, relay, portal, port, tag=None, peer="xray-server"):
                 expect_log(peer, offset, "received request for tcp:v1.rvs.cool:0", f"[in-{socks} -> {tag}]")
 
 
+def reverse_udp(socks, relay, portal, port):
+    with socket.create_server((LOOPBACK, port)) as target, reverse_relay(relay, portal):
+        target.settimeout(2)
+        with open_reverse_stream(socks, target) as (access, bridge):
+            bridge.sendall(TCP_REPLY)
+            assert read(access, len(TCP_REPLY)) == TCP_REPLY
+            udp(socks)
+            reverse_exchange(access, bridge, TCP_UPLOAD, TCP_REPLY)
+
+
 def reverse_rejected(socks, relay, portal, port):
     with socket.create_server((LOOPBACK, port)) as target, reverse_relay(relay, portal) as log:
         deadline = time.monotonic() + 10
@@ -417,6 +427,8 @@ def check(kind, args):
         reverse(*args)
     elif kind == "reverse-replace":
         reverse_replace(*args)
+    elif kind == "reverse-udp":
+        reverse_udp(*args)
     elif kind == "reverse-isolation":
         reverse_isolation()
     elif kind == "reverse-rejected":

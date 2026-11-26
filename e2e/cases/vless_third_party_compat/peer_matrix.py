@@ -352,29 +352,40 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     graph_0rtt = graph_encryption.replace(".1rtt.", ".0rtt.")
     peer_tickets = decryption.replace(".0s.", ".600s.")
 
-    def xray_bridge(tag, port, carrier, key="none", flow=""):
+    def xray_bridge(tag, port, carrier, key="none", flow="", *, udp=False):
         xray_out(xray_client, tag, port, identity, carrier, encryption=key, reverse=tag, flow=flow)
+        if udp:
+            xray_client.outbound(tag + "-udp", "freedom", settings=local_freedom())
+            xray_client.rules.append({
+                "type": "field", "inboundTag": [tag], "network": "udp", "outboundTag": tag + "-udp",
+            })
         xray_client.outbound(tag + "-target", "freedom", settings=local_freedom(f"{LOOPBACK}:{reverse_target}"))
         xray_client.route(tag, tag + "-target")
 
-    def xray_portal(peer, tag, port, socks, carrier, key="none", flow=""):
+    def xray_portal(peer, tag, port, socks, carrier, key="none", flow="", *, udp=False):
         account = {"id": identity, "email": tag + "@test", "reverse": {"tag": tag}}
         if flow:
             account["flow"] = flow
         xray_in(peer, port, [account], carrier, decryption=key)
-        peer.socks(socks, tag)
+        peer.socks(socks, tag, udp=udp)
+
+    xray_portal(xray_server, "reverse-udp-reference", 20821, 20822, stream(True, "bare"), udp=True)
+    xray_bridge("reverse-udp-reference", 20820, stream(False, "bare"), udp=True)
+    probe("reference", "reverse-udp", "Xray RAW reverse UDP", 20822, 20820, 20821, reverse_target)
 
     xray_portal(reverse_reference, "reverse-encrypted-reference", 20701, 20702, stream(True, "bare"),
-                peer_tickets, vision)
-    xray_bridge("reverse-encrypted-reference", 20700, stream(False, "bare"), peer_0rtt, vision)
+                peer_tickets, vision, udp=True)
+    xray_bridge("reverse-encrypted-reference", 20700, stream(False, "bare"), peer_0rtt, vision, udp=True)
     probe("reference", "reverse-replace", "Xray RAW reverse with VLESS Encryption and Vision",
           20702, 20700, 20701, reverse_target, "reverse-encrypted-reference", reverse_reference.role)
+    probe("reference", "reverse-udp", "Xray encrypted Vision reverse UDP", 20702, 20700, 20701, reverse_target)
 
-    for index, name in enumerate((*CARRIERS, "encrypted-vision")):
+    for index, name in enumerate((*CARRIERS, "raw", "encrypted-vision")):
         port = 20710 + 10 * index
         encrypted = name == "encrypted-vision"
         flow = vision if encrypted else ""
-        client_stream, server_stream = carriers("bare" if encrypted else name)
+        udp = encrypted or name == "raw"
+        client_stream, server_stream = carriers("bare" if udp else name)
         to_graph = deepcopy(client_stream)
         transport = {"serverName": "vless.test"}
         bridge_fields, portal_fields = {}, {}
@@ -387,6 +398,8 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
             transport["tlsEnabled"] = False
             bridge_fields.update(encryption=peer_0rtt, flow=vision)
             portal_fields.update(decryption="mlkem768x25519plus.native.600s", decryptionSecret="decrypt-key")
+        elif name == "raw":
+            transport["tlsEnabled"] = False
         else:
             transport.update(network=name, host="vless.test")
             if name == "grpc":
@@ -395,28 +408,41 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
                 transport["path"] = "/graph"
 
         tag = "reverse-substitute-" + name
-        xray_portal(xray_server, tag, port + 1, port + 2, server_stream, peer_tickets if encrypted else "none", flow)
+        xray_portal(xray_server, tag, port + 1, port + 2, server_stream, peer_tickets if encrypted else "none", flow,
+                    udp=udp)
         bridge = graph("client", "reverse bridge " + name, port, reverseEnabled=True, **transport, **bridge_fields)
         node("Matrix mapping " + name, "PortMapping", [f"Network -> [{bridge}] Reverse"],
              listenHost=LOOPBACK, listenPort=20644, targetHost=LOOPBACK, targetPort=reverse_target)
-        probe("almagest", "reverse-replace", f"Almagest reverse bridge over {name}",
-              port + 2, port, port + 1, reverse_target, tag)
+        if name != "raw":
+            probe("almagest", "reverse-replace", f"Almagest reverse bridge over {name}",
+                  port + 2, port, port + 1, reverse_target, tag)
+        if udp:
+            for packet_port in (53, 20660):
+                node(f"Matrix UDP mapping {name} {packet_port}", "PortMapping", [f"Network -> [{bridge}] Reverse"],
+                     protocol="udp", listenHost=LOOPBACK, listenPort=packet_port, targetHost=LOOPBACK,
+                     targetPort=packet_port)
+            probe("almagest", "reverse-udp", f"Almagest reverse UDP bridge over {name}",
+                  port + 2, port, port + 1, reverse_target)
 
         portal = "Matrix reverse portal " + name
         reverse_portals.append(portal)
         allowed.append(portal)
         proxy = "Transport" if name == "reality" else "Backend"
         node(portal, "VlessServer", ["listen -> [Transport] Network", f"proxy -> [{proxy}] Network"],
-             address=f"{LOOPBACK}:{port + 4}", **transport, **portal_fields, users=[
+             address=f"{LOOPBACK}:{port + 4}", udpEnabled=udp, **transport, **portal_fields, users=[
                  {"id": role, "uuidSecret": secret, "reverseRole": role, "flow": flow}
                  for role, secret in (("bridge", "peer"), ("access", "matrix-reverse-access"))
              ])
-        xray_bridge(tag, port + 3, to_graph, graph_0rtt if encrypted else "none", flow)
+        xray_bridge(tag, port + 3, to_graph, graph_0rtt if encrypted else "none", flow, udp=udp)
         xray_out(xray_client, tag + "-access", port + 4, reverse_access, to_graph,
                  encryption=graph_0rtt if encrypted else "none", flow=flow)
-        xray_client.socks(port + 5, tag + "-access")
-        probe("almagest", "reverse-replace", f"Almagest reverse portal over {name}",
-              port + 5, port + 3, port + 4, reverse_target)
+        xray_client.socks(port + 5, tag + "-access", udp=udp)
+        if name != "raw":
+            probe("almagest", "reverse-replace", f"Almagest reverse portal over {name}",
+                  port + 5, port + 3, port + 4, reverse_target)
+        if udp:
+            probe("almagest", "reverse-udp", f"Almagest reverse UDP portal over {name}",
+                  port + 5, port + 3, port + 4, reverse_target)
 
         if encrypted:
             xray_bridge("reverse-wrong-key", port + 6, to_graph, peer_0rtt, vision)

@@ -112,5 +112,5 @@ func (s inbound) serveMuxPackets(ctx context.Context, stream net.Conn, dst M.Soc
 	if addressed {
 		encoding = singPacketEncoding
 	}
-	s.servePackets(ctx, nil, stream, encoding, dst, uuid.Nil, 0)
+	s.servePackets(ctx, nil, stream, encoding, dst, uuid.Nil, 0, nil)
 }

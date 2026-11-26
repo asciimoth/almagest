@@ -1799,7 +1799,7 @@
         "items": {
           "reverseEnabled": {
             "label": "Reverse bridge",
-            "help": "Connect a TCP server or PortMapping to the Reverse output. Each listener publishes its bound host and port."
+            "help": "Connect a TCP or UDP service or PortMapping to the Reverse output. Enable UDP on the portal to forward UDP associations."
           },
           "shareLabel": {
             "label": "Share label"
@@ -2108,7 +2108,7 @@
           },
           "udpEnabled": {
             "label": "Enable UDP",
-            "help": "Accept native UDP, XUDP, and packetaddr. Vision users use XUDP. XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
+            "help": "Accept native UDP, XUDP, and packetaddr for forward and reverse access users. Vision users use XUDP. Forward XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
           },
           "tlsEnabled": {
             "label": "Built-in TLS",

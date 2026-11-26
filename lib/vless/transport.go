@@ -541,8 +541,12 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 		return
 	}
-	if user.Reverse == roleAccess && (req.Command != vmess.CommandTCP || reverse.portal == nil) {
-		return
+	var portal *streammux.ReversePortal
+	if user.Reverse == roleAccess {
+		portal = reverse.portal
+		if portal == nil {
+			return
+		}
 	}
 	var route uint16
 	if s.vlessRoute && user.Reverse == "" {
@@ -575,7 +579,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			encoding = "packetaddr"
 		}
 	case vmess.CommandMux:
-		useTCPMux = flow == "" && s.mux.Protocol == streammux.Xray
+		useTCPMux = portal == nil && flow == "" && s.mux.Protocol == streammux.Xray
 		if useTCPMux && s.udpEnabled {
 			conn, useTCPMux, err = muxCarrier(conn)
 			if err != nil {
@@ -609,14 +613,14 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			if useTCPMux {
 				s.serveMux(ctx, conn)
 			} else {
-				s.servePackets(ctx, conn, payload, encoding, req.Destination, identity, route)
+				s.servePackets(ctx, conn, payload, encoding, req.Destination, identity, route, portal)
 			}
 		}
 		return
 	}
 	var target net.Conn
-	if user.Reverse == roleAccess {
-		target, err = reverse.portal.Dial(handshake, req.Destination)
+	if portal != nil {
+		target, err = portal.Dial(handshake, req.Destination)
 	} else {
 		target, err = s.proxy.Dial(handshake, "tcp", req.Destination.String())
 	}
@@ -624,7 +628,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		return
 	}
 	defer target.Close() //nolint:errcheck
-	if user.Reverse == roleAccess {
+	if portal != nil {
 		// Carrier loss must interrupt an access client blocked in either I/O direction.
 		var cancelRelay context.CancelFunc
 		ctx, cancelRelay = streammux.RelayContext(ctx, target)
@@ -641,7 +645,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}()
 	if _, err = conn.Write([]byte{wire.Version, 0}); err == nil && finishHandshake() {
 		copyStream(payload, target)
-		if user.Reverse == roleAccess {
+		if portal != nil {
 			// An Xray reverse stream ends in both directions. Release the
 			// upload even if the access client keeps its TCP write side open.
 			_ = raw.Close()

@@ -375,6 +375,10 @@ this access user to a service bound only on the portal's proxy Network must
 fail. The same fixtures on ports 14210 through 14213 use bare TCP. The fixture
 restarts Xray and repeats all four routes.
 
+For reverse UDP, enable UDP on the Almagest portal and bind a UDP service or a
+UDP PortMapping to the bridge's Reverse Network. The access UUID selects the
+bridge for TCP and UDP. Vision access clients use XUDP.
+
 ## V2Ray QUIC
 
 `Client quic` and `Server quic` use sing-box 1.12.0 in opposite roles with
@@ -559,6 +563,10 @@ fixture keys. It uses Vision, native VLESS Encryption, a `0rtt` client, and
 `600s` server tickets. The Xray portal log identifies the reverse command as
 `v1.rvs.cool` and confirms the route through the registered bridge.
 [Xray reverse profile](https://github.com/XTLS/Xray-docs-next/blob/main/docs/en/document/level-2/vless_reverse.md).
+Xray 26.11.9 also exchanges reverse UDP on the encrypted Vision profile and on
+bare RAW at port 20821. The probe checks DNS and high-port replies, including
+their source addresses and ports, and sends more data on the same reverse TCP
+stream after the UDP clients close.
 
 ### Reference limitations
 
@@ -600,6 +608,9 @@ fixture keys. It uses Vision, native VLESS Encryption, a `0rtt` client, and
   writes in both directions, and opens a new stream after the relay closes and
   replaces the carrier. Xray bridges with a wrong encryption key or an empty
   flow cannot reach the service on the encrypted Vision portal.
+- Almagest replaces each endpoint in the bare RAW and encrypted Vision reverse
+  UDP exchanges. The bridge uses two UDP PortMapping nodes on its Reverse
+  Network. The portal routes UDP from its authenticated access users.
 - Mihomo transfers the same first bytes to Almagest on port 20652 through Xray
   ECH termination on port 20653. The Xray fixture disables TCP splicing with
   `XRAY_BUF_SPLICE=false` so both directions use TLS. Almagest share preview and

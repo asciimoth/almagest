@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/asciimoth/gonnect"
+	vmess "github.com/sagernet/sing-vmess"
 	M "github.com/sagernet/sing/common/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -19,10 +21,15 @@ var reverseControl = M.Socksaddr{Fqdn: "reverse"}
 // UDP control stream locally. It closes draining when the portal asks for
 // a replacement. Existing streams continue until they close or ctx ends.
 func ServeReverseBridge(ctx context.Context, conn net.Conn, dial DialFunc, draining chan<- struct{}) {
+	ServeReverseBridgePackets(ctx, conn, dial, nil, draining)
+}
+
+// ServeReverseBridgePackets also accepts addressed UDP associations.
+func ServeReverseBridgePackets(ctx context.Context, conn net.Conn, dial DialFunc, packets func(context.Context, net.PacketConn), draining chan<- struct{}) {
 	if draining == nil {
 		draining = make(chan struct{})
 	}
-	(Config{Protocol: Xray, Streams: reverseStreams}).serve(ctx, conn, dial, nil, draining)
+	(Config{Protocol: Xray, Streams: reverseStreams}).serve(ctx, conn, dial, nil, reverseBridge{draining: draining, packets: packets})
 }
 
 // Xray sends one protobuf Control per datagram. A DRAIN retires the
@@ -80,7 +87,7 @@ func (p *ReversePortal) Serve(ctx context.Context, conn net.Conn) {
 	defer stop()
 	// Reserve the control slot and publish the carrier before the first
 	// outbound frame acknowledges VLESS registration to the bridge.
-	stream, err := s.add(0, reverseControl)
+	stream, err := s.add(0, vmess.NetworkUDP, reverseControl)
 	if err != nil {
 		return
 	}
@@ -116,6 +123,27 @@ func (p *ReversePortal) Serve(ctx context.Context, conn net.Conn) {
 }
 
 func (p *ReversePortal) Dial(ctx context.Context, dst M.Socksaddr) (net.Conn, error) {
+	stream, err := p.dial(ctx, vmess.NetworkTCP, dst)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+// DialPacket opens a UDP association on a registered carrier.
+func (p *ReversePortal) DialPacket(ctx context.Context, dst M.Socksaddr) (gonnect.PacketConn, error) {
+	dst = dst.Unwrap()
+	if !validXrayPacketAddress(dst) {
+		return nil, errXrayPacketAddress
+	}
+	stream, err := p.dial(ctx, vmess.NetworkUDP, dst)
+	if err != nil {
+		return nil, err
+	}
+	return &xrayPacketConn{xrayConn: stream}, nil
+}
+
+func (p *ReversePortal) dial(ctx context.Context, network byte, dst M.Socksaddr) (*xrayConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -137,7 +165,7 @@ func (p *ReversePortal) Dial(ctx context.Context, dst M.Socksaddr) (net.Conn, er
 	}
 	// Reserve capacity before another dial selects a carrier. Release the
 	// portal lock before writing the opening frame to the peer.
-	st, err := selected.add(0, dst)
+	st, err := selected.add(0, network, dst)
 	p.mu.Unlock()
 	if err != nil {
 		return nil, err
