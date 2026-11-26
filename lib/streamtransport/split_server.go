@@ -117,7 +117,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 				seq, err = strconv.ParseUint(sequence, 10, 64)
 				upload = err == nil
 			case sequence == "" && r.Method != http.MethodGet:
-				one = id == "" && !p.HTTP1 && (p.Mode == "auto" || p.Mode == "stream-one")
+				one = id == "" && (p.Mode == "auto" || p.Mode == "stream-one")
 				upload = one || id != "" && (p.Mode == "auto" || p.Mode == "stream-up")
 			}
 		}
@@ -147,10 +147,18 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			}
 		}
 		ctrl := http.NewResponseController(w)
+		if p.HTTP1 && upload && sequence == "" && ctrl.EnableFullDuplex() != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if one {
+			if p.HTTP1 {
+				w.Header().Set("Connection", "close")
+			}
 			if ctrl.Flush() == nil {
 				stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl,
-					local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
+					local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr),
+					interruptBodyRead: p.HTTP1}
 				stream.serve(r.Context(), handle)
 			}
 			return
@@ -200,11 +208,6 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			}
 		}()
 		if sequence == "" {
-			if p.HTTP1 && ctrl.EnableFullDuplex() != nil {
-				finish()
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
 			if ctrl.Flush() != nil {
 				finish()
 				return

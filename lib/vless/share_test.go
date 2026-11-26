@@ -23,6 +23,8 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=ws&security=tls&path=%2Fwith%20space&host=ws.example",
 		"type=grpc&authority=grpc.example&serviceName=Graph&mode=gun",
 		"type=xhttp&mode=stream-one&path=%2Fgraph&host=http.example",
+		"type=xhttp&mode=stream-one&security=none&alpn=http%2F1.1",
+		"type=xhttp&mode=stream-one&security=tls&alpn=http%2F1.1",
 		"type=grpc&mode=multi&serviceName=%2Fgraph%2Frpc%2FBatch",
 		"type=grpc&mode=multi&serviceName=%2Fgraph%2Frpc%2FPipe%7CBatch",
 		"type=http&security=tls&host=relay.test&path=%2Fgraph",
@@ -163,7 +165,6 @@ func TestShareRealityFingerprint(t *testing.T) {
 
 func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 	for _, tc := range []struct{ query, field string }{
-		{"type=xhttp&mode=stream-one&security=tls&alpn=http%2F1.1", "stream-one"},
 		{"type=xhttp&mode=packet-up&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":-8}}`), "extra"},
 		{"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"2001:db8::1","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.0"]}}}`), "extra"},
 		{"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.example","port":80,"security":"none","xhttpSettings":{"path":"/trimmed "}}}`), "path"},

@@ -30,7 +30,7 @@ func (p Profile) Client(ctx context.Context, carrier net.Conn) (net.Conn, error)
 		_ = carrier.Close()
 		return nil, err
 	}
-	if p.HTTP1 || p.Split() && p.DownloadALPN == "http/1.1" {
+	if p.Split() && (p.HTTP1 || p.DownloadALPN == "http/1.1") {
 		_ = carrier.Close()
 		return nil, errors.New("HTTP/1.1 XHTTP requires separate upload and download connections")
 	}

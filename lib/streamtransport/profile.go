@@ -128,9 +128,6 @@ func (p Profile) Validate() error {
 		if err := p.XHTTP.validate(endpoint, p.Mode, p.HTTP1); err != nil {
 			return err
 		}
-		if p.HTTP1 && p.Mode == "stream-one" {
-			return errors.New("XHTTP stream-one requires HTTP/2 or HTTP/3")
-		}
 		if p.DownloadALPN != "" && p.DownloadALPN != "http/1.1" && p.DownloadALPN != "h2" && p.DownloadALPN != "h3" {
 			return errors.New("select http/1.1, h2 or h3 for the download ALPN")
 		}

@@ -428,10 +428,12 @@ xhttp_targets_closed() {
  closed="$(grep -cFx 'partial transfer closed' "$E2E_RUNTIME/xhttp-target.log" || true)"
  [[ $closed -eq $xhttp_transfers ]]
 }
-for entry in 'packet-up cleartext 20200' 'packet-up tls 20210' 'packet-up proxy 20220' \
- 'stream-up cleartext 20230' 'stream-up tls 20240'; do
- read -r mode security base <<< "$entry"
- wait_node_label "$(node_id_by_name "Server XHTTP HTTP/1.1 $mode $security")" "127.0.0.1:$base" || fail "XHTTP HTTP/1.1 $mode $security listener"
+for entry in '20200 packet-up cleartext' '20210 packet-up tls' '20220 packet-up proxy' \
+ '20230 stream-up cleartext' '20240 stream-up tls' '21000 stream-one cleartext' '21010 stream-one tls' \
+ '21020 stream-up cleartext default-keepalive' '21030 stream-up tls default-keepalive'; do
+ read -r base mode security variant <<< "$entry"
+ label="XHTTP HTTP/1.1 $mode $security${variant:+ $variant}"
+ wait_node_label "$(node_id_by_name "Server $label")" "127.0.0.1:$base" || fail "$label listener"
  wait_socks_listener "$((base+3))"
  if [[ $security != proxy ]]; then
    if [[ $mode == packet-up ]]; then
@@ -441,17 +443,17 @@ for entry in 'packet-up cleartext 20200' 'packet-up tls 20210' 'packet-up proxy 
      vless_share import "$id" "$link" >/dev/null
    fi
    wait_socks_listener "$((base+2))"
-   check_xhttp_transfer "$((base+2))" "Almagest XHTTP HTTP/1.1 $mode $security client"
+   check_xhttp_transfer "$((base+2))" "Almagest $label client"
    if [[ $mode == packet-up ]]; then
      export_security=''
      if [[ $security == cleartext ]]; then export_security=none; fi
      export_link="$(vless_share export "$id" '' "$export_security" | jq -r '.')"
      [[ $export_link == *'alpn=http%2F1.1&'* ]] || fail "XHTTP HTTP/1.1 ALPN missing from $security export"
      vless_share import "$id" "$export_link" >/dev/null
-     check_xhttp_transfer "$((base+2))" "Almagest XHTTP HTTP/1.1 $mode $security reimport"
+     check_xhttp_transfer "$((base+2))" "Almagest $label reimport"
    fi
  fi
- check_xhttp_transfer "$((base+3))" "Xray XHTTP HTTP/1.1 $mode $security client"
+ check_xhttp_transfer "$((base+3))" "Xray $label client"
 done
 for entry in 'header 20250' 'cookie 20270'; do
  read -r placement base <<< "$entry"

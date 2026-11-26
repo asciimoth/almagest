@@ -379,6 +379,11 @@ func (l *lease) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	e.requests++
 	e.pending++
+	if p.profile.HTTP1 && r.Close {
+		// Retire a streaming upload when its lease ends, even if net/http
+		// reports the response EOF before it closes the carrier.
+		e.draining = true
+	}
 	p.mu.Unlock()
 	release := sync.OnceFunc(func() {
 		p.mu.Lock()

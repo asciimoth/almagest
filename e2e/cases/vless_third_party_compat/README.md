@@ -457,28 +457,31 @@ The compatibility case and the VLESS and stream transport race tests passed on
 The HTTP/1.1 fixtures use Xray 26.11.9 with empty flow, host `vless.test`, and
 path `/packet`. The cleartext Xray client uses its default HTTP version. The TLS
 clients select `http/1.1` with ALPN. Almagest selects `http/1.1` for both
-cleartext and TLS.
+cleartext and TLS. The streaming fixtures connect directly to the peer.
 
 | Mode and transport               | Port base    | Direction and checks                                                                                                  |
 | -------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
 | `packet-up`, cleartext and TLS   | 20200, 20210 | Both peer roles. The 1024-byte POST limit forces multiple numbered uploads.                                           |
 | `packet-up`, TLS through a proxy | 20220        | Xray client to Almagest. The proxy selects HTTP/1.1 and checks the backend's chunked GET response and numbered POSTs. |
-| `stream-up`, cleartext and TLS   | 20230, 20240 | Both peer roles. Read the GET while the POST remains open. The Xray server sets `scStreamUpServerSecs` to `-1`.       |
+| `stream-up`, cleartext and TLS   | 20230, 20240 | Both peer roles. The Xray server sets `scStreamUpServerSecs` to `-1`.                                                 |
+| `stream-one`, cleartext and TLS  | 21000, 21010 | Both peer roles. The Almagest server uses `auto` for cleartext and `stream-one` for TLS.                              |
+| `stream-up`, cleartext and TLS   | 21020, 21030 | Both peer roles. The Xray server uses its default upload-response keepalive.                                          |
 
-Each fixture cancels a transfer after receiving a partial response, checks that
-the target connection closes, and opens another session. The Almagest
-`packet-up` clients also transfer data after importing and reimporting a share
-link. An upstream loopback probe passed all three modes. With an Almagest client
-and an Xray server, HTTP/1.1 `stream-one` stalled before the first VLESS
-response. `stream-up` also stalled with Xray's default upload-response
-keepalive. Disabling that keepalive let `stream-up` transfer data. Almagest
-requires HTTP/2 or HTTP/3 for `stream-one`.
+Each fixture checks the first reply with the upload still open, sends more data,
+and checks both payloads byte for byte. The probe cancels an active transfer,
+checks that the target connection closes, and opens another session. Almagest
+`packet-up` clients repeat the transfer after importing and reimporting a share
+link.
 
-The Go tests also cover split sessions with one HTTP/2 or HTTP/3 leg and
-replacement of HTTP/1.1 upload connections after a `Connection: close` response.
+In `stream-one`, the streaming POST carries both tunnel directions. In
+`stream-up`, the client drains keepalive bytes from the POST response and reads
+tunnel replies from the GET. `TestXHTTP1StreamingPeer` checks both modes with a
+peer that flushes its POST response before reading the request body. Other Go
+tests cover split sessions with one HTTP/2 or HTTP/3 leg and replacement of
+HTTP/1.1 upload connections after a `Connection: close` response.
 
 The isolated compatibility case and the VLESS and stream transport race tests
-passed on 2026-11-25.
+passed on 2026-11-27.
 
 ## XHTTP request layout and padding
 

@@ -348,8 +348,13 @@ func (p Profile) xhttpRequest(ctx context.Context, method string, endpoint *url.
 	addXHTTPField(req, field, padding)
 	addXHTTPField(req, xhttpField{x.Session, x.SessionKey}, id)
 	addXHTTPField(req, xhttpField{x.Sequence, x.SequenceKey}, seq)
-	if body != nil && seq == "" && !x.NoGRPCHeader {
-		req.Header.Set("Content-Type", "application/grpc")
+	if body != nil && seq == "" {
+		// On HTTP/1.1, Connection: close lets net/http peers flush a
+		// response without draining the open upload to reuse the carrier.
+		req.Close = p.HTTP1
+		if !x.NoGRPCHeader {
+			req.Header.Set("Content-Type", "application/grpc")
+		}
 	}
 	if inHeaders {
 		encoded := base64.RawURLEncoding.EncodeToString(data)

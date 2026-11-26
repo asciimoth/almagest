@@ -456,6 +456,7 @@ func (n *settings) streamFields() []formular.Item {
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
 	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
+	mode.Help = "For cleartext or TLS HTTP/1.1, select http/1.1 in ALPN. Stream-one uses one streaming POST. Stream-up uses a streaming POST and a separate GET for replies."
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	seed := formular.TextField("mkcpSeed", "mKCP seed", c.stream.MKCPSeed, formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
 	seed.Help = "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."

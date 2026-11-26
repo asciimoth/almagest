@@ -55,6 +55,8 @@ func (p Profile) splitClient(ctx context.Context, carrier net.Conn, up, down req
 		var err error
 		if p.Mode == "stream-up" {
 			req := p.xhttpRequest(lifetime, x.Method, uploadURL, id, "", body, nil)
+			// Xray sends keepalive padding on the POST. Only the GET carries
+			// the tunnel response. Leave the POST body open while draining it.
 			err = p.readResponse(up, req, io.Discard)
 		} else {
 			err = p.sendPackets(lifetime, up, uploadURL, id, body)

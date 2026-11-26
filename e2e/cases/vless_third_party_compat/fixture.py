@@ -979,11 +979,13 @@ for label, socks, peer, service, key, fp in (
     share_links[label] = import_fixture(label, socks, peer, type="grpc", serviceName=service, security="reality",
                                        sni="vless.test", sid=short_id, fp=fp, pbk=key)
 
-for mode, security, base in (
-    ("packet-up", "cleartext", 20200), ("packet-up", "tls", 20210), ("packet-up", "proxy", 20220),
-    ("stream-up", "cleartext", 20230), ("stream-up", "tls", 20240),
+for base, mode, security, variant in (
+    (20200, "packet-up", "cleartext", ""), (20210, "packet-up", "tls", ""), (20220, "packet-up", "proxy", ""),
+    (20230, "stream-up", "cleartext", ""), (20240, "stream-up", "tls", ""),
+    (21000, "stream-one", "cleartext", ""), (21010, "stream-one", "tls", ""),
+    (21020, "stream-up", "cleartext", "default-keepalive"), (21030, "stream-up", "tls", "default-keepalive"),
 ):
-    name = f"{mode} {security}"
+    name = " ".join(filter(None, (mode, security, variant)))
     tls = security == "tls"
     xhttp = {"mode": mode, "host": "vless.test", "path": "/packet"}
     if mode == "packet-up":
@@ -1003,12 +1005,13 @@ for mode, security, base in (
     server = f"Server XHTTP HTTP/1.1 {name}"
     allowed.append(server)
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
-         address=f"127.0.0.1:{base}", xhttpMode="auto", users=[{"id": "peer", "uuidSecret": "peer"}], **fields)
+         address=f"127.0.0.1:{base}", xhttpMode=mode if mode == "stream-one" and tls else "auto",
+         users=[{"id": "peer", "uuidSecret": "peer"}], **fields)
     if security == "proxy":
         continue
     xhttp_server = dict(transport)
-    if mode == "stream-up":
-        # Xray's padding flush can block reads of its HTTP/1.1 POST body.
+    if mode == "stream-up" and not variant:
+        # Keep the stage 25 fixture with upload response padding disabled.
         xhttp_server["xhttpSettings"] = dict(xhttp, scStreamUpServerSecs=-1)
     if tls:
         xhttp_server.update(security="tls", tlsSettings={"alpn": ["http/1.1"], "certificates": [{

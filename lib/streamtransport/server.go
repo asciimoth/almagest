@@ -149,6 +149,8 @@ type serverStream struct {
 	readMu, writeMu sync.Mutex
 	mu              sync.Mutex
 	closed, writing bool
+
+	interruptBodyRead bool
 }
 
 func (c *serverStream) serve(ctx context.Context, handle func(context.Context, net.Conn)) {
@@ -203,6 +205,11 @@ func (c *serverStream) Close() error {
 	c.closed = true
 	if c.writing {
 		_ = c.ctrl.SetWriteDeadline(time.Now())
+	}
+	if c.interruptBodyRead {
+		// Closing an HTTP/1.1 request body can wait for a pending read or
+		// drain an unfinished upload. Interrupt the socket read first.
+		_ = c.ctrl.SetReadDeadline(time.Now())
 	}
 	return c.body.Close()
 }
