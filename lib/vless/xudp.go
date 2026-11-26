@@ -11,8 +11,9 @@ import (
 const maxRecoverableXUDPAssociations = 256
 
 type xudpKey struct {
-	user uuid.UUID
-	id   [8]byte
+	user  uuid.UUID
+	route uint16
+	id    [8]byte
 }
 
 // Each listener run owns a registry for its authenticated users and proxy route.
@@ -37,7 +38,7 @@ func (x *xudpAssociations) bind(r *packetRelay, f packetFrame) *packetBinding {
 	if x.ctx.Err() != nil {
 		return nil
 	}
-	key := xudpKey{user: r.user, id: f.globalID}
+	key := xudpKey{user: r.user, route: r.route, id: f.globalID}
 	if a := x.sessions[key]; a != nil {
 		a.mu.Lock()
 		switch {

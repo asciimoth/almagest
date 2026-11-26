@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -35,6 +36,8 @@ type downloadOptions struct {
 
 type config struct {
 	reverseEnabled  bool
+	vlessRoute      bool
+	routes          []uint16
 	fallbacks       []fallbackRule
 	mux             streammux.Config
 	stream          streamtransport.Profile
@@ -52,7 +55,8 @@ type config struct {
 
 // Display names, row order and inactive TLS fields do not affect open sessions.
 func (c config) sameRuntime(next config) bool {
-	if c.reverseEnabled != next.reverseEnabled {
+	if c.reverseEnabled != next.reverseEnabled || c.vlessRoute != next.vlessRoute ||
+		(c.vlessRoute && !slices.Equal(c.routes, next.routes)) {
 		return false
 	}
 	if !maps.Equal(newFallbackTable(c.fallbacks), newFallbackTable(next.fallbacks)) {
@@ -408,6 +412,26 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.udpEnabled = v
 	}
+	if c.server {
+		if raw, ok := values["vlessRoute"]; ok {
+			v, valid := formular.BoolValue(raw)
+			if !valid {
+				return c, errors.New("invalid VLESS route mode")
+			}
+			c.vlessRoute = v
+		}
+		if raw, ok := values["routes"]; ok {
+			value, valid := formular.StringValue(raw)
+			if !valid {
+				return c, errors.New("invalid VLESS routes")
+			}
+			routes, err := parseRouteValues(value)
+			if err != nil {
+				return c, err
+			}
+			c.routes = routes
+		}
+	}
 	// Older server profiles can still include this outbound-only field.
 	if raw, ok := values["packetEncoding"]; ok && !c.server {
 		v, ok := formular.StringValue(raw)
@@ -562,6 +586,7 @@ func (c config) values() map[string]any {
 		v["scMaxBufferedPosts"] = c.stream.MaxBufferedPosts
 	}
 	if c.server {
+		v["vlessRoute"], v["routes"] = c.vlessRoute, formatRouteValues(c.routes)
 		v["decryption"] = c.decryption
 		v["decryptionSecret"] = c.decryptionSecret
 	} else {
@@ -672,12 +697,15 @@ func normalizeUserID(value string) (uuid.UUID, error) {
 	return uuid.Nil, errors.New("enter a canonical UUID or a custom ID of 1 to 30 UTF-8 bytes")
 }
 
-// Each worker owns an immutable table. If two rows resolve to the same UUID,
-// disable both until the operator resolves the conflict.
+// Each worker owns an immutable table. Disable all rows that match the same key.
 func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[string]string) {
 	ids := map[uuid.UUID]account{}
 	issues := map[string]string{}
 	owner := map[uuid.UUID]string{}
+	duplicate := "duplicate UUID"
+	if c.vlessRoute {
+		duplicate = "duplicate UUID when ignoring the VLESS route bytes"
+	}
 	for _, u := range c.users {
 		if u.Secret == "" {
 			continue // A saved row can wait for explicit UUID generation.
@@ -687,9 +715,10 @@ func (c config) credentials(base *nodekit.Base) (map[uuid.UUID]account, map[stri
 			issues[u.ID] = err.Error()
 			continue
 		}
+		id = accountKey(id, c.vlessRoute)
 		if prev, ok := owner[id]; ok {
-			issues[prev] = "duplicate UUID"
-			issues[u.ID] = "duplicate UUID"
+			issues[prev] = duplicate
+			issues[u.ID] = duplicate
 			delete(ids, id)
 			continue
 		}

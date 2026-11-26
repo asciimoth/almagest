@@ -162,6 +162,32 @@ vless_share() {
  cli raw --surface secrets --method "vless_$method" --payload \
    "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
 }
+log 'checking Xray route values in VLESS UUIDs'
+for entry in 'UUID routes|20400' 'UUID routes Vision|20401' 'UUID exact|20402'; do
+ IFS='|' read -r name port <<< "$entry"
+ wait_node_label "$(node_id_by_name "$name")" "127.0.0.1:$port"
+done
+for port in {20410..20418}; do
+ wait_socks_listener "$port"
+done
+for port in 20410 20412; do
+ reverse_get "$port" http://127.0.0.1:18090/ 'UUID route 1' || fail "UUID route 1 on $port"
+ reverse_get "$((port+1))" http://127.0.0.1:18090/ 'UUID route 14514' || fail "UUID route 14514 on $((port+1))"
+done
+expect_rejection 20414 http://127.0.0.1:18090/
+expect_rejection 20415 http://127.0.0.1:18090/
+reverse_get 20416 http://127.0.0.1:18090/ 'Almagest target' || fail 'exact UUID rejected'
+reverse_get 20418 http://127.0.0.1:18090/ 'Almagest target' || fail 'unlisted UUID route did not use proxy'
+route_import="$(node_id_by_name 'Import uuid-route')"
+route_uri="$(jq -r '."uuid-route"' routing-links.json)"
+vless_share import "$route_import" "$route_uri" >/dev/null
+retry "$ALMAGEST_E2E_TIMEOUT" 'imported UUID route on Xray' reverse_get 20417 http://127.0.0.1:18091/ 'Xray target'
+route_export="$(vless_share export "$route_import" '' none | jq -r '.')"
+[[ ${route_export%%@*} == "${route_uri%%@*}" ]] || fail 'UUID route changed during share export'
+vless_share import "$route_import" "${route_uri/-38b2-/-38b3-}" >/dev/null
+wait_socks_listener 20417
+expect_rejection 20417 http://127.0.0.1:18091/
+grep -Fq 'taking detour [UUID route denied]' "$E2E_RUNTIME/xray-routing.log" || fail 'changed UUID did not reach the Xray blackhole rule'
 log 'checking Almagest substitutions for the additional VLESS matrix'
 wait_node_label "$(node_id_by_name 'Matrix sing mux inbound')" '127.0.0.1:20541'
 wait_node_label "$(node_id_by_name 'Matrix packetaddr inbound')" '127.0.0.1:20566'

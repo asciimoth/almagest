@@ -29,6 +29,7 @@ type packetRelay struct {
 	sessions     map[uint16]*packetBinding
 	recovery     *xudpAssociations
 	user         uuid.UUID
+	route        uint16
 }
 
 type packetAssociation struct {
@@ -112,13 +113,13 @@ func (b *packetBinding) release(keep bool) {
 	}
 }
 
-func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, encoding string, destination M.Socksaddr, user uuid.UUID) {
+func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, encoding string, destination M.Socksaddr, user uuid.UUID, route uint16) {
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
 		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: encoding,
 		ctx: ctx, cancel: cancel, idle: time.AfterFunc(packetIdleTimeout, cancel),
-		sessions: make(map[uint16]*packetBinding), recovery: s.xudp, user: user,
+		sessions: make(map[uint16]*packetBinding), recovery: s.xudp, user: user, route: route,
 	}
 	defer func() {
 		// Publish retained associations before the peer sees the carrier close.

@@ -28,6 +28,17 @@ ML-DSA-65 key pairs, and a CA that signs the peer certificates for each run. The
 daemon loads one separate test CA as its system root. The signed REALITY target
 uses a larger certificate. Custom ID fixtures generate separate credentials.
 
+## Xray UUID route values
+
+Xray 26.11.9 sends route values `1` and `14514` in two variants of the same
+UUID. Both plain RAW and Vision reach different graph Networks at the same
+destination address. The Vision listener also has a fallback service. A change
+outside the route bytes fails authentication, and a listener with default UUID
+matching rejects a variant. An unlisted value reaches the default proxy Network.
+An imported client link reaches an Xray server with a `vlessRoute` rule for
+`14514`. The client preserves the UUID on export, and changing its route value
+selects Xray's blackhole rule.
+
 ## Xray mKCP
 
 The `xray-mkcp.json` and `mkcp_transfer.py` fixtures run Xray 26.11.9 in both

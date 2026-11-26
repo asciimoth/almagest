@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
@@ -404,6 +406,8 @@ type inbound struct {
 	proxy      gonnect.Network
 	udpEnabled bool
 	xudp       *xudpAssociations
+	vlessRoute bool
+	routes     map[uint16]links.NetworkCloser
 }
 
 func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration) {
@@ -464,7 +468,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		conn = prefixConn{Conn: carrier, reader: io.MultiReader(bytes.NewReader(first), carrier)}
 		var known bool
 		if count >= 18 && first[0] == wire.Version {
-			_, known = s.users[uuid.UUID(first[1:17])]
+			_, known = s.users[accountKey(uuid.UUID(first[1:17]), s.vlessRoute)]
 		}
 		if !known {
 			var state tls.ConnectionState
@@ -479,7 +483,8 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	if err != nil {
 		return
 	}
-	user, ok := s.users[req.UUID]
+	identity := accountKey(req.UUID, s.vlessRoute)
+	user, ok := s.users[identity]
 	flow := user.Flow
 	if !ok || flow != req.Flow {
 		return
@@ -495,6 +500,16 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	if user.Reverse == roleAccess && req.Command != vmess.CommandTCP {
 		return
+	}
+	var route uint16
+	if s.vlessRoute && user.Reverse == "" {
+		route = binary.BigEndian.Uint16(req.UUID[6:8])
+		if network, listed := s.routes[route]; listed {
+			if !links.NetworkIsReady(network) {
+				return
+			}
+			s.proxy = network
+		}
 	}
 	// Packetaddr opens a UDP association at the reserved hostname and port zero.
 	packetAddrRequest := req.Command == vmess.CommandUDP && req.Destination == packetAddrEndpoint
@@ -551,7 +566,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			if useTCPMux {
 				s.serveMux(ctx, conn)
 			} else {
-				s.servePackets(ctx, conn, payload, encoding, req.Destination, req.UUID)
+				s.servePackets(ctx, conn, payload, encoding, req.Destination, identity, route)
 			}
 		}
 		return

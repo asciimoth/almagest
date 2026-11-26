@@ -32,6 +32,7 @@ import (
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 	"github.com/gofrs/uuid/v5"
+	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -118,6 +119,175 @@ func TestServerStartsWithRestoredProxyRouter(t *testing.T) {
 		t.Fatal("server did not reopen its listener", err)
 	}
 	_ = c.Close()
+}
+
+func TestVLESSRouteCredentialLifecycle(t *testing.T) {
+	e := e2etest.NewNodeE2E(t)
+	network := e.DebugSystem.OutNetwork
+	target, err := network.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = target.Close() })
+	go func() {
+		for {
+			c, err := target.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+		}
+	}()
+	server := e.AddNode(vless.NodeTypeVlessServer, "server")
+	transport := e.AddNode("almagest/OutNetwork", "transport")
+	e.SubscribeMenus(server)
+	address := fmt.Sprintf("127.0.0.1:%d", e2etest.TestPort())
+	const (
+		first    = "f1a8af42-d999-5000-a509-d8231912322a"
+		variant  = "f1a8af42-d999-38b2-a509-d8231912322a"
+		second   = "cfa9b519-395c-4631-9b23-a230dd549987"
+		conflict = "f1a8af42-d999-0001-a509-d8231912322a"
+	)
+	set := func(selector, id, owner string) {
+		e.Secrets.SetSecret(selector, storage.Secret{Value: id}, owner)
+	}
+	set("first", first, "server")
+	set("second", second, "server")
+	set("conflict", conflict, "server")
+	rows := func(selector string) []formular.ArrayElementValue {
+		return []formular.ArrayElementValue{
+			{ID: "first", Template: "user", Values: map[string]any{"uuidSecret": "first"}},
+			{ID: "second", Template: "user", Values: map[string]any{"uuidSecret": selector}},
+		}
+	}
+	applyConfig(e, server, map[string]any{"address": address, "tlsEnabled": false, "users": rows("conflict")})
+	link := func(port string) uint64 {
+		return e.MustAddTypedLinkByPortName(links.TypeNetwork, transport, "left", "Network", server, "right", port)
+	}
+	link("listen")
+	link("proxy")
+	e.WaitNodeLabel(server, address)
+	dial := func(id string) net.Conn {
+		t.Helper()
+		raw, err := network.Dial(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := wire.NewConn(raw, uuid.Must(uuid.FromString(id)), vmess.CommandTCP, M.ParseSocksaddr(target.Addr().String()), "")
+		t.Cleanup(func() { _ = conn.Close() })
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		return conn
+	}
+	echo := func(c net.Conn) {
+		t.Helper()
+		_ = c.SetDeadline(time.Now().Add(time.Second))
+		if _, err := c.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		var b [1]byte
+		if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
+			t.Fatalf("echo = %q, %v", b[:], err)
+		}
+	}
+	waitFormError := func() {
+		t.Helper()
+		e2etest.Eventually(t, func() bool {
+			item, ok := e.MenuItem(server, "config", "configError")
+			return ok && strings.Contains(item.Text, "check the UUID secret")
+		}, "ambiguous route accounts rejected")
+	}
+	applyConfig(e, server, map[string]any{"vlessRoute": true, "routes": "14514"})
+	waitFormError()
+	echo(dial(first))
+	echo(dial(conflict))
+	applyConfig(e, server, map[string]any{"vlessRoute": true, "routes": "14514", "users": rows("second")})
+	e.WaitNodeLabel(server, address)
+	routeLink := link("route 14514")
+	e.WaitNodeLabel(server, address)
+	echo(dial(variant))
+
+	applyConfig(e, server, map[string]any{"vlessRoute": false})
+	e.WaitNodeLabel(server, address)
+	e.Engine.RemoveLink("main", routeLink)
+	e.Engine.Undo("main")
+	port, ok := e.Engine.PortSnapshot("main", e.NodePort(server, "right", "route 14514"))
+	if !ok || len(port.Links) != 1 || port.Links[0] != routeLink {
+		t.Fatal("Undo did not restore the inactive route link")
+	}
+
+	applyConfig(e, server, map[string]any{"vlessRoute": true})
+	e.WaitNodeLabel(server, address)
+	active := dial(variant)
+	echo(active)
+	applyConfig(e, server, map[string]any{"routes": "14514, 14514"})
+	echo(active)
+
+	applyConfig(e, server, map[string]any{"users": rows("conflict")})
+	waitFormError()
+	echo(active)
+	echo(dial(second))
+	notify := func(selector string) {
+		t.Helper()
+		if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: selector, SecretNameNew: selector}}}) {
+			t.Fatal("inbox closed")
+		}
+	}
+	set("second", conflict, "server")
+	notify("second")
+	e.WaitNodeLabel(server, "no usable UUID secrets")
+	requireClosedConnection(t, active)
+
+	set("second", second, "server")
+	notify("second")
+	e.WaitNodeLabel(server, address)
+	active = dial(variant)
+	echo(active)
+	set("first", first, "other")
+	notify("first")
+	e.WaitNodeLabel(server, address)
+	requireClosedConnection(t, active)
+	rejected := dial(variant)
+	_, _ = rejected.Write([]byte("x"))
+	requireClosedConnection(t, rejected)
+	echo(dial(second))
+
+	set("first", first, "server")
+	notify("first")
+	e.WaitNodeLabel(server, address)
+	active = dial(variant)
+	echo(active)
+	e.Engine.RemoveLink("main", routeLink)
+	e.WaitNodeLabel(server, address)
+	requireClosedConnection(t, active)
+	unlinked := dial(variant)
+	_, _ = unlinked.Write([]byte("x"))
+	requireClosedConnection(t, unlinked)
+	echo(dial(second))
+	link("route 14514")
+	e.WaitNodeLabel(server, address)
+	echo(dial(variant))
+
+	saved := configer.NewMemory(nil)
+	if err := e.Engine.SaveConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	logs := logging.NewDebugLogFactory(64)
+	restored, err := almagest.BuildEngine(t.Context(), saved, logs, e.DebugSystem, nil, nil, e.Secrets, nil, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	restoredE := e2etest.NewNodeE2EFromEngine(t, restored, logs, e.DebugSystem, e.Secrets)
+	restoredServer := testkit.NodeIDByName(t, restored, "main", "server")
+	restoredE.WaitNodeLabel(restoredServer, address)
+	port, ok = restored.PortSnapshot("main", restoredE.NodePort(restoredServer, "right", "route 14514"))
+	if !ok || len(port.Links) != 1 {
+		t.Fatal("saved configuration did not restore the route link")
+	}
+	echo(dial(variant))
 }
 
 func TestUserRevocationAndListenerLifecycle(t *testing.T) {

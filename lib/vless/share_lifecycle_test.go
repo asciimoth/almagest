@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/mlkem"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -327,6 +328,36 @@ func TestGenerateUUIDAfterInterruptedSave(t *testing.T) {
 			t.Fatal("retry created a replacement secret")
 		}
 	})
+}
+
+func TestVLESSRouteRejectsRecoveredCredentialConflict(t *testing.T) {
+	secrets := e2etest.NewSecretsStorage()
+	secrets.SetSecret("current", storage.Secret{Value: "f1a8af42-d999-5000-a509-d8231912322a"}, "server")
+	owner := fmt.Sprintf("vless.user.%x", sha256.Sum256([]byte("phone")))
+	if _, err := secrets.NewGeneratedSecret(storage.Secret{Value: "f1a8af42-d999-38b2-a509-d8231912322a"}, "server", owner); err != nil {
+		t.Fatal(err)
+	}
+	e, saves := shareEngine(t, map[string]any{"server": map[string]any{
+		"Class": vless.NodeTypeVlessServer, "tlsEnabled": false, "vlessRoute": true,
+		"users": []any{map[string]any{"id": "current", "uuidSecret": "current"}, map[string]any{"id": "phone"}},
+	}}, secrets)
+	node := testkit.NodeIDByName(t, e.Engine, "main", "server")
+	e.SubscribeMenus(node)
+	if !e.Engine.SendNodeFormularMsgAndWait("main", node, formular.ButtonPressMessage{
+		MessageBase: formular.MessageBase{MenuID: pasta.NodeMenuID(node)}, BlockID: "config", ButtonID: "generateUUID",
+		ElementPath: []formular.ElementPathSegment{{ArrayFieldID: "users", ElementID: "phone"}},
+	}) {
+		t.Fatal("generate action was not delivered")
+	}
+	e2etest.Eventually(t, func() bool {
+		item, ok := e.MenuItem(node, "config", "configError")
+		return ok && strings.Contains(item.Text, "duplicate UUID")
+	}, "generation rejects the conflicting recovered UUID")
+	select {
+	case <-saves:
+		t.Fatal("conflicting credential requested a configuration save")
+	default:
+	}
 }
 
 func TestImportFailurePreservesLiveSelectorRename(t *testing.T) {

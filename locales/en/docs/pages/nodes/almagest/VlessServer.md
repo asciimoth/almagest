@@ -66,6 +66,20 @@ custom ID and its mapped UUID cannot occupy separate rows. The listener stops
 when no valid users remain. Credential changes close current sessions before the
 new user table takes effect.
 
+Enable **Xray UUID routing** (`vlessRoute`) to use the third UUID group as a
+route value. In this mode, the server authenticates the other 14 bytes and
+applies the permissions of the matched user. For example, the group `38b2`
+selects decimal route `14514`. Any authenticated forward user can request any
+route value. The server rejects accounts that differ only in this group. With
+the option off, the server matches the full UUID.
+
+Enter the decimal values in **VLESS route values** (`routes`), one per line.
+Connect each **route N** port to the Network that reaches its destinations. An
+unlisted value uses **proxy**. A listed value needs a ready Network on its route
+port. This selection applies to TCP, UDP, and forward mux requests. XUDP
+recovery also requires the same requested value. Reverse access continues to use
+its authenticated bridge.
+
 To generate a credential, apply a user row with an empty UUID selector, then
 select **Generate UUID** on that row. If a save is interrupted, use the same
 action to recover the pending UUID. To replace a credential, clear its selector

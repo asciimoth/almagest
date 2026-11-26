@@ -315,6 +315,12 @@ func (n *settings) block() formular.Block {
 			f.Elements = append(f.Elements, row)
 		}
 		items = append(items, formular.Item{Type: formular.ItemField, ID: "users", Label: "Users", Field: f})
+		mode := formular.CheckboxField("vlessRoute", "Xray UUID routing", c.vlessRoute)
+		mode.Help = "Use the third UUID group as a route value. Authenticate the other UUID bytes."
+		routes := formular.MultilineTextField("routes", "VLESS route values", formatRouteValues(c.routes),
+			formular.ReadonlyWhen(formular.FieldEquals("vlessRoute", false)))
+		routes.Help = "Enter a decimal value from 0 to 65535 per line. Connect each route port to a destination Network. Unlisted values use proxy."
+		items = append(items, mode, routes)
 		items = append(items, fallbackField(c.fallbacks))
 	} else {
 		items = append(items,

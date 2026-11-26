@@ -730,10 +730,10 @@ routing_out = [{"tag": "target", "protocol": "freedom", "settings": {"finalRules
 ]}}]
 
 
-def routing_client(tag, socks, port, settings, *, encryption="none"):
+def routing_client(tag, socks, port, settings, *, encryption="none", user_id=identity, flow=""):
     routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": socks, "protocol": "socks"})
     routing_out.append({"tag": tag, "protocol": "vless", "settings": {
-        "address": "127.0.0.1", "port": port, "id": identity, "encryption": encryption},
+        "address": "127.0.0.1", "port": port, "id": user_id, "encryption": encryption, "flow": flow},
         "streamSettings": settings})
     routing_rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
@@ -864,11 +864,11 @@ Path("v2fly-packetaddr.json").write_text(json.dumps({
 }))
 
 
-def import_fixture(tag, socks, peer, **fields):
+def import_fixture(tag, socks, peer, *, user_id=identity, **fields):
     node("Import " + tag, "VlessClient", ["out -> [Transport] Network"], tlsEnabled=False)
     node("SOCKS import " + tag, "LocalProxy", [f"proxy -> [Import {tag}] Network"],
          socksHost="127.0.0.1", socksPort=socks, wsHost="", wsPort=0)
-    return f"vless://{identity}@127.0.0.1:{peer}?" + urlencode(dict(encryption="none", **fields))
+    return f"vless://{user_id}@127.0.0.1:{peer}?" + urlencode(dict(encryption="none", **fields))
 
 
 share_links = {
@@ -1081,6 +1081,52 @@ Path("mihomo-layout.json").write_text(json.dumps({
     "socks-port": 20276, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "warning",
     "proxies": layout_peers, "rules": ["MATCH,vless-layout"],
 }))
+
+route_values = (1, 14514)
+route_identity = UUID(identity).bytes
+route_ids = [str(UUID(bytes=route_identity[:6] + value.to_bytes(2, "big") + route_identity[8:]))
+             for value in route_values]
+changed_id = str(UUID(int=UUID(route_ids[0]).int ^ 1))
+for value in route_values:
+    node(f"Backend UUID route {value}", "MockNetwork")
+    node(f"HTTP UUID route {value}", "HttpServer", [f"Network -> [Backend UUID route {value}] Network"],
+         host="127.0.0.1", port=18090, response=f"UUID route {value}")
+
+for tag, port, tls, flow, socks in (
+    ("UUID routes", 20400, False, "", 20410),
+    ("UUID routes Vision", 20401, True, "xtls-rprx-vision", 20412),
+):
+    graph_links = ["listen -> [Transport] Network", "proxy -> [Backend] Network"]
+    graph_links.extend(f"route {value} -> [Backend UUID route {value}] Network" for value in route_values)
+    fallbacks = []
+    if tls:
+        graph_links.append("fallback -> [Backend] Network")
+        fallbacks.append({"id": "default", "dest": 18090})
+    node(tag, "VlessServer", graph_links,
+         address=f"127.0.0.1:{port}", tlsEnabled=tls, serverName="vless.test",
+         vlessRoute=True, routes="\n".join(map(str, route_values)), fallbacks=fallbacks,
+         users=[{"id": "peer", "uuidSecret": "peer", "flow": flow}])
+    allowed.append(tag)
+    for offset, user_id in enumerate(route_ids):
+        routing_client(f"{tag} {offset}", socks + offset, port, stream(False, "vision" if tls else "bare"),
+                       user_id=user_id, flow=flow)
+
+routing_client("UUID route wrong account", 20414, 20400, {"network": "raw"}, user_id=changed_id)
+node("UUID exact", "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
+     address="127.0.0.1:20402", tlsEnabled=False, users=[{"id": "peer", "uuidSecret": "peer"}])
+allowed.append("UUID exact")
+routing_client("UUID exact mismatch", 20415, 20402, {"network": "raw"}, user_id=route_ids[0])
+routing_client("UUID exact match", 20416, 20402, {"network": "raw"})
+routing_client("UUID route unlisted", 20418, 20400, {"network": "raw"})
+
+routing_server("UUID route on Xray", 20403, {"network": "raw"})
+routing_out.append({"tag": "UUID route denied", "protocol": "blackhole"})
+routing_rules += [
+    {"type": "field", "inboundTag": ["UUID route on Xray"], "vlessRoute": 14514, "outboundTag": "target"},
+    {"type": "field", "inboundTag": ["UUID route on Xray"], "outboundTag": "UUID route denied"},
+]
+share_links["uuid-route"] = import_fixture("uuid-route", 20417, 20403, user_id=route_ids[1],
+                                          type="tcp", security="none")
 
 Path("routing-links.json").write_text(json.dumps(share_links))
 Path("xray-routing.json").write_text(json.dumps({"log": {"loglevel": "info"}, "inbounds": routing_in,

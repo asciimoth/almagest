@@ -82,10 +82,15 @@ func (n *settings) generate(row string) error {
 				return err
 			}
 		}
-		if _, err := resolveUUID(&n.Base, key); err != nil {
+		next.users[i].Secret = key
+		if next.vlessRoute {
+			_, issues := next.credentials(&n.Base)
+			if reason := issues[row]; reason != "" {
+				return errors.New(reason)
+			}
+		} else if _, err := resolveUUID(&n.Base, key); err != nil {
 			return err
 		}
-		next.users[i].Secret = key
 		return n.saveCredential(&credentialSave{next: next, key: key, commit: true})
 	}
 	return errors.New("apply the new user row before generating its UUID")

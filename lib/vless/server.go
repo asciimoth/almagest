@@ -24,6 +24,7 @@ type serverNode struct {
 	listen, proxy, fallback, listenLink, proxyLink, fallbackLink uint64
 	stopped                                                      bool
 	listenNetwork, proxyNetwork, fallbackNetwork                 links.NetworkCloser
+	routePorts                                                   map[uint64]*routePort
 	listenMetadata                                               links.NetworkMetadata
 	listenHost                                                   string
 	worker                                                       *nodekit.RestartableWorker
@@ -59,6 +60,10 @@ func (n *serverNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, 
 			return err
 		}
 	}
+	n.restoreRoutePorts(nodekit.RestoredRightPorts(restored))
+	if err := n.reviewRoutePorts(true); err != nil {
+		return err
+	}
 	if err := n.config.validate(); err != nil {
 		n.runtimeError = err.Error()
 	}
@@ -71,6 +76,9 @@ func (n *serverNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, 
 }
 
 func (n *serverNode) OnReady() error {
+	if err := n.reviewRoutePorts(false); err != nil {
+		return err
+	}
 	if !links.NetworkIsReady(n.listenNetwork) {
 		n.RequestPort(n.listen)
 	}
@@ -79,6 +87,11 @@ func (n *serverNode) OnReady() error {
 	}
 	if len(n.config.fallbacks) > 0 && !links.NetworkIsReady(n.fallbackNetwork) {
 		n.RequestPort(n.fallback)
+	}
+	for port, route := range n.routePorts {
+		if !links.NetworkIsReady(route.network) {
+			n.RequestPort(port)
+		}
 	}
 	if n.worker == nil && n.stopping == nil {
 		n.restart()
@@ -100,13 +113,17 @@ func (n *serverNode) OnStop() {
 	_ = links.CloseNetwork(n.listenNetwork)
 	_ = links.CloseNetwork(n.proxyNetwork)
 	_ = links.CloseNetwork(n.fallbackNetwork)
+	for _, route := range n.routePorts {
+		_ = links.CloseNetwork(route.network)
+		route.network = nil
+	}
 	n.fallbackNetwork = nil
 	n.listenNetwork = nil
 	n.proxyNetwork = nil
 }
 
 func (n *serverNode) PreLinkAdd(port uint64, linkType, direction string) error {
-	if (port != n.listen && port != n.proxy && port != n.fallback) || linkType != links.TypeNetwork || direction != "right" {
+	if (port != n.listen && port != n.proxy && port != n.fallback && n.routePorts[port] == nil) || linkType != links.TypeNetwork || direction != "right" {
 		return pasta.LinkTypeErr(linkType)
 	}
 	if n.PortHasLinks(port) {
@@ -116,6 +133,11 @@ func (n *serverNode) PreLinkAdd(port uint64, linkType, direction string) error {
 }
 
 func (n *serverNode) OnLinkAdd(link, port uint64, _, _ string) error {
+	if route := n.routePorts[port]; route != nil {
+		route.link = link
+		n.checkNetworkLink(link)
+		return nil
+	}
 	if port == n.listen {
 		n.listenLink = link
 	}
@@ -160,7 +182,17 @@ func (n *serverNode) OnLinkRemoved(link uint64, port uint64, _, _ string) error 
 			return nil
 		}
 	default:
-		return nil
+		route := n.routePorts[port]
+		if route == nil || route.link != link {
+			return nil
+		}
+		route.link = 0
+		_ = links.CloseNetwork(route.network)
+		route.network = nil
+		if !n.config.hasRoute(route.value) {
+			// Keep the endpoint so workspace Undo can restore the link.
+			return nil
+		}
 	}
 	n.restart()
 	return nil
@@ -209,6 +241,15 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 			return nil
 		}
 	default:
+		route := n.routePorts[event.ReceiverPort]
+		if route == nil || route.link != event.Link {
+			return nil
+		}
+		next, changed := links.AcceptNetworkPayload(n.W, n.ID, event, route.network)
+		route.network = next
+		if n.config.hasRoute(route.value) && changed {
+			n.restart()
+		}
 		return nil
 	}
 	// A router can go down and back up while keeping the same wrapper.
@@ -237,6 +278,12 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		link := msg.link
 		if (link == n.listenLink && !links.NetworkIsReady(n.listenNetwork)) || (link == n.proxyLink && !links.NetworkIsReady(n.proxyNetwork)) || (link == n.fallbackLink && !links.NetworkIsReady(n.fallbackNetwork)) {
 			std.RequestLocked(n.W, n.ID, link)
+		}
+		for _, route := range n.routePorts {
+			if link == route.link && !links.NetworkIsReady(route.network) {
+				std.RequestLocked(n.W, n.ID, link)
+				break
+			}
 		}
 	case serverStopped:
 		if msg.worker == n.stopping {
@@ -288,7 +335,23 @@ func (n *serverNode) sameRealityKey() bool {
 	return err == nil && next != nil && bytes.Equal(next.privateKey, n.activeReality.privateKey) && bytes.Equal(next.signingKey, n.activeReality.signingKey)
 }
 
-func (n *serverNode) OnFormularMsg(m any) error { return n.form(m, n.restart) }
+func (n *serverNode) OnFormularMsg(m any) error {
+	var reviewErr error
+	err := n.form(m, func() {
+		reviewErr = n.reviewRoutePorts(false)
+		n.restart()
+	})
+	if reviewErr != nil {
+		n.formError = reviewErr.Error()
+		n.sendConfig()
+	}
+	return err
+}
+
+func (n *serverNode) OnPortRemoved(port uint64, _ string) error {
+	delete(n.routePorts, port)
+	return nil
+}
 
 func (n *serverNode) selectListenHost(previous string) string {
 	host, _, _ := net.SplitHostPort(n.config.address)
@@ -354,7 +417,12 @@ func (n *serverNode) start() {
 		n.runtimeError = err.Error()
 		return
 	}
-	service := inbound{portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork, mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.runtimeStream(), decryption: dec, reality: reality, tls: cfg, users: users, proxy: n.proxyNetwork, udpEnabled: n.config.udpEnabled}
+	service := inbound{
+		portal: &streammux.ReversePortal{}, fallbacks: newFallbackTable(n.config.fallbacks), fallback: n.fallbackNetwork,
+		mux: n.config.mux, muxSlots: make(chan struct{}, n.config.mux.Connections), stream: n.config.runtimeStream(),
+		decryption: dec, reality: reality, tls: cfg, users: users, udpEnabled: n.config.udpEnabled,
+		proxy: n.proxyNetwork, vlessRoute: n.config.vlessRoute, routes: n.routeNetworks(),
+	}
 	worker, err := n.NewRestartableWorker("VLESS server", func(stop <-chan struct{}) {
 		if dec != nil {
 			defer dec.Close() //nolint:errcheck

@@ -2173,6 +2173,14 @@
           "realityTarget": {
             "label": "REALITY handshake target (proxy Network)"
           },
+          "vlessRoute": {
+            "label": "Xray UUID routing",
+            "help": "Use the third UUID group as a route value. Authenticate the other UUID bytes."
+          },
+          "routes": {
+            "label": "VLESS route values",
+            "help": "Enter a decimal value from 0 to 65535 per line. Connect each route port to a destination Network. Unlisted values use proxy."
+          },
           "fallbacks": {
             "label": "Fallback rules",
             "help": "Use raw TCP, built-in TLS, and decryption none. Connect the fallback Network. Empty matches are defaults.",
