@@ -63,10 +63,12 @@ def xray_in(peer, port, users, carrier=None, decryption="none"):
                  **({"streamSettings": carrier} if carrier else {}))
 
 
-def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none", reverse=None):
+def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none", reverse=None, *, multiplex=None):
     settings = {"address": LOOPBACK, "port": port, "id": identity, "encryption": encryption}
     if reverse:
         settings["reverse"] = {"tag": reverse}
+    if multiplex:
+        settings["multiplex"] = multiplex
     peer.outbound(tag, "vless", settings=settings, **({"streamSettings": carrier} if carrier else {}),
                   **({"mux": mux} if mux else {}))
 
@@ -76,6 +78,10 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     xray_server.outbound("direct", "freedom", settings=local_freedom())
     xray_client = PeerConfig("xray-client")
     xray_client.outbound("reject", "blackhole")
+    xhttp_server = PeerConfig("xhttp-mux-server")
+    xhttp_server.outbound("direct", "freedom", settings=local_freedom())
+    xhttp_client = PeerConfig("xhttp-mux-client")
+    xhttp_client.outbound("reject", "blackhole")
     sing_server = PeerConfig("sing-server", sing=True)
     sing_server.outbound("direct", "direct")
     sing_client = PeerConfig("sing-client", sing=True)
@@ -110,41 +116,83 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
             del server["realitySettings"]["dest"]
         return client, server
 
+    multiplex = {"concurrency": 8}
+    legacy_mux = {"enabled": True, "xudpConcurrency": -1, **multiplex}
     for name, port in CARRIERS.items():
         client_stream, server_stream = carriers(name)
         xray_in(xray_server, port, [{"id": identity}], server_stream)
-        xray_out(xray_client, name, port, identity, client_stream,
-                 mux={"enabled": True, "concurrency": 8, "xudpConcurrency": -1})
+        xray_out(xray_client, name, port, identity, client_stream, mux=legacy_mux)
         xray_client.socks(port + 1, name)
         xray_out(xray_client, name + "-direct", port, identity, client_stream)
         xray_client.socks(port + 2, name + "-direct")
         if name == "xhttp":
             probe("reference", "xhttp-mux", "Xray mux over XHTTP stream-one", port + 1, port + 2)
+            upstream_port, inbound_port = port + 3, port + 5
+            to_graph_socks, graph_socks_port = port + 6, port + 7
+            peer_client, peer_server = xhttp_client, xhttp_server
+            mux_settings = {"multiplex": multiplex}
+            xray_in(peer_server, upstream_port, [{"id": identity}], server_stream)
+            xray_out(peer_client, name, upstream_port, identity, client_stream, **mux_settings)
+            peer_client.socks(port + 4, name)
+            probe("reference", "xray-mux", "November 25 Xray mux over XHTTP stream-one",
+                  port + 4, peer_server.role)
         else:
-            probe("reference", "xray-mux", "Xray mux over " + name, port + 1, port + 2)
+            upstream_port, inbound_port = port, port + 3
+            to_graph_socks, graph_socks_port = port + 4, port + 5
+            peer_client, peer_server = xray_client, xray_server
+            mux_settings = {"mux": legacy_mux}
+            probe("reference", "xray-mux", "Xray mux over " + name, port + 1, peer_server.role, port + 2)
 
-    # One inbound must accept three different sing-mux codecs. The Almagest
-    # client uses each codec. The Almagest inbound selects h2mux explicitly.
+        inbound_fields, outbound_fields = {}, {}
+        transport = {"muxProtocol": "xray", "muxMaxConnections": 1, "muxMaxStreams": 8}
+        to_graph = deepcopy(client_stream)
+        if name == "reality":
+            short_id = client_stream["realitySettings"]["shortId"]
+            transport.update(security="reality", serverName="vless.test", shortId=short_id)
+            inbound_fields.update(privateKeySecret="matrix-reality", realityTarget=f"{LOOPBACK}:20658")
+            outbound_fields.update(publicKey=keys["reality"][1], fingerprint="chrome133")
+            to_graph["realitySettings"]["publicKey"] = keys["graph-reality"][1]
+        else:
+            transport.update(network=name, serverName="vless.test", host="vless.test")
+            if name == "grpc":
+                transport["serviceName"] = "GraphTunnel"
+            else:
+                transport["path"] = "/graph"
+        inbound = graph("server", "mux " + name + " inbound", inbound_port, **transport, **inbound_fields)
+        if name == "reality":
+            mux_reality_inbound = inbound
+        client = graph("client", "mux " + name + " outbound", upstream_port, **transport, **outbound_fields)
+        xray_out(peer_client, name + "-graph", inbound_port, identity, to_graph, **mux_settings)
+        peer_client.socks(to_graph_socks, name + "-graph")
+        graph_socks("Matrix SOCKS mux " + name, graph_socks_port, client)
+        probe("almagest", "xray-mux-inbound", "Xray mux to Almagest over " + name,
+              to_graph_socks, inbound_port, peer_client.role, name + "-graph")
+        probe("almagest", "xray-mux", "Almagest mux to Xray over " + name,
+              graph_socks_port, peer_server.role)
+
+    # One inbound accepts all three sing-mux codecs with the same padding policy.
     sing_server.inbound("vless", 20540, users=[{"uuid": identity}], multiplex={"enabled": True})
-    graph("server", "sing mux inbound", 20541, tlsEnabled=False, muxProtocol="h2mux")
+    graph("server", "sing mux inbound", 20541, tlsEnabled=False, muxProtocol="sing-auto", muxPadding=True)
     for index, protocol in enumerate(PROTOCOLS):
         reference_port, server_port, client_port = (20542 + index, 20545 + index, 20548 + index)
-        for tag, carrier_port, socks_port in (
-            (protocol, 20540, reference_port), (protocol + "-graph", 20541, server_port),
+        for tag, carrier_port, socks_port, padding in (
+            (protocol, 20540, reference_port, False), (protocol + "-graph", 20541, server_port, True),
         ):
             sing_client.outbound(tag, "vless", server=LOOPBACK, server_port=carrier_port, uuid=identity,
-                                 multiplex={"enabled": True, "protocol": protocol, "max_connections": 1})
+                                 multiplex={"enabled": True, "protocol": protocol, "max_connections": 1,
+                                            "padding": padding})
             sing_client.socks(socks_port, tag)
         client = graph("client", protocol, 20540, tlsEnabled=False, muxProtocol=protocol,
                        muxMaxConnections=1, muxMaxStreams=2)
         graph_socks("Matrix SOCKS " + protocol, client_port, client)
         probe("reference", "mux", "sing-box " + protocol + " to shared inbound", reference_port, 20540)
         probe("almagest", "mux", "Almagest " + protocol + " to sing-box", client_port, 20540)
-        if protocol == "h2mux":
-            probe("almagest", "mux", "sing-box h2mux to Almagest", server_port, 20541)
-        else:
-            probe("almagest", "mux-rejected", "sing-box " + protocol + " to h2mux-only Almagest",
-                  server_port, protocol + "-graph")
+        probe("almagest", "mux", "Padded sing-box " + protocol + " to shared Almagest inbound", server_port, 20541)
+    sing_client.outbound("unpadded", "vless", server=LOOPBACK, server_port=20541, uuid=identity,
+                         multiplex={"enabled": True, "protocol": "smux", "max_connections": 1})
+    sing_client.socks(20551, "unpadded")
+    probe("almagest", "mux-rejected", "Unpadded sing-box to padding-required Almagest", 20551, "unpadded")
+    probe("almagest", "mux-unknown", "Unknown sing-box mux protocol to Almagest", 20541, identity)
 
     udp_egress = "Matrix UDP egress"
     # Mark unconnected graph sockets so the target can distinguish native UDP
@@ -316,8 +364,8 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
 
     # A missing client route must fail instead of reaching the target directly.
     sing_client.rules.append({"action": "reject"})
-    for peer in (xray_server, xray_client, sing_server, sing_client, v2fly):
+    for peer in (xray_server, xray_client, xhttp_server, xhttp_client, sing_server, sing_client, v2fly):
         peer.write()
     Path("matrix-checks.json").write_text(json.dumps(checks))
     return {"matrix-bridge": {"Value": bridge_b, "Nodes": [graph_bridge_b]},
-            "matrix-reality": {"Value": graph_private, "Nodes": [graph_reality]}}
+            "matrix-reality": {"Value": graph_private, "Nodes": [graph_reality, mux_reality_inbound]}}

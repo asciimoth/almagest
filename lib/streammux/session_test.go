@@ -152,19 +152,31 @@ func TestMuxStreamLifecycle(t *testing.T) {
 }
 
 func TestMuxHalfClose(t *testing.T) {
-	for _, protocol := range []string{Xray, Yamux, H2mux, Smux} {
-		t.Run(protocol, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, client, server string
+		padding              bool
+	}{
+		{Xray, Xray, Xray, false},
+		{Yamux, Yamux, Yamux, false},
+		{H2mux, H2mux, H2mux, false},
+		{Smux, Smux, Smux, false},
+		{"padded yamux with sing-auto", Yamux, SingAuto, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			target, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer target.Close() //nolint:errcheck
-			cfg := Config{Protocol: protocol, Connections: 1, Streams: 2}
+			cfg := Config{Protocol: tc.client, Connections: 1, Streams: 2, Padding: tc.padding}
+			server := cfg
+			server.Protocol = tc.server
+			server.Padding = false
 			pool := NewPool(cfg, func(context.Context) (net.Conn, error) {
 				a, b := net.Pipe()
 				go func() {
 					defer b.Close() //nolint:errcheck
-					cfg.Serve(t.Context(), b, (&net.Dialer{}).DialContext)
+					server.Serve(t.Context(), b, (&net.Dialer{}).DialContext)
 				}()
 				return a, nil
 			})
@@ -176,7 +188,7 @@ func TestMuxHalfClose(t *testing.T) {
 			defer c.Close() //nolint:errcheck
 			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 			err = c.(interface{ CloseWrite() error }).CloseWrite()
-			if protocol != Yamux {
+			if tc.client != Yamux {
 				if !errors.Is(err, errors.ErrUnsupported) {
 					t.Fatalf("CloseWrite = %v", err)
 				}
@@ -233,16 +245,33 @@ func TestMuxCancelSetup(t *testing.T) {
 }
 
 func TestSingMuxRejectsUnsupportedPreface(t *testing.T) {
-	for _, header := range [][]byte{{0, 0}, {0, 2}, {1, 1, 1, 0}, {2}} {
-		a, b := net.Pipe()
-		done := make(chan error, 1)
-		go func() { _, err := (Config{Protocol: Yamux, Streams: 1}).start(b, true); done <- err }()
-		_, _ = a.Write(header)
-		_ = a.Close()
-		if err := <-done; err == nil {
-			t.Errorf("accepted preface %x", header)
-		}
-		_ = b.Close()
+	for _, tc := range []struct {
+		name, protocol string
+		padding        bool
+		header         []byte
+	}{
+		{"fixed yamux with smux", Yamux, false, []byte{0, 0}},
+		{"fixed yamux with h2mux", Yamux, false, []byte{0, 2}},
+		{"truncated padding", Yamux, false, []byte{1, 1, 1, 0}},
+		{"unsupported version", Yamux, false, []byte{2}},
+		{"unknown protocol", SingAuto, false, []byte{0, 255}},
+		{"missing required padding", SingAuto, true, []byte{0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer b.Close() //nolint:errcheck
+			done := make(chan error, 1)
+			go func() {
+				cfg := Config{Protocol: tc.protocol, Padding: tc.padding, Streams: 1}
+				_, err := cfg.start(b, true)
+				done <- err
+			}()
+			_, _ = a.Write(tc.header)
+			_ = a.Close()
+			if err := <-done; err == nil {
+				t.Errorf("accepted preface %x", tc.header)
+			}
+		})
 	}
 }
 
@@ -662,8 +691,11 @@ func TestSingMuxRequiresPadding(t *testing.T) {
 			defer client.Close() //nolint:errcheck
 			defer server.Close() //nolint:errcheck
 			done := make(chan error, 1)
-			go func() { _, err := (Config{Protocol: protocol, Padding: true}).singCarrier(server, true); done <- err }()
-			if _, err := (Config{Protocol: protocol}).singCarrier(client, false); err != nil {
+			go func() {
+				_, _, err := (Config{Protocol: protocol, Padding: true}).singCarrier(server, true)
+				done <- err
+			}()
+			if _, _, err := (Config{Protocol: protocol}).singCarrier(client, false); err != nil {
 				t.Fatal(err)
 			}
 			if <-done == nil {
@@ -740,7 +772,7 @@ func TestSingMuxPaddingPreface(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer client.Close() //nolint:errcheck
-		_, err := (Config{Protocol: Yamux, Padding: true}).singCarrier(client, false)
+		_, _, err := (Config{Protocol: Yamux, Padding: true}).singCarrier(client, false)
 		done <- err
 	}()
 	var header [5]byte

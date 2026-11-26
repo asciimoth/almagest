@@ -114,6 +114,8 @@ retry "$ALMAGEST_E2E_TIMEOUT" 'matrix REALITY target' nc -z 127.0.0.1 20658
 for role in server client; do
  XRAY_BUF_SPLICE=false XRAY_CONE_DISABLED=false xray-routing run -config "matrix-xray-$role.json" >"$E2E_RUNTIME/matrix-xray-$role.log" 2>&1 &
  matrix_pids+=("$!")
+ xray-xhttp-mux run -config "matrix-xhttp-mux-$role.json" >"$E2E_RUNTIME/matrix-xhttp-mux-$role.log" 2>&1 &
+ matrix_pids+=("$!")
  sing-box-routing run -c "matrix-sing-$role.json" >"$E2E_RUNTIME/matrix-sing-$role.log" 2>&1 &
  matrix_pids+=("$!")
 done
@@ -189,6 +191,10 @@ wait_socks_listener 20417
 expect_rejection 20417 http://127.0.0.1:18091/
 grep -Fq 'taking detour [UUID route denied]' "$E2E_RUNTIME/xray-routing.log" || fail 'changed UUID did not reach the Xray blackhole rule'
 log 'checking Almagest substitutions for the additional VLESS matrix'
+for entry in 'ws 20503' 'grpc 20513' 'xhttp 20525' 'reality 20533'; do
+ read -r carrier port <<< "$entry"
+ wait_node_label "$(node_id_by_name "Matrix mux $carrier inbound")" "127.0.0.1:$port"
+done
 wait_node_label "$(node_id_by_name 'Matrix sing mux inbound')" '127.0.0.1:20541'
 wait_node_label "$(node_id_by_name 'Matrix packetaddr inbound')" '127.0.0.1:20566'
 wait_node_label "$(node_id_by_name 'Matrix external ECH inbound')" '127.0.0.1:20652'

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	yamux "github.com/libp2p/go-yamux/v5"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/smux"
 )
@@ -169,8 +170,9 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 		_ = stream.SetDeadline(time.Time{})
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); relayCopy(target, stream, c.Protocol == Yamux) }()
-	relayCopy(stream, target, c.Protocol == Yamux)
+	_, halfClose := stream.(*yamux.Stream)
+	go func() { defer close(done); relayCopy(target, stream, halfClose) }()
+	relayCopy(stream, target, halfClose)
 	<-done
 }
 

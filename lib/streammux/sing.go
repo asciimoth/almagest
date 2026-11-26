@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,30 +16,33 @@ import (
 	"github.com/sagernet/smux"
 )
 
-func (c Config) singCarrier(conn net.Conn, server bool) (net.Conn, error) {
-	var protocol byte
-	switch c.Protocol {
-	case Smux:
-		protocol = mux.ProtocolSmux
-	case Yamux:
-		protocol = mux.ProtocolYAMux
-	case H2mux:
-		protocol = mux.ProtocolH2Mux
-	default:
-		return nil, errors.New("unsupported mux protocol")
-	}
-	padded := c.Padding
+var singProtocols = [...]string{
+	mux.ProtocolSmux:  Smux,
+	mux.ProtocolYAMux: Yamux,
+	mux.ProtocolH2Mux: H2mux,
+}
+
+func (c Config) singCarrier(conn net.Conn, server bool) (net.Conn, string, error) {
+	protocol, padded := c.Protocol, c.Padding
 	if server {
 		req, err := mux.ReadRequest(conn)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if req.Protocol != protocol || (padded && !req.Padding) {
-			return nil, errors.New("incompatible sing mux carrier")
+		if int(req.Protocol) >= len(singProtocols) || (c.Padding && !req.Padding) {
+			return nil, "", errors.New("incompatible sing mux carrier")
+		}
+		protocol = singProtocols[req.Protocol]
+		if c.Protocol != SingAuto && c.Protocol != protocol {
+			return nil, "", errors.New("incompatible sing mux carrier")
 		}
 		padded = req.Padding
 	} else {
-		req := mux.Request{Protocol: protocol, Padding: padded}
+		id := slices.Index(singProtocols[:], protocol)
+		if id < 0 {
+			return nil, "", errors.New("unsupported mux protocol")
+		}
+		req := mux.Request{Protocol: byte(id), Padding: padded}
 		if padded {
 			req.Version = mux.Version1
 		}
@@ -51,13 +55,13 @@ func (c Config) singCarrier(conn net.Conn, server bool) (net.Conn, error) {
 		_, err := conn.Write(header.Bytes())
 		header.Release()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	if padded {
-		return &paddedConn{Conn: conn}, nil
+		conn = &paddedConn{Conn: conn}
 	}
-	return conn, nil
+	return conn, protocol, nil
 }
 
 // Sing-box frames the first sixteen records independently in each direction.

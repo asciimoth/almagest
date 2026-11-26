@@ -31,13 +31,20 @@ func TestTCPMuxConfig(t *testing.T) {
 		}
 		for _, values := range []map[string]any{
 			{"muxProtocol": ""}, {"muxProtocol": "invalid"}, {"muxPadding": "invalid"}, {"muxMaxStreams": 0}, {"muxMaxConnections": 257},
-			{"muxProtocol": "yamux", "flow": visionFlow}, {"muxProtocol": "xray", "network": "ws"},
+			{"muxProtocol": "yamux", "flow": visionFlow}, {"muxProtocol": "yamux", "network": "ws"},
+			{"muxProtocol": "xray", "network": "xhttp", "xhttpMode": "packet-up"},
 		} {
 			if _, err := c.withValues(values, true); err == nil {
 				t.Fatalf("accepted %v", values)
 			}
 		}
-		for _, protocol := range []string{streammux.Xray, streammux.Yamux, streammux.Smux, streammux.H2mux} {
+		protocols := []string{streammux.Xray, streammux.Yamux, streammux.Smux, streammux.H2mux}
+		if server {
+			protocols = append(protocols, streammux.SingAuto)
+		} else if _, err := c.withValues(map[string]any{"muxProtocol": streammux.SingAuto}, false); err == nil {
+			t.Fatal("accepted sing-auto on a client")
+		}
+		for _, protocol := range protocols {
 			next, err := c.withValues(map[string]any{"muxProtocol": protocol, "muxPadding": protocol != streammux.Xray, "muxMaxStreams": 3, "muxMaxConnections": 2}, false)
 			if err != nil || c.sameRuntime(next) {
 				t.Fatalf("enable %s: %v", protocol, err)
@@ -247,8 +254,10 @@ func TestSingMuxUDP(t *testing.T) {
 			target6 := targetSocket(t, proxy, "udp6", "[::1]:0")
 			id := uuid.Must(uuid.NewV4())
 			cfg := streammux.Config{Protocol: protocol, Connections: 1, Streams: 2}
+			listener := cfg
+			listener.Protocol = streammux.SingAuto
 			server := inbound{
-				mux: cfg, muxSlots: make(chan struct{}, 1), proxy: packetProxy{proxy},
+				mux: listener, muxSlots: make(chan struct{}, 1), proxy: packetProxy{proxy},
 				users: map[uuid.UUID]account{id: {}}, udpEnabled: true,
 			}
 			carriers := make(chan net.Conn, 1)

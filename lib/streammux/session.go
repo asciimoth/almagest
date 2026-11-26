@@ -22,6 +22,7 @@ const (
 	H2mux        = "h2mux"
 	Smux         = "smux"
 	Yamux        = "yamux"
+	SingAuto     = "sing-auto"
 	SingEndpoint = "sp.mux.sing-box.arpa:444"
 	idleTimeout  = time.Minute
 	setupTimeout = 10 * time.Second
@@ -35,11 +36,13 @@ type Config struct {
 
 func (c Config) Enabled() bool { return c.Protocol != "" && c.Protocol != "none" }
 
-func (c Config) Sing() bool { return c.Protocol == Yamux || c.Protocol == Smux || c.Protocol == H2mux }
+func (c Config) Sing() bool {
+	return c.Protocol == Yamux || c.Protocol == Smux || c.Protocol == H2mux || c.Protocol == SingAuto
+}
 
 func (c Config) Validate() error {
 	if c.Protocol != "none" && c.Protocol != Xray && !c.Sing() {
-		return errors.New("select none, xray, h2mux, smux, or yamux for muxProtocol")
+		return errors.New("select none, xray, h2mux, smux, yamux, or sing-auto for muxProtocol")
 	}
 	if c.Connections < 1 || c.Connections > 256 || c.Streams < 1 || c.Streams > 64 {
 		return errors.New("mux limits must be 1–256 connections and 1–64 streams per connection")
@@ -73,14 +76,14 @@ func (c Config) start(conn net.Conn, server bool) (session, error) {
 	if c.Protocol == Xray {
 		return (&xraySession{server: server}).start(conn, wireLimit), nil
 	}
-	conn, err := c.singCarrier(conn, server)
+	conn, protocol, err := c.singCarrier(conn, server)
 	if err != nil {
 		return nil, err
 	}
-	if c.Protocol == H2mux {
+	if protocol == H2mux {
 		return newH2Session(conn, server, wireLimit)
 	}
-	if c.Protocol == Smux {
+	if protocol == Smux {
 		return newSmuxSession(conn, server)
 	}
 	cfg := yamux.DefaultConfig()

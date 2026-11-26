@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/gonnect"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	utls "github.com/metacubex/utls"
@@ -87,8 +88,23 @@ func (c config) validateProfile() error {
 	if c.stream.Network == "kcp" && (c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("seeded mKCP requires TLS disabled, TCP destinations and encryption none")
 	}
-	if c.mux.Enabled() && (!c.stream.Raw() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
-		return errors.New("mux requires raw transport with ordinary TLS or external TLS")
+	if c.mux.Protocol == streammux.SingAuto && !c.server {
+		return errors.New("sing-auto mux requires a VLESS server")
+	}
+	if c.mux.Enabled() && (c.encryption != "none" || c.decryption != "none") {
+		return errors.New("mux requires VLESS encryption and decryption set to none")
+	}
+	if c.mux.Sing() && (!c.stream.Raw() || c.security != "") {
+		return errors.New("sing-box mux requires raw transport with ordinary TLS or external TLS")
+	}
+	if c.mux.Protocol == streammux.Xray {
+		ordinary := c.security == ""
+		raw := c.stream.Raw() && (ordinary || c.security == "reality" && !c.stream.RawHTTP())
+		http := ordinary && (c.stream.Network == "ws" || c.stream.Network == "grpc" ||
+			c.stream.Network == "xhttp" && c.stream.Mode == "stream-one" && (c.alpn == "" || c.alpn == "h2"))
+		if !raw && !http {
+			return errors.New("muxProtocol xray requires raw, WebSocket, gRPC, or HTTP/2 XHTTP stream-one transport")
+		}
 	}
 	if err := c.configuredStream().Validate(); err != nil {
 		return err

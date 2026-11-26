@@ -887,36 +887,63 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 			realityFields["privateKeySecret"] = "reality-key"
 			realityFields["realityTarget"] = "127.0.0.1:443"
 		}
-		check := func(name string, fields, incompatible map[string]any, message string) {
+		check := func(name string, fields, feature map[string]any, message string) {
 			t.Run(role+"/"+name, func(t *testing.T) {
+				checkResult := func(step string, err error) {
+					t.Helper()
+					if message == "" {
+						if err != nil {
+							t.Fatalf("%s: %v", step, err)
+						}
+						return
+					}
+					if err == nil || !strings.Contains(err.Error(), message) {
+						t.Fatalf("%s: got %v, want %q", step, err, message)
+					}
+				}
 				checkEdit := func(order string, base, edit map[string]any) {
 					t.Helper()
 					cfg, err := readConfig(configer.NewMemory(base), server)
 					if err != nil {
 						t.Fatalf("%s base profile: %v", order, err)
 					}
-					if _, err := cfg.withValues(menuValues(t, edit), false); err == nil || !strings.Contains(err.Error(), message) {
-						t.Fatalf("%s edit: got %v, want %q", order, err, message)
-					}
+					_, err = cfg.withValues(menuValues(t, edit), false)
+					checkResult(order+" edit", err)
 				}
-				checkEdit("feature first", fields, incompatible)
-				checkEdit("feature second", incompatible, fields)
+				checkEdit("feature first", feature, fields)
+				checkEdit("feature second", fields, feature)
 				stored := maps.Clone(fields)
-				maps.Copy(stored, incompatible)
-				if _, err := readConfig(configer.NewMemory(stored), server); err == nil || !strings.Contains(err.Error(), message) {
-					t.Fatalf("restoring profile: got %v, want %q", err, message)
-				}
+				maps.Copy(stored, feature)
+				_, err := readConfig(configer.NewMemory(stored), server)
+				checkResult("restore", err)
 			})
 		}
+		xrayMux := map[string]any{"muxProtocol": "xray"}
 		for _, network := range []string{"ws", "grpc", "xhttp", "reality"} {
 			carrier := map[string]any{"network": network, "host": "vless.test"}
 			if network == "reality" {
 				carrier = realityFields
 			}
-			check("forward mux/"+network, carrier, map[string]any{"muxProtocol": "xray"},
+			check("sing-box mux/"+network, carrier, map[string]any{"muxProtocol": "yamux"},
 				"mux requires raw transport with ordinary TLS or external TLS")
+			check("Xray mux/"+network, carrier, xrayMux, "")
 			check("reverse/"+network, reverse, carrier, "reverse requires raw TCP and empty flow")
 		}
+		for _, tc := range []struct{ alpn, mode string }{
+			{"http/1.1", "stream-up"},
+			{"h2", "stream-up"},
+			{"h3", "stream-one"},
+		} {
+			xhttp := map[string]any{"network": "xhttp", "host": "vless.test", "alpn": tc.alpn, "xhttpMode": tc.mode}
+			check("Xray mux/XHTTP "+tc.alpn+" "+tc.mode, xhttp, xrayMux, "muxProtocol xray requires")
+		}
+		visionReality := maps.Clone(realityFields)
+		if server {
+			visionReality["users"] = []map[string]any{{"id": "user", "uuidSecret": "vision-key", "flow": visionFlow}}
+		} else {
+			visionReality["flow"] = visionFlow
+		}
+		check("Xray mux/REALITY with Vision", visionReality, xrayMux, "mux requires empty flow")
 		for _, network := range []string{"ws", "grpc", "xhttp", "raw"} {
 			encrypted := map[string]any{encryptionField: encryption, "network": network, "host": "vless.test"}
 			if server {

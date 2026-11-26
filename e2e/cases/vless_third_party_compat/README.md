@@ -529,7 +529,12 @@ passed on 2026-11-26.
 the reference pairs before it starts the Almagest graph. It uses Xray 26.11.9,
 sing-box 1.14.4, Mihomo 1.19.34 as an ECH client, and V2Fly 5.53.0 as a
 packetaddr client. Earlier fixtures keep their peer versions. Unless specified,
-the VLESS flow is empty and encryption and decryption are `none`.
+the VLESS flow is empty and encryption and decryption are `none`. The XHTTP mux
+comparison also builds
+[Xray revision 35805f9](https://github.com/XTLS/Xray-core/commit/35805f93770ca801d3c47dc931a158626124f5ac)
+from November 25, 2026. The client sets `settings.multiplex.concurrency` to 8.
+That pair runs the same two-stream probe over TLS and HTTP/2 XHTTP stream-one at
+port 20523.
 
 ### Reference exchanges
 
@@ -567,11 +572,14 @@ The UDP client accepts replies only from the relay in the SOCKS response.
 
 ### Almagest substitutions
 
-- Almagest clients pass all three sing-box mux protocols against the one
-  sing-box inbound. The Almagest server with h2mux accepts the h2mux client and
-  closes smux and yamux before a target opens. The sing-box client log confirms
-  each rejected request used its configured mux outbound. Accepting all three on
-  one Almagest inbound would require codec selection from the sing-mux request.
+- Almagest and Xray run the two-stream probe in both roles over TLS WebSocket,
+  TLS gRPC, RAW + REALITY, and TLS XHTTP stream-one. The probe checks for a
+  single VLESS carrier in the Xray log even when the transport can carry more
+  than one VLESS request over a single TCP connection.
+- Almagest clients use all three sing-box mux protocols against one sing-box
+  inbound. One Almagest listener with `sing-auto` accepts padded h2mux, smux,
+  and yamux carriers. The rejection probes use an unpadded sing-box outbound and
+  a padded request with an unknown protocol ID.
 - V2Fly to Almagest and Almagest to sing-box pass the same packetaddr probe.
 - Two Almagest RAW bridges register on one Xray portal with distinct UUIDs. The
   same destination returns each bridge's own response. The existing reverse
@@ -586,9 +594,9 @@ The UDP client accepts replies only from the relay in the SOCKS response.
   corresponding links with `ech` omitted or with `mode=gun`. Native ECH requires
   TLS configuration support. The raw codec requires a distinct RPC message
   codec.
-- `TestAdditionalPeerProfileLimits` checks both endpoint roles on edits and
-  restore. Almagest forward mux and reverse require a raw carrier with ordinary
-  or external TLS.
+- `TestAdditionalPeerProfileLimits` checks transport compatibility in both
+  endpoint roles. Sing-box mux and reverse use raw transport with ordinary or
+  external TLS.
 
 The isolated compatibility case and the two selected VLESS Go tests passed on
 2026-11-26. The Go tests ran with the race detector.

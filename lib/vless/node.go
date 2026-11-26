@@ -9,6 +9,7 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
@@ -334,8 +335,12 @@ func (n *settings) block() formular.Block {
 	}
 	items = append(items, n.streamFields()...)
 	muxOff := formular.ReadonlyWhen(formular.FieldEquals("muxProtocol", "none"))
+	muxProtocols := []any{"none", streammux.Xray, streammux.Yamux, streammux.Smux, streammux.H2mux}
+	if c.server {
+		muxProtocols = append(muxProtocols, streammux.SingAuto)
+	}
 	items = append(items,
-		formular.TextField("muxProtocol", "Mux protocol", c.mux.Protocol, formular.AllowedValues("none", "xray", "yamux", "smux", "h2mux")),
+		formular.TextField("muxProtocol", "Mux protocol", c.mux.Protocol, formular.AllowedValues(muxProtocols...)),
 		formular.IntField("muxMaxConnections", "Maximum mux connections", c.mux.Connections, muxOff),
 		formular.CheckboxField("muxPadding", "Sing-box mux padding", c.mux.Padding, formular.ReadonlyWhen(formular.AnyStateConditions(
 			formular.FieldEquals("muxProtocol", "none"), formular.FieldEquals("muxProtocol", "xray")))),

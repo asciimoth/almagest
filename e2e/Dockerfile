@@ -130,6 +130,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 		&& mv /out/server /out/webtunnel-server; \
 	fi
 
+ARG E2E_VLESS_COMPAT=0
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
+        CGO_ENABLED=0 GOBIN=/out GOWORK=off GOTOOLCHAIN=go1.27.4 \
+            go install github.com/xtls/xray-core/main@35805f93770ca801d3c47dc931a158626124f5ac \
+        && mv /out/main /out/xray-xhttp-mux; \
+    fi
+
 FROM headscale/headscale:v0.29.3@sha256:0e7f1c6e4ce6c2a2a001103ecd3fa645a045adf30ac8a5234fe037b43000cd72 AS headscale
 
 FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171

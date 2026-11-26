@@ -235,18 +235,33 @@ def check(kind, args):
             pass
         exchange_streams(socks, carrier, shared_inbound=True)
     elif kind == "xray-mux":
-        socks, direct = args
-        tcp(direct)
-        offset = len(peer_log("xray-server"))
+        socks, peer, *direct = args
+        if direct:
+            tcp(direct[0])
+        with connect(socks):
+            pass
+        offset = len(peer_log(peer))
         ports = exchange_streams(socks)
         # gRPC can carry separate VLESS requests on one TCP connection. Verify
         # that Xray decoded both destinations inside the same mux session.
-        prefix = "common/mux: received request for tcp:127.0.0.1:"
-        recent = expect_log("xray-server", offset, *(f"{prefix}{port}" for port in ports))
+        logger = "common/mux" if peer == "xray-server" else "proxy/vless/multiplex"
+        prefix = f"{logger}: received request for tcp:{LOOPBACK}:"
+        recent = expect_log(peer, offset, *(f"{prefix}{port}" for port in ports))
         records = re.findall(r"\[(\d+)\] " + re.escape(prefix) + r"(\d+)$",
                              recent, re.MULTILINE)
         sessions = [{session for session, dest in records if int(dest) == port} for port in ports]
         assert len(sessions[0]) == 1 and sessions[0] == sessions[1], f"mux sessions for {ports}: {sessions}"
+    elif kind == "xray-mux-inbound":
+        socks, carrier, peer, tag = args
+        with connect(socks):
+            pass
+        offset = len(peer_log(peer))
+        ports = exchange_streams(socks)
+        route = f"in-{socks} -> {tag}"
+        recent = expect_log(peer, offset, *(f"accepted tcp:{LOOPBACK}:{port} [{route}]" for port in ports))
+        opens = [line for line in recent.splitlines()
+                 if "proxy/vless/outbound: tunneling request" in line and line.endswith(f"via {LOOPBACK}:{carrier}")]
+        assert len(opens) == 1, f"VLESS carrier opens on port {carrier}: {opens}"
     elif kind == "xhttp-mux":
         socks, direct = args
         tcp(direct)
@@ -285,6 +300,20 @@ def check(kind, args):
         tcp(socks, rejected=True)
         expect_log("sing-client", offset,
                    f"outbound/vless[{tag}]: outbound connection to sp.mux.sing-box.arpa:444")
+    elif kind == "mux-unknown":
+        port, identity = args
+        endpoint = b"sp.mux.sing-box.arpa"
+        # VLESS v0, UUID, no addons, TCP command, and a domain destination.
+        vless_header = b"\x00" + UUID(identity).bytes + struct.pack("!BBHBB", 0, 1, 444, 2, len(endpoint)) + endpoint
+        padding = bytes(256)
+        # Sing mux version 1, unknown protocol ID, padded carrier.
+        preface = struct.pack("!BBBH", 1, 255, 1, len(padding))
+        with connect(port) as client:
+            client.sendall(vless_header + preface + padding)
+            try:
+                assert client.recv(1) == b"", "listener accepted unknown mux protocol"
+            except ConnectionResetError:
+                pass
     elif kind == "tcp":
         tcp(args[0])
     elif kind == "reverse":

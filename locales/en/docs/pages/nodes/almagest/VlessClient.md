@@ -7,14 +7,17 @@ default profile uses VLESS version 0 over raw TCP with encryption `none`.
 
 To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
-padding** to send padded carriers. Use raw transport, empty flow, and encryption
-`none`. The default protocol is `none`. Set the maximum number of mux
-connections (1 to 256, default 4) and streams per connection (1 to 64, default
-8). An empty carrier closes after one minute. Yamux supports closing the write
-side of a stream while reading the reply. H2mux, smux, and Xray support a full
-stream close. Smux shares a receive buffer across streams. If one stream fills
-the buffer, reads on the other streams can stall. If an Xray reader falls behind
-and fills its receive queue, that stream closes. Other streams can continue.
+padding** to send padded carriers. Sing-box mux uses raw transport. Xray mux
+uses raw transport, raw with REALITY, WebSocket, gRPC, or HTTP/2 XHTTP
+stream-one. For XHTTP, use an Xray server built from revision `35805f9` or a
+later revision that supports TCP mux. Use empty flow and encryption `none`. The
+default protocol is `none`. Set the maximum number of mux connections (1 to 256,
+default 4) and streams per connection (1 to 64, default 8). An empty carrier
+closes after one minute. Yamux supports closing the write side of a stream while
+reading the reply. H2mux, smux, and Xray support a full stream close. Smux
+shares a receive buffer across streams. If one stream fills the buffer, reads on
+the other streams can stall. If an Xray reader falls behind and fills its
+receive queue, that stream closes. Other streams can continue.
 
 Select **Enable UDP** to send datagrams. With `h2mux`, `smux`, or `yamux`, UDP
 substreams share the carrier pool and stream limits with TCP. A connected UDP
