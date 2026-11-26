@@ -809,6 +809,14 @@ func TestV2RayQUICProfile(t *testing.T) {
 		if !c.sameRuntime(explicit) {
 			t.Fatal("equivalent QUIC settings would close active streams")
 		}
+		udp, err := c.withValues(map[string]any{"udpEnabled": true}, false)
+		if err != nil || c.sameRuntime(udp) {
+			t.Fatal("enabling UDP on QUIC", err)
+		}
+		restored, err := readConfig(configer.NewMemory(udp.values()), server)
+		if err != nil || !udp.sameRuntime(restored) {
+			t.Fatal("restoring QUIC UDP", err)
+		}
 		flow := map[string]any{"flow": visionFlow}
 		reverse := map[string]any{"reverseEnabled": true, "uuidSecret": "bridge-key"}
 		encryption := map[string]any{"encryption": encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
@@ -822,7 +830,6 @@ func TestV2RayQUICProfile(t *testing.T) {
 			want   string
 		}{
 			{map[string]any{"tlsEnabled": false}, "V2Ray QUIC requires"},
-			{map[string]any{"udpEnabled": true}, "V2Ray QUIC requires"},
 			{map[string]any{"security": "reality"}, "V2Ray QUIC requires"},
 			{encryption, "V2Ray QUIC requires"},
 			{map[string]any{"muxProtocol": "yamux"}, "mux requires raw"},
@@ -910,14 +917,34 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 				"mux requires raw transport with ordinary TLS or external TLS")
 			check("reverse/"+network, reverse, carrier, "reverse requires raw TCP and empty flow")
 		}
-		encrypted := map[string]any{encryptionField: encryption}
-		if server {
-			encrypted["decryptionSecret"] = "encryption-key"
+		for _, network := range []string{"ws", "grpc", "xhttp", "raw"} {
+			encrypted := map[string]any{encryptionField: encryption, "network": network, "host": "vless.test"}
+			if server {
+				encrypted["decryptionSecret"] = "encryption-key"
+			}
+			if network == "raw" {
+				encrypted["headerType"] = "http"
+			}
+			check("encrypted UDP/"+network, encrypted, map[string]any{"udpEnabled": true},
+				"UDP with VLESS Encryption requires raw TCP without an HTTP header")
 		}
-		check("encrypted UDP", encrypted, map[string]any{"udpEnabled": true},
-			"VLESS Encryption requires TCP destinations")
-		check("QUIC UDP", map[string]any{"network": "quic"}, map[string]any{"udpEnabled": true},
-			"V2Ray QUIC requires built-in TLS, TCP destinations and encryption none")
+	}
+	for _, encoding := range []string{"native", "xudp", "packetaddr"} {
+		t.Run("client/REALITY UDP/"+encoding, func(t *testing.T) {
+			fields := maps.Clone(reality)
+			fields["udpEnabled"] = true
+			fields["packetEncoding"] = encoding
+			for _, flow := range []string{"", visionFlow, visionUDP443} {
+				fields["flow"] = flow
+				want := encoding == "xudp" || encoding == "native" && flow == ""
+				if _, err := readConfig(configer.NewMemory(fields), false); (err == nil) != want {
+					t.Errorf("restore flow %q: got %v, want success %t", flow, err, want)
+				}
+				if _, err := defaults(false).withValues(fields, false); (err == nil) != want {
+					t.Errorf("edit flow %q: got %v, want success %t", flow, err, want)
+				}
+			}
+		})
 	}
 	t.Run("server/multiple bridges", func(t *testing.T) {
 		users := []map[string]any{

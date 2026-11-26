@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 LOOPBACK = "127.0.0.1"
+PACKET_LISTEN_IP = "127.0.0.2"
 PROTOCOLS = ("h2mux", "smux", "yamux")
 CARRIERS = {"ws": 20500, "grpc": 20510, "xhttp": 20520, "reality": 20530}
 
@@ -83,7 +84,7 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     def probe(phase, kind, label, *args):
         checks[phase].append([kind, label, *args])
 
-    def graph(kind, name, address, secret="peer", **fields):
+    def graph(kind, name, address, secret="peer", proxy="Transport", **fields):
         name = "Matrix " + name
         if secret == "peer":
             allowed.append(name)
@@ -91,7 +92,7 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
             node(name, "VlessClient", ["out -> [Transport] Network"],
                  address=f"{LOOPBACK}:{address}", uuidSecret=secret, **fields)
         else:
-            node(name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+            node(name, "VlessServer", ["listen -> [Transport] Network", f"proxy -> [{proxy}] Network"],
                  address=f"{LOOPBACK}:{address}", users=[{"id": "matrix", "uuidSecret": secret}], **fields)
         return name
 
@@ -145,20 +146,77 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
             probe("almagest", "mux-rejected", "sing-box " + protocol + " to h2mux-only Almagest",
                   server_port, protocol + "-graph")
 
+    udp_egress = "Matrix UDP egress"
+    # Mark unconnected graph sockets so the target can distinguish native UDP
+    # from XUDP at the Almagest listener without inspecting the secure carrier.
+    node(udp_egress, "Remapper", ["Network -> [Transport] Network"],
+         rules=f"LISTEN\nUDP\nAND\nREMAP SRC ADDR {PACKET_LISTEN_IP}")
     encryption, decryption = keys["encryption"]
+    graph_encryption = keys["graph-encryption"]
+    dec_profile = "mlkem768x25519plus.native.0s"
     xray_in(xray_server, 20560, [{"id": identity}], decryption=decryption)
     xray_out(xray_client, "udp-encryption", 20560, identity, encryption=encryption)
     xray_client.socks(20561, "udp-encryption", udp=True)
     probe("reference", "encrypted-udp", "Xray UDP with VLESS Encryption", 20561)
+    graph("server", "encrypted UDP inbound", 20661, proxy=udp_egress, tlsEnabled=False, udpEnabled=True,
+          decryption=dec_profile, decryptionSecret="decrypt-key")
+    for tag, socks, key in (("encrypted-udp-graph", 20662, graph_encryption),
+                            ("encrypted-udp-wrong-key", 20666, encryption)):
+        xray_out(xray_client, tag, 20661, identity, encryption=key)
+        xray_client.socks(socks, tag, udp=True)
+    for label, encoding, socks, key in (("native UDP", "native", 20663, encryption),
+                                      ("XUDP", "xudp", 20664, encryption),
+                                      ("wrong key", "native", 20665, graph_encryption)):
+        label = f"encrypted {label}"
+        client = graph("client", label, 20560, tlsEnabled=False, udpEnabled=True,
+                       packetEncoding=encoding, encryption=key)
+        graph_socks("Matrix SOCKS " + label, socks, client, udp=True)
+    probe("almagest", "encrypted-udp", "Almagest native UDP and XUDP to Xray with Encryption", 20663, 20664)
+    probe("almagest", "graph-udp-commands", "Xray native UDP and XUDP to Almagest with Encryption", 20662, [53])
+    probe("almagest", "udp-rejected", "Almagest to Xray with the wrong Encryption key", 20665, True)
+    probe("almagest", "udp-rejected", "Xray to Almagest with the wrong Encryption key", 20666, False)
 
     client_tls, server_tls = sing_tls
     sing_server.inbound("vless", 20562, users=[{"uuid": identity}], tls=server_tls, transport={"type": "quic"})
     sing_client.outbound("udp-quic", "vless", server=LOOPBACK, server_port=20562, uuid=identity,
                          tls=client_tls, transport={"type": "quic"}, packet_encoding="")
     sing_client.socks(20563, "udp-quic")
-    probe("reference", "udp", "sing-box native UDP over V2Ray QUIC", 20563,
-          "inbound/vless[in-20562]: [0] inbound packet connection to 127.0.0.1:53",
-          "inbound/vless[in-20562]: [0] inbound packet connection to 127.0.0.1:20660")
+    quic_log = [f"inbound/vless[in-20562]: [0] inbound packet connection to {LOOPBACK}:{port}"
+                for port in (53, 20660)]
+    probe("reference", "quic-udp", "sing-box native UDP over V2Ray QUIC", 20563, False, None, *quic_log)
+    graph("server", "QUIC UDP inbound", 20667, proxy=udp_egress,
+          network="quic", serverName="vless.test", udpEnabled=True)
+    sing_client.outbound("udp-quic-graph", "vless", server=LOOPBACK, server_port=20667, uuid=identity,
+                         tls=client_tls, transport={"type": "quic"}, packet_encoding="")
+    sing_client.socks(20668, "udp-quic-graph")
+    client = graph("client", "QUIC UDP outbound", 20562, network="quic", serverName="vless.test", udpEnabled=True)
+    graph_socks("Matrix SOCKS QUIC UDP", 20669, client, udp=True)
+    probe("almagest", "quic-udp", "Almagest native UDP to sing-box over V2Ray QUIC", 20669, True, None, *quic_log)
+    probe("almagest", "quic-udp", "sing-box native UDP to Almagest over V2Ray QUIC", 20668, False, [])
+
+    reality_client, reality_server = carriers("reality")
+    reality_client["realitySettings"]["fingerprint"] = "chrome"
+    xray_in(xray_server, 20670, [{"id": identity}], reality_server)
+    xray_out(xray_client, "reality-udp", 20670, identity, reality_client)
+    xray_client.socks(20671, "reality-udp", udp=True)
+    probe("reference", "reality-udp", "Xray empty-flow RAW + REALITY UDP", 20671)
+
+    graph_private, graph_public = keys["graph-reality"]
+    short_id = reality_client["realitySettings"]["shortId"]
+    graph_reality = graph("server", "REALITY UDP inbound", 20672, proxy=udp_egress, udpEnabled=True, security="reality",
+                          realityTarget=f"{LOOPBACK}:20658", serverName="vless.test",
+                          shortId=short_id, privateKeySecret="matrix-reality")
+    to_graph = deepcopy(reality_client)
+    to_graph["realitySettings"]["publicKey"] = graph_public
+    xray_out(xray_client, "reality-udp-graph", 20672, identity, to_graph)
+    xray_client.socks(20673, "reality-udp-graph", udp=True)
+    for encoding, socks in (("native", 20674), ("xudp", 20675)):
+        client = graph("client", f"REALITY UDP {encoding}", 20670, udpEnabled=True, packetEncoding=encoding,
+                       security="reality", serverName="vless.test", shortId=short_id,
+                       publicKey=keys["reality"][1], fingerprint="chrome133")
+        graph_socks(f"Matrix SOCKS REALITY UDP {encoding}", socks, client, udp=True)
+    probe("almagest", "reality-udp", "Almagest empty-flow RAW + REALITY UDP to Xray", 20674, 20675)
+    probe("almagest", "graph-udp-commands", "Xray empty-flow RAW + REALITY UDP to Almagest", 20673, [53, 443])
 
     v2fly = PeerConfig("v2fly-client")
     v2fly.outbound("reject", "blackhole")
@@ -261,4 +319,5 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     for peer in (xray_server, xray_client, sing_server, sing_client, v2fly):
         peer.write()
     Path("matrix-checks.json").write_text(json.dumps(checks))
-    return {"matrix-bridge": {"Value": bridge_b, "Nodes": [graph_bridge_b]}}
+    return {"matrix-bridge": {"Value": bridge_b, "Nodes": [graph_bridge_b]},
+            "matrix-reality": {"Value": graph_private, "Nodes": [graph_reality]}}

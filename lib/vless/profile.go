@@ -81,8 +81,8 @@ func (c config) validateProfile() error {
 	if err := c.mux.Validate(); err != nil {
 		return err
 	}
-	if c.stream.Network == "quic" && (!c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
-		return errors.New("V2Ray QUIC requires built-in TLS, TCP destinations and encryption none")
+	if c.stream.Network == "quic" && (!c.tlsEnabled || c.security != "" || c.encryption != "none" || c.decryption != "none") {
+		return errors.New("V2Ray QUIC requires built-in TLS and encryption none")
 	}
 	if c.stream.Network == "kcp" && (c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("seeded mKCP requires TLS disabled, TCP destinations and encryption none")
@@ -139,8 +139,8 @@ func (c config) validateProfile() error {
 		}
 	}
 	encrypted := c.encryption != "none" || c.decryption != "none"
-	if encrypted && c.udpEnabled {
-		return errors.New("VLESS Encryption requires TCP destinations")
+	if encrypted && c.udpEnabled && (!c.stream.Raw() || c.stream.RawHTTP()) {
+		return errors.New("UDP with VLESS Encryption requires raw TCP without an HTTP header")
 	}
 	if c.stream.HTTP() || encrypted {
 		realityHTTP := c.stream.Network == "xhttp" || c.stream.Network == "grpc" && !encrypted
@@ -195,8 +195,9 @@ func (c config) validateProfile() error {
 		}
 	}
 	if c.security == "reality" {
-		if !c.server && c.udpEnabled && c.packetEncoding != "xudp" {
-			return errors.New("REALITY requires XUDP for UDP destinations")
+		nativeUDP := c.packetEncoding == "native" && c.stream.Raw() && !c.stream.RawHTTP() && c.flow == ""
+		if !c.server && c.udpEnabled && c.packetEncoding != "xudp" && !nativeUDP {
+			return errors.New("select XUDP for this REALITY profile")
 		}
 		if c.server {
 			if c.verifyKey != "" {

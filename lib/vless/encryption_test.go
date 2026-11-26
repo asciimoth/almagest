@@ -221,8 +221,8 @@ func TestEncryptionBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 		encrypted.udpEnabled = true
-		if err := encrypted.validateProfile(); err == nil {
-			t.Errorf("accepted UDP with VLESS Encryption (server=%v)", encrypted.server)
+		if err := encrypted.validateProfile(); err != nil {
+			t.Errorf("rejected raw UDP with VLESS Encryption (server=%v): %v", encrypted.server, err)
 		}
 	}
 	c.decryption = encMethod + ".native.0s." + seed
@@ -248,6 +248,46 @@ func TestEncryptionBounds(t *testing.T) {
 		} else if strings.Contains(err.Error(), seed) || strings.Contains(err.Error(), public) {
 			t.Errorf("%s: validation error disclosed key material", tc.name)
 		}
+	}
+}
+
+func TestEncryptedPacketWriteTimeoutReleasesSlot(t *testing.T) {
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := encryption.NewServer(encMethod + ".native.0s." + private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dec.Close() })
+	id := uuid.Must(uuid.NewV4())
+	server := inbound{decryption: dec, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, proxy: &packetProxyProbe{}}
+	client, raw, peer := packetPipe(t, "native")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.serve(t.Context(), peer, handshakeTimeout)
+	}()
+	t.Cleanup(func() { _ = raw.Close(); <-done })
+	client.credential = id
+	client.encryption, err = encryption.NewClient(encPrefix + public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, err := client.PacketDial(t.Context(), "udp", "127.0.0.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close() //nolint:errcheck
+	if err := socket.SetWriteDeadline(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := socket.Write([]byte("packet")); n != 0 || !isTimeout(err) {
+		t.Fatalf("expired encrypted write = %d, %v", n, err)
+	}
+	if n := client.packetCount.Load(); n != 0 {
+		t.Fatalf("closed encrypted carrier still holds %d packet slots", n)
 	}
 }
 
@@ -478,7 +518,7 @@ func TestEncryptedVisionRejectsBeforeDial(t *testing.T) {
 					return nil, gonnect.ErrUnsupported
 				}},
 			}
-			client := startTestClient(t, transport, s, id)
+			client := startTestClient(t, transport, s, id, nil)
 			client.flow = tc.flow
 			cfg := defaults(false)
 			cfg.encryption = encPrefix + tc.key
@@ -529,7 +569,7 @@ func TestEncryptedVisionDirectTransfer(t *testing.T) {
 				decryption: server, users: map[uuid.UUID]account{id: {Flow: visionFlow}},
 				stream: profile,
 				proxy:  transport,
-			}, id)
+			}, id, nil)
 			client.flow = visionFlow
 			client.encryption, err = encryption.NewClient(encMethod + ".random.0rtt." + public)
 			if err != nil {

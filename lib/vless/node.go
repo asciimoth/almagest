@@ -342,15 +342,18 @@ func (n *settings) block() formular.Block {
 		formular.IntField("muxMaxStreams", "Maximum streams per mux connection", c.mux.Streams, muxOff),
 	)
 	udp := formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled)
+	udp.Help = "Use raw TCP without an HTTP header for UDP with VLESS Encryption. V2Ray QUIC carries UDP in bidirectional streams."
 	if c.server {
-		udp.Help = "Accept native UDP, XUDP, and packetaddr. Vision users use XUDP. XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
+		udp.Help += " Accept native UDP, XUDP, and packetaddr. Vision users use XUDP. XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
 	}
 	items = append(items, udp)
 	if !c.server {
-		items = append(items, formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding,
+		encoding := formular.TextField("packetEncoding", "Packet encoding", c.packetEncoding,
 			formular.AllowedValues("native", "xudp", "packetaddr"), formular.ReadonlyWhen(formular.AnyStateConditions(
 				formular.FieldEquals("udpEnabled", false), formular.FieldEquals("muxProtocol", "h2mux"),
-				formular.FieldEquals("muxProtocol", "smux"), formular.FieldEquals("muxProtocol", "yamux")))))
+				formular.FieldEquals("muxProtocol", "smux"), formular.FieldEquals("muxProtocol", "yamux"))))
+		encoding.Help = "Select native for sing-box V2Ray QUIC. With raw REALITY and empty flow, select native or xudp. Vision requires xudp."
+		items = append(items, encoding)
 	}
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
 	toggle.Help = "Disable for mKCP or when a TLS wrapper or external endpoint provides TLS. Features that need direct TLS access require built-in TLS."

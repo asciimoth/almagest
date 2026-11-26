@@ -1276,6 +1276,8 @@ Path("reverse.json").write_text(json.dumps({
 custom_secrets.update(generate_peer_matrix(
     node, allowed, identity, stream,
     {"reality": (peer_private, peer_public),
+     "graph-reality": (graph_private, graph_public),
+     "graph-encryption": "mlkem768x25519plus.native.1rtt." + graph_encryption,
      "encryption": ("mlkem768x25519plus.native.1rtt." + peer_encryption,
                     "mlkem768x25519plus.native.0s." + peer_decryption)},
     (sing_client_tls, sing_server_tls),

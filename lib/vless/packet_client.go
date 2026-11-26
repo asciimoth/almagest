@@ -264,9 +264,12 @@ func (p *packetSocket) WriteTo(data []byte, addr net.Addr) (int, error) {
 			go func() { _ = p.Close() }()
 			return 0, err
 		}
-		// A direct TLS write can leave an incomplete record.
-		directTLS := !p.owner.mux.Sing() && (p.owner.tls != nil || p.owner.reality != nil)
-		if n != 0 || !isTimeout(err) || directTLS {
+		// TLS and VLESS Encryption can advance their record state without
+		// reporting any payload bytes. QUIC streams report bytes accepted.
+		owner := p.owner
+		recordCarrier := !owner.mux.Sing() && owner.quic == nil &&
+			(owner.tls != nil || owner.reality != nil || owner.encryption != nil)
+		if n != 0 || !isTimeout(err) || recordCarrier {
 			_ = p.Close()
 		} else if f.status == vmess.StatusNew {
 			p.first.Store(nil)

@@ -108,10 +108,13 @@ VLESS credential. A share link carries this public key in `pqv`. For an
 independent REALITY download connection, use **Download ML-DSA-65 verification
 key**.
 
-Keep **Built-in TLS** enabled for REALITY. To use UDP with Vision or REALITY,
-keep encryption set to `none`, enable UDP on both nodes, and select `xudp` on
-the client. The client flow `xtls-rprx-vision` blocks datagrams to destination
-port 443. Select `xtls-rprx-vision-udp443` to allow them. Both client flows use
+Keep **Built-in TLS** enabled for REALITY. For UDP destinations, select **Enable
+UDP**. On a raw REALITY stream with empty flow, select `native` for one
+destination per stream or `xudp` for addressed datagrams. In the tested Xray
+profile, ports 53 and 443 use native UDP and port 20660 uses XUDP. Select `xudp`
+for Vision or for UDP over other REALITY transports. The client flow
+`xtls-rprx-vision` blocks datagrams to destination port 443. Select
+`xtls-rprx-vision-udp443` to allow them. Both client flows use
 `xtls-rprx-vision` on the server user.
 
 To use external TLS, disable **Built-in TLS** and connect **out** to a
@@ -144,10 +147,11 @@ security. The node config stores the seed and the exported link includes it in
 
 Set `transport.type` to `quic` on the sing-box peer. On this node, select
 **quic**, enable built-in TLS, and connect **out** to a Network that supports
-UDP. The TLS policy must permit TLS 1.3. The default ALPN is `h3`. Each TCP
-connection to a destination uses its own bidirectional stream on the shared QUIC
-connection. Leave the VLESS flow empty, disable UDP destinations, and use `none`
-for VLESS Encryption and TCP mux.
+UDP. The TLS policy must permit TLS 1.3. The default ALPN is `h3`. Leave the
+VLESS flow empty and use `none` for VLESS Encryption and TCP mux. For UDP
+destinations, enable UDP and select `native`. On sing-box, set `packet_encoding`
+to `""`. Each TCP connection or native UDP association uses its own
+bidirectional stream on the shared QUIC connection.
 
 ## HTTP transports and VLESS Encryption
 
@@ -252,14 +256,19 @@ peer's stream limit.
 With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or HTTP/1.1 XHTTP, or `h2` for HTTP/2.
 
-For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
-XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.
-Vision keeps the HTTP stream open when it switches to direct transfer. Set
-**VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`. Match the
-server's mode (`native`, `xorpub`, or `random`). Each key can be an X25519
-public key or an ML-KEM-768 encapsulation key in unpadded base64url. Use dots
-between keys and keep the same order as the server. For example, an X25519 key
-followed by an ML-KEM-768 key uses
+VLESS Encryption supports TCP destinations over raw TCP, WebSocket, gRPC, or
+XHTTP. For UDP destinations, use raw TCP without an HTTP header and enable UDP
+on both endpoints. The tested Xray profile uses empty flow, an X25519 key,
+`native` encryption mode, and `1rtt`. Use `native` packet encoding for a DNS
+destination or `xudp` for addressed datagrams.
+
+For TCP destinations, leave the flow empty or select `xtls-rprx-vision` on both
+endpoints. Vision keeps the HTTP stream open when it switches to direct
+transfer. Set **VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`.
+Match the server's mode (`native`, `xorpub`, or `random`). Each key can be an
+X25519 public key or an ML-KEM-768 encapsulation key in unpadded base64url. Use
+dots between keys and keep the same order as the server. For example, an X25519
+key followed by an ML-KEM-768 key uses
 `mlkem768x25519plus.native.0rtt.X25519_KEY.ML_KEM_768_KEY`. The encryption
 handshake runs inside the selected transport before UUID authentication.
 

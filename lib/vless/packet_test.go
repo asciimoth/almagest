@@ -11,11 +11,13 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/asciimoth/almagest/lib/streammux"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
@@ -178,6 +180,101 @@ func TestNativeDatagramBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type packetDialCounter struct {
+	gonnect.Network
+	dials atomic.Int32
+}
+
+func (n *packetDialCounter) PacketDial(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
+	n.dials.Add(1)
+	return n.Network.PacketDial(ctx, network, address)
+}
+
+func TestV2RayQUICPacketStreamClose(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	transport, proxy := gonnect.NewLoopbackNetwork(), gonnect.NewLoopbackNetwork()
+	t.Cleanup(func() { _ = transport.Close(); _ = proxy.Close() })
+	route, egress := &packetDialCounter{Network: transport}, &packetDialCounter{Network: proxy}
+	site := httptest.NewTLSServer(nil)
+	t.Cleanup(site.Close)
+	cfg := site.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	cfg.ServerName = "example.com"
+	serverTLS := &tls.Config{Certificates: site.TLS.Certificates}
+	id := uuid.Must(uuid.NewV4())
+	server := inbound{stream: streamtransport.Profile{Network: "quic"}, tls: serverTLS,
+		users: map[uuid.UUID]account{id: {}}, udpEnabled: true, proxy: egress}
+	client := startTestClient(t, route, server, id, cfg)
+	tcpTarget, err := proxy.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcpTarget.Close() //nolint:errcheck
+	tcp, err := client.Dial(ctx, "tcp", tcpTarget.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close() //nolint:errcheck
+	peer, err := tcpTarget.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close() //nolint:errcheck
+	deadline, _ := ctx.Deadline()
+	for _, conn := range []net.Conn{tcp, peer} {
+		if err := conn.SetDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exchange := func(data string) {
+		t.Helper()
+		for _, pair := range [][2]net.Conn{{tcp, peer}, {peer, tcp}} {
+			if _, err := io.WriteString(pair[0], data); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, len(data))
+			if _, err := io.ReadFull(pair[1], buf); err != nil || string(buf) != data {
+				t.Fatalf("TCP received %q, want %q: %v", buf, data, err)
+			}
+		}
+	}
+	exchange("before UDP")
+	udpTarget := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+	packet, err := client.PacketDial(ctx, "udp", udpTarget.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer packet.Close() //nolint:errcheck
+	if err := packet.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := packet.SetWriteDeadline(time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := packet.Write([]byte("expired query")); n != 0 || !isTimeout(err) {
+		t.Fatalf("expired QUIC write = %d, %v", n, err)
+	}
+	if err := packet.SetWriteDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	send(t, packet, udpTarget.LocalAddr(), "query")
+	from := receive(t, udpTarget, "query")
+	send(t, udpTarget, from, "reply")
+	if src := receive(t, packet, "reply"); src.String() != udpTarget.LocalAddr().String() {
+		t.Fatalf("reply from %v, want %v", src, udpTarget.LocalAddr())
+	}
+	if n := egress.dials.Load(); n != 1 {
+		t.Fatalf("native UDP must open one connected graph socket, got %d", n)
+	}
+	if err := packet.Close(); err != nil {
+		t.Fatal(err)
+	}
+	exchange("after UDP close")
+	if n := route.dials.Load(); n != 1 {
+		t.Fatalf("TCP and UDP must share one QUIC connection, opened %d", n)
 	}
 }
 

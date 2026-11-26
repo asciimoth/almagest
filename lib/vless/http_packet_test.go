@@ -2,6 +2,7 @@ package vless
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -31,7 +32,7 @@ func TestHTTPPackets(t *testing.T) {
 				t.Cleanup(func() { _ = proxy.Close() })
 				id := uuid.Must(uuid.NewV4())
 				server := inbound{stream: profile, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, proxy: proxy}
-				client := startTestClient(t, transport, server, id)
+				client := startTestClient(t, transport, server, id, nil)
 				client.packetEncoding = enc
 				ctx := t.Context()
 				first := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
@@ -80,7 +81,7 @@ func TestHTTPPackets(t *testing.T) {
 	}
 }
 
-func startTestClient(t *testing.T, transport gonnect.Network, server inbound, id uuid.UUID) *clientNetwork {
+func startTestClient(t *testing.T, transport gonnect.Network, server inbound, id uuid.UUID, clientTLS *tls.Config) *clientNetwork {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ready := make(chan string, 1)
@@ -98,10 +99,13 @@ func startTestClient(t *testing.T, transport gonnect.Network, server inbound, id
 			t.Fatal(err)
 		}
 		client := &clientNetwork{
-			upstream: transport, address: address, credential: id, client: protocol,
+			upstream: transport, address: address, credential: id, client: protocol, tls: clientTLS,
 			stream: server.stream, udpEnabled: server.udpEnabled, packetEncoding: "native",
 		}
 		initTestHTTPPools(t, client)
+		if client.quic != nil {
+			t.Cleanup(client.quic.Close)
+		}
 		return client
 	case <-done:
 		cancel()
@@ -144,7 +148,7 @@ func TestHTTPPacketRejection(t *testing.T) {
 			if tc.enabled {
 				id = uuid.Must(uuid.NewV4())
 			}
-			client := startTestClient(t, transport, server, id)
+			client := startTestClient(t, transport, server, id, nil)
 			client.udpEnabled = true
 			conn, err := client.PacketDial(t.Context(), "udp", "192.0.2.1:53")
 			if err != nil {

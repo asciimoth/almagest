@@ -14,8 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from mux_streams import exchange_streams, read
+from peer_matrix import LOOPBACK, PACKET_LISTEN_IP
 
-LOOPBACK = "127.0.0.1"
 DNS_QUERY = bytes.fromhex("332101000001000000000000066d617472697804746573740000010001")
 DNS_REPLY = bytes.fromhex("332181830001000000000000") + DNS_QUERY[12:]
 PACKET = b"matrix high port\x00\xff"
@@ -56,7 +56,7 @@ def connect(port):
             time.sleep(0.1)
 
 
-def tcp(socks, rejected=False, timeout=3):
+def tcp(socks, rejected=False, timeout=3, during=None):
     with socket.socket() as target, connect(socks) as client:
         target.bind((LOOPBACK, 0))
         target.listen()
@@ -81,9 +81,16 @@ def tcp(socks, rejected=False, timeout=3):
         conn, _ = target.accept()
         with conn:
             conn.settimeout(3)
-            assert read(conn, len(TCP_UPLOAD)) == TCP_UPLOAD
-            conn.sendall(TCP_REPLY)
-            assert read(client, len(TCP_REPLY)) == TCP_REPLY
+            def exchange():
+                assert read(conn, len(TCP_UPLOAD)) == TCP_UPLOAD
+                conn.sendall(TCP_REPLY)
+                assert read(client, len(TCP_REPLY)) == TCP_REPLY
+
+            exchange()
+            if during:
+                during()
+                client.sendall(TCP_UPLOAD)
+                exchange()
 
 
 def expect_no_connection(target):
@@ -96,28 +103,40 @@ def expect_no_connection(target):
     raise AssertionError("rejected profile opened the target")
 
 
-def udp(socks):
-    targets = ((53, DNS_QUERY, DNS_REPLY), (20660, PACKET, PACKET[::-1]))
-    for port, payload, reply in targets:
+def udp(socks, ports=(53, 20660), *, bound=False, rejected=False, xudp_ports=None):
+    for port in ports:
+        payload, reply = (DNS_QUERY, DNS_REPLY) if port == 53 else (PACKET, PACKET[::-1])
         with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as target,
               socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client,
               connect(socks) as control):
             target.bind((LOOPBACK, port))
-            target.settimeout(3)
+            target.settimeout(1 if rejected else 3)
             client.bind((LOOPBACK, 0))
             client.settimeout(3)
-            status, relay = request(control, 3, b"\x01" + bytes(6))
-            assert status == 0, f"SOCKS UDP ASSOCIATE failed with status {status}"
-            if relay[0] == "0.0.0.0":
-                relay = (LOOPBACK, relay[1])
-            client.connect(relay)
+            # Almagest's SOCKS extension uses a specified destination to
+            # open a connected graph socket for native VLESS UDP.
+            status, relay = request(control, 3, address(port) if bound else b"\x01" + bytes(6))
+            if rejected and bound:
+                assert status != 0, "wrong Encryption key opened the UDP association"
+            else:
+                assert status == 0, f"SOCKS UDP ASSOCIATE failed with status {status}"
+                if relay[0] == "0.0.0.0":
+                    relay = (LOOPBACK, relay[1])
+                client.connect(relay)
             prefix = bytes(3) + address(port)
-            client.send(prefix + payload)
+            if status == 0:
+                client.send(prefix + payload)
             try:
                 received, sender = target.recvfrom(512)
             except TimeoutError as error:
+                if rejected:
+                    continue
                 raise AssertionError(f"UDP target on port {port} did not receive the packet") from error
+            assert not rejected, f"rejected UDP profile reached port {port}"
             assert received == payload, (port, received)
+            if xudp_ports is not None:
+                expected_ip = PACKET_LISTEN_IP if port in xudp_ports else LOOPBACK
+                assert sender[0] == expected_ip, f"UDP port {port} received from {sender}, expected {expected_ip}"
             target.sendto(reply, sender)
             assert client.recv(512) == prefix + reply, port
 
@@ -235,13 +254,27 @@ def check(kind, args):
         tcp(socks, rejected=True)
         expect_log("xray-server", offset, "common/mux: unexpected network TCP")
         print("  REFERENCE UNSUPPORTED: Xray XHTTP rejected TCP mux; direct VLESS passed", flush=True)
-    elif kind == "encrypted-udp":
+    elif kind in ("encrypted-udp", "reality-udp"):
+        socks, *xudp = args
+        native_ports = (53, 443) if kind == "reality-udp" else (53,)
         offset = len(peer_log("xray-server"))
-        udp(args[0])
+        udp(socks, native_ports, bound=bool(xudp))
+        udp(xudp[0] if xudp else socks, (20660,))
         expect_log("xray-server", offset,
-                   "proxy/vless/inbound: received request for udp:127.0.0.1:53",
+                   *(f"proxy/vless/inbound: received request for udp:127.0.0.1:{port}" for port in native_ports),
                    "proxy/vless/inbound: received request for tcp:v1.mux.cool:0",
                    "common/mux: received request for udp:127.0.0.1:20660")
+    elif kind == "graph-udp-commands":
+        socks, native_ports = args
+        udp(socks, (*native_ports, 20660), xudp_ports=(20660,))
+    elif kind == "udp-rejected":
+        socks, bound = args
+        peer = "xray-server" if bound else "xray-client"
+        offset = len(peer_log(peer))
+        udp(socks, (53,), bound=bound, rejected=True)
+        message = ("ML-KEM-768 handshake failed" if bound
+                   else f"accepted udp:127.0.0.1:53 [in-{socks} -> encrypted-udp-wrong-key]")
+        expect_log(peer, offset, message)
     elif kind == "ech-rejected":
         offset = len(peer_log("mihomo-client"))
         tcp(args[0], rejected=True, timeout=10)
@@ -256,11 +289,14 @@ def check(kind, args):
         tcp(args[0])
     elif kind == "reverse":
         reverse(*args)
-    elif kind == "udp":
-        socks, *server_messages = args
-        if server_messages:
-            offset = len(peer_log("sing-server"))
-        udp(socks)
+    elif kind in ("udp", "quic-udp"):
+        offset = len(peer_log("sing-server"))
+        if kind == "quic-udp":
+            socks, bound, xudp_ports, *server_messages = args
+            tcp(socks, during=lambda: udp(socks, bound=bound, xudp_ports=xudp_ports))
+        else:
+            socks, *server_messages = args
+            udp(socks)
         if server_messages:
             expect_log("sing-server", offset, *server_messages)
     elif kind == "guna":

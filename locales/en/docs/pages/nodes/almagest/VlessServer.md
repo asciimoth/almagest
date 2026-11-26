@@ -144,10 +144,10 @@ the export dialog and enter the name and short ID for that client. Enter `""` to
 select the empty ID. Leave a field blank to use its only configured value. The
 link includes the verification key when signing is enabled.
 
-Keep **Built-in TLS** enabled for REALITY. To use UDP with Vision or REALITY,
-keep decryption set to `none` and enable UDP. Almagest clients use `xudp` with
-these profiles. Use the server user flow `xtls-rprx-vision` for both Vision
-client flows. The client controls whether it sends datagrams to UDP port 443.
+Keep **Built-in TLS** enabled for REALITY. Enable UDP to accept native UDP and
+XUDP on a raw REALITY stream with empty flow. Vision users use XUDP. Use the
+server user flow `xtls-rprx-vision` for both Vision client flows. The client
+controls whether it sends datagrams to UDP port 443.
 
 To terminate TLS elsewhere, disable **Built-in TLS** and connect **listen** to a
 [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted private link
@@ -174,9 +174,11 @@ The node config stores the seed and the exported link includes it in `fm`.
 
 Set `transport.type` to `quic` on the sing-box peer. On this node, select
 **quic**, enable built-in TLS, and connect **listen** to a Network that supports
-UDP. The default ALPN is `h3`. Each bidirectional stream on a QUIC connection
-carries one TCP connection to a destination. Leave each user's VLESS flow empty,
-disable UDP destinations, and use `none` for VLESS decryption and TCP mux.
+UDP. The default ALPN is `h3`. Leave each user's VLESS flow empty and use `none`
+for VLESS decryption and TCP mux. Select **Enable UDP** for UDP destinations. On
+sing-box, set `packet_encoding` to `""` for native VLESS UDP. Each TCP
+connection or native UDP association uses its own bidirectional stream on the
+shared QUIC connection.
 
 ## HTTP transports and VLESS Encryption
 
@@ -238,16 +240,21 @@ network must support UDP. To use different HTTP versions in a split profile, set
 When one leg uses HTTP/3 and the other uses TCP, the server listens on the same
 port over TCP and UDP and shares the limits across both listeners.
 
-For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
-XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.
-Vision keeps the HTTP stream open when it switches to direct transfer. Set
-**VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both endpoints must
-use the same mode (`native`, `xorpub`, or `random`). Each key can be an X25519
-private key or an ML-KEM-768 seed in unpadded base64url. Store the key or
-dot-separated sequence in one secret. Grant the node access and select it in
-**VLESS decryption key secret**. Give the client the corresponding public keys
-in the same order. A key change closes existing connections and clears server
-tickets.
+VLESS Encryption supports TCP destinations over raw TCP, WebSocket, gRPC, or
+XHTTP. To accept UDP destinations, use raw TCP without an HTTP header and select
+**Enable UDP**. The tested Xray profile uses empty flow, an X25519 key, `native`
+encryption mode, and `0s` ticket lifetime. The listener identifies native UDP
+and XUDP from the authenticated request.
+
+For TCP destinations, leave the flow empty or select `xtls-rprx-vision` on both
+endpoints. Vision keeps the HTTP stream open when it switches to direct
+transfer. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both
+endpoints must use the same mode (`native`, `xorpub`, or `random`). Each key can
+be an X25519 private key or an ML-KEM-768 seed in unpadded base64url. Store the
+key or dot-separated sequence in one secret. Grant the node access and select it
+in **VLESS decryption key secret**. Give the client the corresponding public
+keys in the same order. A key change closes existing connections and clears
+server tickets.
 
 Use `0s` to disable tickets. Set a lifetime range in seconds, for example
 `30-60s`, to allow session resumption. The maximum is 65535 seconds. A single

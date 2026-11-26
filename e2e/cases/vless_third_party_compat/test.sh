@@ -192,6 +192,9 @@ log 'checking Almagest substitutions for the additional VLESS matrix'
 wait_node_label "$(node_id_by_name 'Matrix sing mux inbound')" '127.0.0.1:20541'
 wait_node_label "$(node_id_by_name 'Matrix packetaddr inbound')" '127.0.0.1:20566'
 wait_node_label "$(node_id_by_name 'Matrix external ECH inbound')" '127.0.0.1:20652'
+wait_node_label "$(node_id_by_name 'Matrix encrypted UDP inbound')" '127.0.0.1:20661'
+wait_node_label "$(node_id_by_name 'Matrix QUIC UDP inbound')" '127.0.0.1:20667'
+wait_node_label "$(node_id_by_name 'Matrix REALITY UDP inbound')" '127.0.0.1:20672'
 python3 peer_matrix_probe.py almagest
 matrix_share_node="$(node_id_by_name 'Matrix share client')"
 for field in ech guna; do

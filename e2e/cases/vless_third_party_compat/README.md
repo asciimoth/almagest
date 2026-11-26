@@ -573,9 +573,44 @@ The UDP client accepts replies only from the relay in the SOCKS response.
   codec.
 - `TestAdditionalPeerProfileLimits` checks both endpoint roles on edits and
   restore. Almagest forward mux and reverse require a raw carrier with ordinary
-  or external TLS. VLESS Encryption and V2Ray QUIC need UDP destination support
-  in their profile validation and interoperability checks before these
-  combinations can be enabled.
+  or external TLS.
 
 The isolated compatibility case and the two selected VLESS Go tests passed on
 2026-11-26. The Go tests ran with the race detector.
+
+### UDP with Encryption, QUIC, and empty-flow REALITY
+
+The `peer_matrix.py` and `peer_matrix_probe.py` fixtures cover the reference
+exchange and both Almagest roles. Each successful probe checks the payload at
+the destination and the address and port on the reply. Port 53 returns the DNS
+response described above. Ports 443 and 20660 return the reversed probe bytes.
+With Almagest as the listener, the `Matrix UDP egress` node binds unconnected
+UDP sockets to `127.0.0.2`. The target checks for this sender address on the
+XUDP probe and for `127.0.0.1` on native UDP probes. This checks the listener's
+packet dispatch separately from the source address in the reply.
+
+- **VLESS Encryption** uses Xray 26.11.9 over raw TCP without TLS, empty flow,
+  X25519, `native` encryption mode, `1rtt` on the client, and `0s` on the
+  server. It sends native UDP to port 53 and XUDP to port 20660. The Xray
+  listeners in the reference and Almagest-client exchanges log both commands.
+  The Almagest listener accepts both encodings on port 20661. The probes repeat
+  port 53 with the other server's X25519 key and check that the datagram stays
+  out of the target socket in both directions.
+- **V2Ray QUIC** uses sing-box 1.14.4, TLS with ALPN `h3`, empty flow, and
+  `packet_encoding: ""` on the sing-box client. Native UDP to ports 53 and 20660
+  uses the same listener as TCP. The probes exchange bytes over a TCP stream
+  before and after the UDP associations close. The sing-box listener logs native
+  UDP for both ports. `TestV2RayQUICPacketStreamClose` also counts the QUIC
+  connection and the connected UDP socket at the Almagest listener. It checks
+  that a packet stream with a zero-byte write timeout can send after the
+  deadline is reset.
+- **RAW + REALITY** uses Xray 26.11.9 with SNI `vless.test`, short ID `9a1104`,
+  and the Chrome fingerprint (`chrome133` on Almagest). The empty-flow Xray
+  reference at port 20670 exchanges native UDP to ports 53 and 443 and XUDP to
+  port 20660. The reference and Almagest-client probes check the Xray inbound
+  log for those commands. The Almagest listener at port 20672 accepts all three
+  destinations with the same empty-flow user.
+
+The same compatibility case repeats the Xray 26.3.27 Vision XUDP fixtures with
+and without REALITY. It verifies both the default UDP/443 block and the
+`xtls-rprx-vision-udp443` override.
