@@ -195,11 +195,11 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 			p.publicKey = base64.RawURLEncoding.EncodeToString(private.PublicKey().Bytes())
 		}
 		if p.decryption != "none" {
-			secret, err := p.decryptionKey(&n.Base)
+			keys, err := p.decryptionKeySequence(&n.Base)
 			if err != nil {
 				return p, err
 			}
-			p.encryption, err = peerEncryption(p.decryption, secret)
+			p.encryption, err = peerEncryption(p.decryption, keys)
 			if err != nil {
 				return p, err
 			}
@@ -239,33 +239,42 @@ func (p *shareProfile) selectRealityPeer(policy realityPolicy, o ShareOptions) e
 	return nil
 }
 
-func peerEncryption(profile, secret string) (string, error) {
+func peerEncryption(profile, privateKeys string) (string, error) {
 	fields := strings.Split(profile, ".")
 	if err := validateEncryptionProfile(fields, true); err != nil {
 		return "", err
-	}
-	raw, err := encryptionKey(secret, mlkem.SeedSize)
-	if err != nil {
-		return "", err
-	}
-	var public []byte
-	if len(raw) == mlkem.SeedSize {
-		private, err := mlkem.NewDecapsulationKey768(raw)
-		if err != nil {
-			return "", errors.New("invalid ML-KEM seed")
-		}
-		public = private.EncapsulationKey().Bytes()
-	} else {
-		private, err := ecdh.X25519().NewPrivateKey(raw)
-		if err != nil {
-			return "", errors.New("invalid X25519 key")
-		}
-		public = private.PublicKey().Bytes()
 	}
 	rtt := "1rtt"
 	if seconds, _ := ticketLifetime(fields[2]); seconds > 0 {
 		rtt = "0rtt"
 	}
 	// Each sender chooses its own padding. Export the default client padding.
-	return strings.Join([]string{encMethod, fields[1], rtt, base64.RawURLEncoding.EncodeToString(public)}, "."), nil
+	peer := []string{encMethod, fields[1], rtt}
+	for key := range strings.SplitSeq(privateKeys, ".") {
+		public, err := encryptionPublicKey(key)
+		if err != nil {
+			return "", err
+		}
+		peer = append(peer, base64.RawURLEncoding.EncodeToString(public))
+	}
+	return strings.Join(peer, "."), nil
+}
+
+func encryptionPublicKey(key string) ([]byte, error) {
+	raw, err := encryptionKey(key, mlkem.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == mlkem.SeedSize {
+		private, err := mlkem.NewDecapsulationKey768(raw)
+		if err != nil {
+			return nil, errors.New("invalid ML-KEM seed")
+		}
+		return private.EncapsulationKey().Bytes(), nil
+	}
+	private, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return nil, errors.New("invalid X25519 key")
+	}
+	return private.PublicKey().Bytes(), nil
 }

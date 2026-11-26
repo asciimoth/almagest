@@ -22,6 +22,9 @@ const encMethod = "mlkem768x25519plus"
 const maxPaddingDelayMS = 1000
 const maxPaddingLength = 18 + 65535
 
+// Xray treats fields shorter than 20 bytes as padding blocks.
+const maxPaddingBlockLength = 19
+
 func validateEncryptionProfile(fields []string, server bool) error {
 	if len(fields) < 3 || fields[0] != encMethod {
 		return errors.New("invalid VLESS encryption method")
@@ -66,7 +69,7 @@ func validateEncryptionPadding(padding []string) error {
 	var totalLength, totalDelay uint64
 	for i, block := range padding {
 		parts := strings.Split(block, "-")
-		if len(parts) != 3 || len(block) >= 20 {
+		if len(parts) != 3 || len(block) > maxPaddingBlockLength {
 			return errors.New("invalid VLESS padding block")
 		}
 		chance, e1 := strconv.ParseUint(parts[0], 10, 8)
@@ -103,11 +106,24 @@ func (c config) encryptionClient() (*encryption.ClientInstance, error) {
 		return nil, nil
 	}
 	fields := strings.Split(c.encryption, ".")
-	if err := validateEncryptionProfile(fields[:len(fields)-1], false); err != nil {
+	if len(fields) < 4 {
+		return nil, errors.New("invalid VLESS encryption profile")
+	}
+	// Xray puts optional padding blocks before the ordered public keys.
+	firstKey := 3
+	for firstKey < len(fields) && len(fields[firstKey]) <= maxPaddingBlockLength {
+		firstKey++
+	}
+	if err := validateEncryptionProfile(fields[:firstKey], false); err != nil {
 		return nil, err
 	}
-	if _, err := encryptionKey(fields[len(fields)-1], encryption.MLKEM768ClientLength); err != nil {
-		return nil, err
+	if firstKey == len(fields) {
+		return nil, errors.New("VLESS encryption requires a public key")
+	}
+	for _, key := range fields[firstKey:] {
+		if _, err := encryptionKey(key, encryption.MLKEM768ClientLength); err != nil {
+			return nil, err
+		}
 	}
 	instance, err := encryption.NewClient(c.encryption)
 	if err != nil {
@@ -116,30 +132,32 @@ func (c config) encryptionClient() (*encryption.ClientInstance, error) {
 	return instance, nil
 }
 
-func (c config) decryptionKey(base *nodekit.Base) (string, error) {
+func (c config) decryptionKeySequence(base *nodekit.Base) (string, error) {
 	if c.decryption == "none" {
 		return "", nil
 	}
-	key, ok := nodeSecret(base, c.decryptionSecret)
+	keys, ok := nodeSecret(base, c.decryptionSecret)
 	if !ok {
 		return "", errors.New("VLESS decryption key unavailable")
 	}
-	if _, err := encryptionKey(key, encryption.MLKEM768SeedLength); err != nil {
-		return "", errors.New("invalid VLESS decryption key")
+	for key := range strings.SplitSeq(keys, ".") {
+		if _, err := encryptionKey(key, encryption.MLKEM768SeedLength); err != nil {
+			return "", errors.New("invalid VLESS decryption key")
+		}
 	}
-	return key, nil
+	return keys, nil
 }
 
 func (c config) decryptionServer(base *nodekit.Base) (*encryption.ServerInstance, string, error) {
-	key, err := c.decryptionKey(base)
-	if err != nil || key == "" {
+	keys, err := c.decryptionKeySequence(base)
+	if err != nil || keys == "" {
 		return nil, "", err
 	}
-	instance, err := encryption.NewServer(c.decryption + "." + key)
+	instance, err := encryption.NewServer(c.decryption + "." + keys)
 	if err != nil {
 		return nil, "", errors.New("invalid VLESS decryption settings")
 	}
-	return instance, key, nil
+	return instance, keys, nil
 }
 
 // Each peer can write its entire hello before it reads the other peer's
@@ -156,10 +174,10 @@ type encryptionHelloConn struct {
 	err      error
 }
 
-func newEncryptionHelloConn(conn net.Conn) *encryptionHelloConn {
-	// One hello contains at most 65553 bytes of padding and less than 4 KiB
-	// of key material and framing for the supported single-key profiles.
-	c := &encryptionHelloConn{Conn: conn, ready: sync.NewCond(new(sync.Mutex)), limit: maxPaddingLength + 4096}
+func newEncryptionHelloConn(conn net.Conn, relaysLength int) *encryptionHelloConn {
+	// In addition to the client's relay sequence, allow room for the peer's
+	// ephemeral key exchange, ticket, framing and padding.
+	c := &encryptionHelloConn{Conn: conn, ready: sync.NewCond(new(sync.Mutex)), limit: maxPaddingLength + 4096 + relaysLength}
 	go c.readHello()
 	return c
 }
@@ -231,7 +249,7 @@ type encryptedStream struct {
 }
 
 func newEncryptedClientStream(carrier net.Conn, client *encryption.ClientInstance) (*encryptedStream, error) {
-	hello := newEncryptionHelloConn(carrier)
+	hello := newEncryptionHelloConn(carrier, 0)
 	conn, err := client.Handshake(hello)
 	if err != nil {
 		return nil, err

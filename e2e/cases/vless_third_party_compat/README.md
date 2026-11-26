@@ -53,6 +53,16 @@ The original Xray 25.3.6 fixtures exercise the scalar settings and X25519-only
 authentication. The isolated compatibility case, race-enabled VLESS package
 tests, panel share tests, and repository static checks passed on 2026-11-24.
 
+## VLESS Encryption key sequences
+
+Xray 26.11.9 and Almagest exchange TCP traffic in both roles with an X25519 key
+followed by an ML-KEM-768 key. The fixture uses raw TCP, `native` mode, and a
+60-second ticket lifetime. A TCP relay measures the server's reply on the first
+and second connections to verify a full handshake followed by resumption. Each
+role sends profiles with a missing, incorrect, or reordered key through the same
+relay. The test verifies that the hello reaches the peer and that the peer
+closes the connection without dialing the destination.
+
 ## VLESS Encryption with Vision and HTTP transports
 
 Xray 26.3.27 runs in both roles for `encrypted-raw-vision`, `encrypted-ws`,

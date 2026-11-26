@@ -230,10 +230,23 @@ func TestEncryptionBounds(t *testing.T) {
 		t.Fatal("inline server key accepted or disclosed")
 	}
 	c = defaults(false)
-	for _, invalid := range []string{encPrefix + seed, encPrefix + public + "." + public, encPrefix + "100-35-35", encMethod + ".xorpub.0s." + public} {
-		c.encryption = invalid
+	for _, tc := range []struct{ name, profile string }{
+		{"seed alone", encPrefix + seed},
+		{"seed first", encPrefix + seed + "." + public},
+		{"seed last", encPrefix + public + "." + seed},
+		{"empty final key", encPrefix + public + "."},
+		{"empty middle key", encPrefix + public + ".." + public},
+		{"padding after key", encPrefix + public + ".100-35-35"},
+		{"padding without key", encPrefix + "100-35-35"},
+		{"server lifetime", encMethod + ".xorpub.0s." + public},
+		// A full-size ML-KEM key with an invalid encoded coefficient.
+		{"invalid final ML-KEM key", encPrefix + public + ".____" + public[4:]},
+	} {
+		c.encryption = tc.profile
 		if err := c.validateProfile(); err == nil {
-			t.Fatal("accepted invalid client key or session mode")
+			t.Errorf("%s: accepted invalid client profile", tc.name)
+		} else if strings.Contains(err.Error(), seed) || strings.Contains(err.Error(), public) {
+			t.Errorf("%s: validation error disclosed key material", tc.name)
 		}
 	}
 }
@@ -246,9 +259,14 @@ func TestEncryptionTicketLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	private, x25519, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKeys := seed + "." + private
 	profile := encMethod + ".random.60-90s.100-35-35"
-	peer, err := peerEncryption(profile, seed)
-	if err != nil || peer != encMethod+".random.0rtt."+public {
+	peer, err := peerEncryption(profile, privateKeys)
+	if err != nil || peer != encMethod+".random.0rtt."+public+"."+x25519 {
 		t.Fatal("incorrect client profile", err)
 	}
 	c := defaults(false)
@@ -257,7 +275,7 @@ func TestEncryptionTicketLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := encryption.NewServer(profile + "." + seed)
+	server, err := encryption.NewServer(profile + "." + privateKeys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,6 +358,15 @@ func TestEncryptionHandshakeOnUnbufferedCarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A long relay sequence must fit in addition to the largest padded hello.
+	for range 4 {
+		seed, kem, _, err := encryption.GenMLKEM768("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		private += "." + seed
+		public += "." + kem
+	}
 	id := uuid.Must(uuid.NewV4())
 	const padding = ".100-35-35.100-1-1.100-65518-65518."
 	client, err := encryption.NewClient(encMethod + ".random.1rtt" + padding + public)
@@ -420,19 +447,25 @@ func TestEncryptedVisionRejectsBeforeDial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seed, kem, _, err := encryption.GenMLKEM768("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, other, _, err := encryption.GenX25519("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := encryption.NewServer(encMethod + ".native.0s." + private)
+	server, err := encryption.NewServer(encMethod + ".native.0s." + private + "." + seed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close() //nolint:errcheck
 	id := uuid.Must(uuid.NewV4())
 	for _, tc := range []struct{ name, key, flow string }{
-		{"incorrect key", other, visionFlow},
-		{"incorrect flow", public, ""},
+		{"missing key", public, visionFlow},
+		{"incorrect key", other + "." + kem, visionFlow},
+		{"reordered keys", kem + "." + public, visionFlow},
+		{"incorrect flow", public + "." + kem, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transport := gonnect.NewLoopbackNetwork()
@@ -447,7 +480,9 @@ func TestEncryptedVisionRejectsBeforeDial(t *testing.T) {
 			}
 			client := startTestClient(t, transport, s, id)
 			client.flow = tc.flow
-			client.encryption, err = encryption.NewClient(encPrefix + tc.key)
+			cfg := defaults(false)
+			cfg.encryption = encPrefix + tc.key
+			client.encryption, err = cfg.encryptionClient()
 			if err != nil {
 				t.Fatal(err)
 			}

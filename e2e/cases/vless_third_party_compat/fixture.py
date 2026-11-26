@@ -724,22 +724,54 @@ Path("sing.json").write_text(json.dumps(sing))
 routing_in, routing_rules = [], []
 routing_out = [{"tag": "target", "protocol": "freedom", "settings": {"finalRules": [
     {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": port}
-    for port in (18091, 18094, 20190)
+    for port in (18091, 18094, 20190, 20340)
 ]}}]
 
 
-def routing_client(tag, socks, port, settings):
+def routing_client(tag, socks, port, settings, *, encryption="none"):
     routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": socks, "protocol": "socks"})
     routing_out.append({"tag": tag, "protocol": "vless", "settings": {
-        "address": "127.0.0.1", "port": port, "id": identity, "encryption": "none"},
+        "address": "127.0.0.1", "port": port, "id": identity, "encryption": encryption},
         "streamSettings": settings})
     routing_rules.append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
 
 
-def routing_server(tag, port, settings):
+def routing_server(tag, port, settings, *, decryption="none"):
     routing_in.append({"tag": tag, "listen": "127.0.0.1", "port": port, "protocol": "vless",
-                       "settings": {"clients": [{"id": identity}], "decryption": "none"},
+                       "settings": {"clients": [{"id": identity}], "decryption": decryption},
                        "streamSettings": settings})
+
+
+sequence_client = "mlkem768x25519plus.native.0rtt.100-35-35."
+sequence_server = "mlkem768x25519plus.native.60-60s.100-35-35"
+node("Server encryption sequence", "VlessServer",
+     ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+     address="127.0.0.1:20330", tlsEnabled=False, decryption=sequence_server,
+     decryptionSecret="decrypt-sequence", users=[{"id": "peer", "uuidSecret": "peer"}])
+allowed.append("Server encryption sequence")
+routing_server("encryption sequence", 20331, {"network": "raw"},
+               decryption=f"{sequence_server}.{peer_decryption}.{peer_seed}")
+
+
+def sequence_clients(tag, graph_socks, xray_socks, graph_keys, xray_keys):
+    name = "Client encryption sequence " + tag
+    node(name, "VlessClient", ["out -> [Transport] Network"], address="127.0.0.1:20334",
+         tlsEnabled=False, uuidSecret="peer", encryption=sequence_client + graph_keys)
+    allowed.append(name)
+    node(f"SOCKS {name}", "LocalProxy", [f"proxy -> [{name}] Network"],
+         socksHost="127.0.0.1", socksPort=graph_socks, wsHost="", wsPort=0)
+    routing_client("encryption sequence " + tag, xray_socks, 20335, {"network": "raw"},
+                   encryption=sequence_client + xray_keys)
+
+
+sequence_clients("valid", 20332, 20333,
+                 f"{peer_encryption}.{peer_kem}", f"{graph_encryption}.{graph_kem}")
+for i, (label, graph_keys, xray_keys) in enumerate((
+    ("missing", peer_encryption, graph_encryption),
+    ("incorrect", f"{peer_encryption}.{graph_kem}", f"{graph_encryption}.{peer_kem}"),
+    ("reordered", f"{peer_kem}.{peer_encryption}", f"{graph_kem}.{graph_encryption}"),
+)):
+    sequence_clients(label, 20341 + i, 20344 + i, graph_keys, xray_keys)
 
 
 routing_client("keyed HTTPUpgrade", 20003, 20004, {
@@ -1156,7 +1188,11 @@ config["Secrets"]["reality-key"] = {
 }
 config["Secrets"]["signed-vision"] = {"Value": signed_vision_id, "Nodes": [signed_name, signed_name + " 7"]}
 config["Secrets"]["signing-seed"] = {"Value": graph_signing_seed, "Nodes": [signed_name]}
-for selector, key in (("decrypt-key", graph_decryption), ("decrypt-seed", graph_seed)):
+for selector, key in (
+    ("decrypt-key", graph_decryption),
+    ("decrypt-seed", graph_seed),
+    ("decrypt-sequence", f"{graph_decryption}.{graph_seed}"),
+):
     config["Secrets"][selector] = {"Value": key, "Nodes": [name for name, cfg in nodes.items() if cfg.get("decryptionSecret") == selector]}
 config["Secrets"]["access"] = {"Value": access_id, "Nodes": reverse_portals}
 config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}

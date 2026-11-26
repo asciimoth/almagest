@@ -712,14 +712,26 @@ func TestStreamProfileReplacement(t *testing.T) {
 					c["path"] = "/stream"
 				}
 			}
+			var privatePrefix, publicPrefix string
+			if profile == "encrypted-resumed" {
+				// Keep the first key while rotating the final key.
+				x, err := ecdh.X25519().GenerateKey(rand.Reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				privatePrefix = base64.RawURLEncoding.EncodeToString(x.Bytes()) + "."
+				publicPrefix = base64.RawURLEncoding.EncodeToString(x.PublicKey().Bytes()) + "."
+			}
 			rotate := func() string {
 				if resumed {
 					k, err := mlkem.GenerateKey768()
 					if err != nil {
 						t.Fatal(err)
 					}
-					secrets.SetSecret("private", storage.Secret{Value: base64.RawURLEncoding.EncodeToString(k.Bytes())}, "server")
-					return "mlkem768x25519plus.random.0rtt." + base64.RawURLEncoding.EncodeToString(k.EncapsulationKey().Bytes())
+					private := privatePrefix + base64.RawURLEncoding.EncodeToString(k.Bytes())
+					public := publicPrefix + base64.RawURLEncoding.EncodeToString(k.EncapsulationKey().Bytes())
+					secrets.SetSecret("private", storage.Secret{Value: private}, "server")
+					return "mlkem768x25519plus.random.0rtt." + public
 				}
 				k, err := ecdh.X25519().GenerateKey(rand.Reader)
 				if err != nil {
@@ -859,10 +871,14 @@ func TestStreamProfileReplacement(t *testing.T) {
 				connect()
 			}
 			if profile == "encrypted" || resumed {
-				next := rotate()
-				if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "private", SecretNameNew: "private"}}}) {
-					t.Fatal("missing secret change")
+				notifyKeyChange := func() {
+					t.Helper()
+					if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: server, Payload: storage.SecretValueChanged{SecretNamePrev: "private", SecretNameNew: "private"}}}) {
+						t.Fatal("missing secret change")
+					}
 				}
+				next := rotate()
+				notifyKeyChange()
 				requireClosedConnection(t, a)
 				e.WaitNodeLabel(server, addr)
 				requireRejected := func() {
@@ -893,6 +909,20 @@ func TestStreamProfileReplacement(t *testing.T) {
 					requireClosedConnection(t, c)
 					e.WaitNodeLabel(server, addr)
 					requireRejected()
+					c = connect()
+				}
+				if profile == "encrypted-resumed" {
+					secret, err := secrets.GetSecret("private", "server")
+					if err != nil {
+						t.Fatal(err)
+					}
+					secrets.SetSecret("private", storage.Secret{Value: secret.Value + "."}, "server")
+					notifyKeyChange()
+					requireClosedConnection(t, c)
+					e.WaitNodeLabel(server, "invalid VLESS decryption key")
+					requireRejected()
+					secrets.SetSecret("private", secret, "server")
+					notifyKeyChange()
 					connect()
 				}
 			}

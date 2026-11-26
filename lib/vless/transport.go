@@ -435,7 +435,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 	}
 	if s.decryption != nil {
-		hello := newEncryptionHelloConn(conn)
+		hello := newEncryptionHelloConn(conn, s.decryption.RelaysLength)
 		decrypted, err := s.decryption.Handshake(hello, nil)
 		if err != nil {
 			return

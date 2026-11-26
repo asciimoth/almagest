@@ -145,7 +145,7 @@ func (n *settings) form(msg any, rebuild func()) error {
 		case "decryptionSecret":
 			candidate := n.config
 			candidate.decryptionSecret, _ = formular.StringValue(m.Value)
-			_, err = candidate.decryptionKey(&n.Base)
+			_, err = candidate.decryptionKeySequence(&n.Base)
 		case "privateKeySecret", "mldsa65SeedSecret":
 			if n.config.security == "reality" {
 				candidate := n.config
@@ -207,7 +207,7 @@ func (n *settings) validateEdit(next config) error {
 	} else if _, err := resolveUUID(&n.Base, next.uuidSecret); err != nil {
 		return err
 	}
-	if _, err := next.decryptionKey(&n.Base); err != nil {
+	if _, err := next.decryptionKeySequence(&n.Base); err != nil {
 		return err
 	}
 	if next.effectiveDownloadAddress() != "" && next.downloadSecurity == "tls" {

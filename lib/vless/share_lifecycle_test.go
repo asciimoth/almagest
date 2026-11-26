@@ -44,6 +44,7 @@ func TestServerKeyShareAndClipboard(t *testing.T) {
 		{"security", "reality", "privateKeySecret", "pbk", privateText, publicText},
 		{"decryption", "mlkem768x25519plus.native.0s", "decryptionSecret", "encryption", privateText, "mlkem768x25519plus.native.1rtt." + publicText},
 		{"decryption", "mlkem768x25519plus.xorpub.30-60s.100-64-128", "decryptionSecret", "encryption", seed, "mlkem768x25519plus.xorpub.0rtt." + kemPublic},
+		{"decryption", "mlkem768x25519plus.random.60s", "decryptionSecret", "encryption", privateText + "." + seed, "mlkem768x25519plus.random.0rtt." + publicText + "." + kemPublic},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			secrets := e2etest.NewSecretsStorage()
@@ -54,7 +55,10 @@ func TestServerKeyShareAndClipboard(t *testing.T) {
 				"serverName": "relay.example", "realityTarget": "target.example:443",
 				"users": []any{map[string]any{"id": "phone", "uuidSecret": "user-uuid"}},
 			}
-			e, _ := shareEngine(t, map[string]any{"server": settings}, secrets)
+			e, saves := shareEngine(t, map[string]any{
+				"server": settings,
+				"client": map[string]any{"Class": vless.NodeTypeVlessClient},
+			}, secrets)
 			node := testkit.NodeIDByName(t, e.Engine, "main", "server")
 			req := vless.ShareAction{Node: node, ShareOptions: vless.ShareOptions{Endpoint: "peer.example:443", Row: "phone"}}
 			link, err := vless.RunShareAction(e.Engine, "vless_export", req)
@@ -62,10 +66,34 @@ func TestServerKeyShareAndClipboard(t *testing.T) {
 				t.Fatal(err)
 			}
 			u, err := url.Parse(link)
-			if err != nil || u.User.Username() != id || u.Query().Get(tc.query) != tc.want || strings.Contains(link, tc.secret) {
-				t.Fatal("export did not contain the user's UUID and public key only")
+			if err != nil || u.User.Username() != id || u.Query().Get(tc.query) != tc.want {
+				t.Fatal("export did not contain the user's UUID and public key settings")
+			}
+			if tc.query == "encryption" {
+				client := testkit.NodeIDByName(t, e.Engine, "main", "client")
+				done := startImport(e.Engine, vless.ShareAction{Node: client, URI: link})
+				nextSave(t, saves) <- nil
+				if err := importResult(t, done); err != nil {
+					t.Fatal(err)
+				}
+				if savedShareNode(t, e.Engine, "client")["encryption"] != tc.want {
+					t.Fatal("import changed the encryption profile")
+				}
+			}
+			saved := savedShareNode(t, e.Engine, "server")
+			if saved[tc.selector] != "server-identity" {
+				t.Fatal("saved config lost the secret selector")
+			}
+			encoded, err := json.Marshal(saved)
+			if err != nil {
+				t.Fatal(err)
 			}
 			clipboard := e.Engine.Copy("main", []uint64{node})
+			for key := range strings.SplitSeq(tc.secret, ".") {
+				if strings.Contains(link, key) || strings.Contains(string(encoded), key) || strings.Contains(clipboard, key) {
+					t.Fatal("private key escaped Secrets")
+				}
+			}
 			if strings.Contains(clipboard, "server-identity") || strings.Contains(clipboard, "user-uuid") {
 				t.Fatal("clipboard retained a server secret selector")
 			}

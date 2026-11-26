@@ -239,9 +239,12 @@ For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
 XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.
 Vision keeps the HTTP stream open when it switches to direct transfer. Set
 **VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`. Match the
-server's mode (`native`, `xorpub`, or `random`). Use its X25519 public key or
-ML-KEM-768 encapsulation key in unpadded base64url. The encryption handshake
-runs inside the selected transport before UUID authentication.
+server's mode (`native`, `xorpub`, or `random`). Each key can be an X25519
+public key or an ML-KEM-768 encapsulation key in unpadded base64url. Use dots
+between keys and keep the same order as the server. For example, an X25519 key
+followed by an ML-KEM-768 key uses
+`mlkem768x25519plus.native.0rtt.X25519_KEY.ML_KEM_768_KEY`. The encryption
+handshake runs inside the selected transport before UUID authentication.
 
 Use `1rtt` for a full handshake on every connection. Use `0rtt` to resume after
 the first connection if the server issues a ticket. The client uses a full
@@ -249,7 +252,7 @@ handshake when the ticket expires. If the server discards a ticket or disables
 tickets, the resumed request can fail. The next connection uses a full
 handshake. Set encryption to `none` for ordinary VLESS.
 
-To set client padding, insert blocks before the public key. For example,
+To set client padding, insert blocks before the first public key. For example,
 `mlkem768x25519plus.xorpub.0rtt.100-64-128.50-0-10.100-35-64.PUBLIC_KEY` sends
 64 to 128 bytes, can wait up to 10 ms, then sends 35 to 64 bytes. Each block
 gives the probability in percent, minimum, and maximum. Alternate length and

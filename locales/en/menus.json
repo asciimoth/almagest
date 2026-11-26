@@ -1940,7 +1940,8 @@
             "help": "Zero uses 45 seconds. A negative value disables pings."
           },
           "encryption": {
-            "label": "VLESS encryption"
+            "label": "VLESS encryption",
+            "help": "For a key sequence, separate the public keys with dots and use the same order as the server."
           },
           "address": {
             "label": "Server address"
@@ -2082,7 +2083,8 @@
             "label": "VLESS decryption"
           },
           "decryptionSecret": {
-            "label": "VLESS decryption key secret"
+            "label": "VLESS decryption key secret",
+            "help": "Select a secret with one key or a dot-separated sequence of keys. Use the same key order on the client."
           },
           "address": {
             "label": "Listen address"

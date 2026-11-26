@@ -132,6 +132,16 @@ vless_share() {
  cli raw --surface secrets --method "vless_$method" --payload \
    "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
 }
+log 'checking ordered VLESS encryption keys in both peer roles'
+wait_node_label "$(node_id_by_name 'Server encryption sequence')" '127.0.0.1:20330' || fail 'encryption sequence listener unavailable'
+wait_node_label "$(node_id_by_name 'Client encryption sequence valid')" '127.0.0.1:20334' || fail 'encryption sequence client unavailable'
+for variant in missing incorrect reordered; do
+ wait_node_label "$(node_id_by_name "Client encryption sequence $variant")" '127.0.0.1:20334' || fail "encryption sequence client $variant unavailable"
+done
+for port in 20332 20333 20341 20342 20343 20344 20345 20346; do
+ wait_socks_listener "$port"
+done
+python3 encryption_sequence.py
 log 'checking RAW TCP with an HTTP header in both peer roles'
 python3 raw_http_relay.py >"$E2E_RUNTIME/raw-http-relay.log" 2>&1 &
 split_forwarders+=("$!")

@@ -212,11 +212,12 @@ For VLESS Encryption, use TCP destinations over raw TCP, WebSocket, gRPC, or
 XHTTP. Leave the flow empty or select `xtls-rprx-vision` on both endpoints.
 Vision keeps the HTTP stream open when it switches to direct transfer. Set
 **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both endpoints must
-use the same mode (`native`, `xorpub`, or `random`). Store one X25519 private
-key or one ML-KEM-768 seed in Secrets as unpadded base64url. Grant the node
-access and select the secret in **VLESS decryption key secret**. Give the
-corresponding public key to the client. A key change closes existing connections
-and clears server tickets.
+use the same mode (`native`, `xorpub`, or `random`). Each key can be an X25519
+private key or an ML-KEM-768 seed in unpadded base64url. Store the key or
+dot-separated sequence in one secret. Grant the node access and select it in
+**VLESS decryption key secret**. Give the client the corresponding public keys
+in the same order. A key change closes existing connections and clears server
+tickets.
 
 Use `0s` to disable tickets. Set a lifetime range in seconds, for example
 `30-60s`, to allow session resumption. The maximum is 65535 seconds. A single

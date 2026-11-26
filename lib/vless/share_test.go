@@ -8,6 +8,7 @@ import (
 
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/configer/configer"
+	"github.com/metacubex/mihomo/transport/vless/encryption"
 )
 
 const shareBase = "vless://00112233-4455-4677-8899-aabbccddeeff@[2001:db8::1]:8443?"
@@ -237,7 +238,16 @@ func TestShareExportRejectsReservedWebSocketQuery(t *testing.T) {
 }
 
 func TestEncryptedVisionShareExternalTLS(t *testing.T) {
-	p, err := parseShare(shareBase + "security=tls&type=grpc&serviceName=Graph&authority=relay.test&flow=" + visionFlow + "&encryption=" + encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	_, x25519, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, kem, _, err := encryption.GenMLKEM768("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := encPrefix + x25519 + "." + kem
+	p, err := parseShare(shareBase + "security=tls&type=grpc&serviceName=Graph&authority=relay.test&flow=" + visionFlow + "&encryption=" + keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +264,7 @@ func TestEncryptedVisionShareExternalTLS(t *testing.T) {
 	}
 	got, err := parseShare(link)
 	if err != nil || !got.tlsEnabled || got.address != p.address || got.serverName != "public.example" ||
-		got.flow != p.flow || got.encryption != p.encryption || got.stream != p.stream || got.id != p.id {
+		got.flow != p.flow || got.encryption != keys || got.stream != p.stream || got.id != p.id {
 		t.Fatal("external TLS round trip changed the encrypted Vision profile", err)
 	}
 }
