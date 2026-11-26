@@ -27,6 +27,8 @@ import (
 const handshakeTimeout = 10 * time.Second
 
 type clientNetwork struct {
+	mkcpLifetime           context.Context
+	cancelMKCP             context.CancelFunc
 	quic                   *streamtransport.V2RayQUICClient
 	mux                    streammux.Config
 	pool                   *streammux.Pool
@@ -94,13 +96,9 @@ func (n *clientNetwork) openVision(stream net.Conn, response *responseConn, comm
 func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *responseConn) (net.Conn, error)) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	raw, carrier, err := n.openTransport(ctx)
+	carrier, abort, err := n.openTransport(ctx)
 	if err != nil {
 		return nil, err
-	}
-	abort := func() {
-		_ = raw.Close()
-		_ = carrier.Close()
 	}
 	stop := context.AfterFunc(ctx, abort)
 	stream := carrier
@@ -142,15 +140,18 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 	return conn, nil
 }
 
-// openTransport returns the carrier to abort and the stream for the VLESS handshake.
-func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, error) {
+// openTransport returns the stream for the VLESS handshake and a function to abort it.
+func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, func(), error) {
+	if n.stream.Network == "kcp" {
+		return streamtransport.DialMKCP(ctx, n.mkcpLifetime, n.upstream, n.address, n.stream.MKCPSeed)
+	}
 	if n.stream.Network == "quic" {
 		c, err := n.quic.Open(ctx)
-		return c, c, err
+		return c, func() { _ = c.Close() }, err
 	}
 	if n.stream.Network == "xhttp" {
 		c, err := n.httpPool.Open(ctx, n.downloadPool)
-		return c, c, err
+		return c, func() { _ = c.Close() }, err
 	}
 	raw, stream, err := n.dialCarrier(ctx, n.address, n.tls, n.reality, n.hello)
 	if err != nil {
@@ -172,10 +173,17 @@ func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, net.Conn, 
 		_ = raw.Close()
 		return nil, nil, err
 	}
-	return raw, stream, nil
+	return stream, func() {
+		_ = raw.Close()
+		_ = stream.Close()
+	}, nil
 }
 
 func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReality *realityProfile) error {
+	if n.stream.Network == "kcp" {
+		n.mkcpLifetime, n.cancelMKCP = context.WithCancel(context.Background())
+		return nil
+	}
 	if n.stream.Network == "quic" {
 		var err error
 		n.quic, err = streamtransport.NewV2RayQUICClient(n.upstream, n.address, n.tls)

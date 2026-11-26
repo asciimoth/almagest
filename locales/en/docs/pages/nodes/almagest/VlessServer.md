@@ -35,9 +35,9 @@ enabled, the network in the first stream frame selects TCP mux or XUDP for that
 connection. With `packetaddr`, a send failure for one destination can leave the
 association available for other destinations. Replies in `xudp` and `packetaddr`
 carry the source address and port. The server drops replies that need an IPv6
-zone or exceed the frame size. HTTP/3 and V2Ray QUIC use UDP on **listen**.
-Other transports use TCP. The server uses **proxy** for UDP traffic to
-destinations and for destination lookups. The server closes idle packet
+zone or exceed the frame size. mKCP, HTTP/3, and V2Ray QUIC use UDP on
+**listen**. Other transports use TCP. The server uses **proxy** for UDP traffic
+to destinations and for destination lookups. The server closes idle packet
 associations after one minute. It accepts up to 256 carrier connections, with up
 to 16 XUDP associations per carrier.
 
@@ -139,6 +139,19 @@ carries the UUID and payload in cleartext. External termination cannot support
 features that need direct TLS access, such as REALITY and Vision with decryption
 set to `none`. See the
 [VLESS client example setup](@docs/node/almagest/VlessClient).
+
+## Xray mKCP
+
+Select `kcp` and connect **listen** to a Network that supports UDP. Set **mKCP
+seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
+the transport defaults. Disable **Built-in TLS** and **Enable UDP**, leave each
+user's VLESS flow empty, and set VLESS decryption and **Mux protocol** to
+`none`. The node uses one mKCP stream per TCP destination connection. mKCP
+shutdown closes both directions of the stream. Use this profile on a trusted
+route. Anyone who knows the seed can decode the mKCP traffic.
+
+To export a user's share link, select **Plain stream** for endpoint security.
+The node config stores the seed and the exported link includes it in `fm`.
 
 ## V2Ray QUIC
 

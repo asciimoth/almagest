@@ -1136,6 +1136,51 @@ for inbound in inbounds:
         inbound["settings"]["fallbacks"] = peer_fallbacks
 
 
+# XTLS/Xray-examples VLESS-mKCPSeed with fixture endpoints and UUID.
+mkcp_seed = "my-seed"
+allowed.extend(("Server mKCP", "Client mKCP", "Client mKCP wrong seed"))
+node("Server mKCP", "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+     address="127.0.0.1:20350", network="kcp", tlsEnabled=False, mkcpSeed=mkcp_seed,
+     users=[{"id": "mkcp", "uuidSecret": "peer"}])
+node("Replacement mKCP route", "OutNetwork")
+for suffix, seed, port in (("", mkcp_seed, 20355), (" wrong seed", "wrong-seed", 20356)):
+    name = "Client mKCP" + suffix
+    node(name, "VlessClient", ["out -> [Transport] Network"], address="127.0.0.1:20353",
+         network="kcp", tlsEnabled=False, mkcpSeed=seed, uuidSecret="peer")
+    node("SOCKS mKCP" + suffix, "LocalProxy", [f"proxy -> [{name}] Network"],
+         socksHost="127.0.0.1", socksPort=port, wsHost="", wsPort=0)
+
+
+def mkcp_stream(seed):
+    return {"network": "kcp", "finalmask": {"udp": [
+        {"type": "mkcp-legacy", "settings": {"value": seed}},
+    ]}}
+
+
+mkcp_config = {
+    "log": {"loglevel": "warning"},
+    "inbounds": [
+        {"protocol": "vless", "tag": "server", "listen": "127.0.0.1", "port": 20351,
+         "settings": {"decryption": "none", "clients": [{"id": identity}]},
+         "streamSettings": mkcp_stream(mkcp_seed)},
+    ],
+    "outbounds": [{"tag": "target", "protocol": "freedom", "settings": {"finalRules": [
+        {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": 20358},
+    ]}}],
+    "routing": {"rules": []},
+}
+for tag, seed, port in (("client", mkcp_seed, 20354), ("wrong", "wrong-seed", 20357)):
+    mkcp_config["inbounds"].append({"protocol": "socks", "tag": tag, "listen": "127.0.0.1", "port": port,
+                                    "settings": {"udp": True}})
+    mkcp_config["outbounds"].append(
+        {"protocol": "vless", "tag": tag,
+         "settings": {"address": "127.0.0.1", "port": 20352, "id": identity, "encryption": "none"},
+         "streamSettings": mkcp_stream(seed)},
+    )
+    mkcp_config["routing"]["rules"].append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
+Path("xray-mkcp.json").write_text(json.dumps(mkcp_config))
+
+
 # The two portals use separate credentials for registration and service access.
 access_id = str(uuid4())
 reverse_in = []

@@ -439,6 +439,11 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		}
 		ready(label)
 	}
+	if s.stream.Network == "kcp" {
+		return streamtransport.ServeMKCP(ctx, network, address, s.stream.MKCPSeed, maxSessions, publish, func(ctx context.Context, c net.Conn) {
+			s.serve(ctx, c, handshakeTimeout)
+		})
+	}
 	if s.stream.Network == "quic" || s.stream.UsesHTTP3() {
 		serve := s.stream.ServeHTTP3
 		if s.stream.Network == "quic" {

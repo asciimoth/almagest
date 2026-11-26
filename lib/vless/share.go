@@ -1,8 +1,10 @@
 package vless
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/url"
@@ -77,10 +79,13 @@ func parseShare(raw string) (shareProfile, error) {
 	if q.Has("type") {
 		p.stream.Network = q.Get("type")
 		switch p.stream.Network {
-		case "tcp", "raw", "grpc", "ws", "xhttp", "quic", "http", "httpupgrade":
+		case "tcp", "raw", "grpc", "ws", "xhttp", "quic", "http", "httpupgrade", "kcp", "mkcp":
 		default:
 			return p, errors.New("type: unsupported stream network")
 		}
+	}
+	if p.stream.Network == "mkcp" {
+		p.stream.Network = "kcp"
 	}
 	if p.stream.Network == "tcp" {
 		p.stream.Network = "raw"
@@ -97,12 +102,14 @@ func parseShare(raw string) (shareProfile, error) {
 			return p, fmt.Errorf("%s: repeated field", key)
 		}
 		v := vals[0]
-		if !utf8.ValidString(v) || key != "serviceName" && strings.TrimSpace(v) != v {
+		if !utf8.ValidString(v) || key != "serviceName" && key != "seed" && strings.TrimSpace(v) != v {
 			return p, fmt.Errorf("%s: invalid text", key)
 		}
 		switch {
 		case key == "type" || key == "security" || key == "flow" || key == "encryption":
 		case key == "headerType" && p.stream.Raw() && (v == "none" || v == "http"):
+		case key == "headerType" && p.stream.Network == "kcp" && v == "none":
+		case (key == "seed" || key == "fm") && p.stream.Network == "kcp": // Parsed together below.
 		case key == "sni" && p.tlsEnabled:
 			if !validShareServerName(v) {
 				return p, errors.New("sni: enter a server name")
@@ -223,10 +230,45 @@ func parseShare(raw string) (shareProfile, error) {
 			return p, err
 		}
 	}
+	if p.stream.Network == "kcp" {
+		p.stream.MKCPSeed, err = parseMKCPShareSeed(q)
+		if err != nil {
+			return p, err
+		}
+	}
 	if err = p.validateProfile(); err != nil {
 		return p, err
 	}
 	return p, p.validate()
+}
+
+type mkcpShareMask struct {
+	Type     string `json:"type"`
+	Settings struct {
+		Header string `json:"header,omitempty"`
+		Value  string `json:"value"`
+	} `json:"settings"`
+}
+
+type mkcpShareFinalMask struct {
+	UDP []mkcpShareMask `json:"udp"`
+}
+
+func parseMKCPShareSeed(q url.Values) (string, error) {
+	if !q.Has("fm") {
+		return q.Get("seed"), nil
+	}
+	if q.Has("seed") {
+		return "", errors.New("fm: specify either a final mask or a legacy seed")
+	}
+	var fm mkcpShareFinalMask
+	dec := json.NewDecoder(strings.NewReader(q.Get("fm")))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&fm); err != nil || dec.Decode(new(any)) != io.EOF || len(fm.UDP) != 1 ||
+		fm.UDP[0].Type != "mkcp-legacy" || fm.UDP[0].Settings.Header != "" || fm.UDP[0].Settings.Value == "" {
+		return "", errors.New("fm: mKCP requires one seeded mkcp-legacy UDP mask")
+	}
+	return fm.UDP[0].Settings.Value, nil
 }
 
 func isWSEarlyDataParam(key string) bool {
@@ -290,6 +332,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	summary := fmt.Sprintf("Endpoint: %s\nLabel: %s\nTransport: %s\nFlow: %s", c.address, c.shareLabel, c.stream.Network, flow)
 	q.Del("type")
 	q.Del("flow")
+	if c.stream.Network == "kcp" {
+		q.Set("fm", "mkcp-legacy UDP mask with seed")
+	}
 	for _, field := range slices.Sorted(maps.Keys(q)) {
 		summary += fmt.Sprintf("\n%s: %s", field, q.Get(field))
 	}
@@ -377,6 +422,11 @@ func (c config) shareQuery() url.Values {
 			set("host", c.stream.Host)
 			set("path", c.stream.Path)
 		}
+	case "kcp":
+		mask := mkcpShareMask{Type: "mkcp-legacy"}
+		mask.Settings.Value = c.stream.MKCPSeed
+		fm, _ := json.Marshal(mkcpShareFinalMask{UDP: []mkcpShareMask{mask}})
+		q.Set("fm", string(fm))
 	case "grpc":
 		set("authority", c.stream.Host)
 		set("serviceName", c.stream.ServiceName)

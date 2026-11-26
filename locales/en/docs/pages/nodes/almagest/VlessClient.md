@@ -29,8 +29,8 @@ addressed packets with IPv4 or IPv6 destinations. For `packetaddr`, supply an IP
 address without a zone. A `packetaddr` frame can carry up to 65,528 payload
 bytes for IPv4 or 65,516 for IPv6.
 
-The transport selects the connection to the server. HTTP/3 and V2Ray QUIC use
-UDP on **out**. Other transports use TCP.
+The transport selects the connection to the server. mKCP, HTTP/3, and V2Ray QUIC
+use UDP on **out**. Other transports use TCP.
 
 For an Xray profile with `headerType=http`, select `raw` and set **RAW header
 type** to `http`. Enter the peer's **HTTP host** and **HTTP path and query**.
@@ -122,6 +122,21 @@ and Vision with encryption set to `none`.
 Restore either VLESS example from **Snapshots → Examples**, then send a request
 from **HTTP Client**. Each example includes a demo UUID in its database. Only
 **VLESS Client** and **VLESS Server** can read it.
+
+## Xray mKCP
+
+Select `kcp` and connect **out** to a Network that supports UDP. Set **mKCP
+seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
+the transport defaults. Disable **Built-in TLS** and **Enable UDP**, leave the
+VLESS flow empty, and set VLESS encryption and **Mux protocol** to `none`. The
+node uses one mKCP stream per TCP destination connection. mKCP shutdown closes
+both directions of the stream. Use this profile on a trusted route. Anyone who
+knows the seed can decode the mKCP traffic.
+
+Import a link with `type=kcp` and a seeded `mkcp-legacy` mask in `fm`, or with
+the legacy `seed` parameter. To export, select **Plain stream** for endpoint
+security. The node config stores the seed and the exported link includes it in
+`fm`.
 
 ## V2Ray QUIC
 

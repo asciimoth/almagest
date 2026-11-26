@@ -732,6 +732,47 @@ func TestDownloadRealityEquivalentEdits(t *testing.T) {
 	}
 }
 
+func TestMKCPSeedAffectsOnlyMKCPRuntime(t *testing.T) {
+	for _, network := range []string{"kcp", "raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic"} {
+		t.Run(network, func(t *testing.T) {
+			c, err := defaults(false).withValues(map[string]any{
+				"network": network, "tlsEnabled": network != "kcp", "mkcpSeed": "seed", "host": "vless.test",
+			}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := c.withValues(map[string]any{"mkcpSeed": "next"}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if same := c.sameRuntime(next); same != (network != "kcp") {
+				t.Fatalf("same runtime after seed change = %v", same)
+			}
+			if next.values()["mkcpSeed"] != "next" {
+				t.Fatal("seed was not retained")
+			}
+		})
+	}
+}
+
+func TestMKCPRejectsNativePeerSettings(t *testing.T) {
+	for _, key := range []string{"kcpSettings", "mkcpSettings", "finalmask"} {
+		t.Run(key, func(t *testing.T) {
+			fields := map[string]any{
+				"network": "kcp", "tlsEnabled": false, "mkcpSeed": "seed", key: map[string]any{},
+			}
+			for _, server := range []bool{false, true} {
+				if _, err := readConfig(configer.NewMemory(fields), server); err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("restored mKCP profile, server = %v: expected an error for %s, got %v", server, key, err)
+				}
+				if _, err := defaults(server).withValues(fields, false); err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("mKCP profile edit, server = %v: expected an error for %s, got %v", server, key, err)
+				}
+			}
+		})
+	}
+}
+
 func TestV2RayQUICProfile(t *testing.T) {
 	for _, server := range []bool{false, true} {
 		raw := defaults(server)

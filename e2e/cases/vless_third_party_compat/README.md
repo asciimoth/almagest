@@ -28,6 +28,31 @@ ML-DSA-65 key pairs, and a CA that signs the peer certificates for each run. The
 daemon loads one separate test CA as its system root. The signed REALITY target
 uses a larger certificate. Custom ID fixtures generate separate credentials.
 
+## Xray mKCP
+
+The `xray-mkcp.json` and `mkcp_transfer.py` fixtures run Xray 26.11.9 in both
+roles. They use the published VLESS-mKCPSeed settings with a generated UUID and
+loopback endpoints. The transport uses `network=kcp`, default mKCP settings, and
+one `mkcp-legacy` UDP mask with `settings.value=my-seed`. VLESS uses empty flow,
+TCP destinations, and encryption and decryption `none`. TLS is disabled.
+[Published Xray profiles](https://github.com/XTLS/Xray-examples/tree/main/VLESS-mKCPSeed).
+
+Each direction checks the first response and a 192 KiB transfer each way while
+the UDP relays drop and reorder data packets. Wrong seeds on both clients must
+leave the target unopened. The case exports and imports the Almagest client
+profile with `fm`, replaces both Almagest UDP routes while streams are open, and
+checks cleanup and a new 64 KiB transfer each way. The target then shuts down
+its write side. The clients must read the final 32 KiB before EOF.
+`TestMKCPShareAndConfig` covers legacy `seed` links and stored profiles.
+`TestMKCPGraphPacketLifetime` checks deadlines, UDP socket release, and
+invalidation of an old graph output. The close tests cover a lost termination
+reply, termination with missing data, and a blocked packet write during setup
+cancellation. `TestMKCPWriteTimeoutCancelsSession` checks that a blocked server
+write times out and cancels a handler waiting on destination I/O. Run the Go
+tests with the race detector.
+
+The compatibility case and the selected race tests passed on 2026-11-26.
+
 ## REALITY listener policy and ML-DSA-65
 
 The `Signed REALITY` fixtures use Xray 26.3.27 as both server and client with

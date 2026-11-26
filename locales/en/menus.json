@@ -1817,6 +1817,10 @@
             "label": "RAW header type",
             "help": "Select http for an Xray RAW profile that uses an HTTP header. Enter the peer's HTTP host and path."
           },
+          "mkcpSeed": {
+            "label": "mKCP seed",
+            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."
+          },
           "host": {
             "label": "HTTP host"
           },
@@ -1963,7 +1967,7 @@
           },
           "tlsEnabled": {
             "label": "Built-in TLS",
-            "help": "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need direct TLS access require built-in TLS."
+            "help": "Disable for mKCP or when a TLS wrapper or external endpoint provides TLS. Features that need direct TLS access require built-in TLS."
           },
           "alpn": {
             "label": "ALPN",
@@ -2022,6 +2026,10 @@
           "headerType": {
             "label": "RAW header type",
             "help": "Select http to check the host and path in the client's RAW HTTP header."
+          },
+          "mkcpSeed": {
+            "label": "mKCP seed",
+            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."
           },
           "host": {
             "label": "HTTP host"
@@ -2104,7 +2112,7 @@
           },
           "tlsEnabled": {
             "label": "Built-in TLS",
-            "help": "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need direct TLS access require built-in TLS."
+            "help": "Disable for mKCP or when a TLS wrapper or external endpoint provides TLS. Features that need direct TLS access require built-in TLS."
           },
           "alpn": {
             "label": "ALPN",

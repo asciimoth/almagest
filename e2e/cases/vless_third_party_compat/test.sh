@@ -11,6 +11,7 @@ frontend_pid=''
 sing_pid=''
 tls_target_pid=''
 udp_capture_pid=''
+mkcp_worker_pid=''
 stop_udp_capture() {
  if [[ -n "$udp_capture_pid" ]]; then
    kill "$udp_capture_pid" 2>/dev/null || true
@@ -20,6 +21,7 @@ stop_udp_capture() {
 }
 cleanup() {
  stop_udp_capture
+ if [[ -n "$mkcp_worker_pid" ]]; then kill "$mkcp_worker_pid" 2>/dev/null || true; wait "$mkcp_worker_pid" 2>/dev/null || true; fi
  if [[ -n "$reverse_pid" ]]; then kill "$reverse_pid" 2>/dev/null || true; wait "$reverse_pid" 2>/dev/null || true; fi
  for pid in "${split_forwarders[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
  if [[ -n "$tls_target_pid" ]]; then kill "$tls_target_pid" 2>/dev/null || true; wait "$tls_target_pid" 2>/dev/null || true; fi
@@ -132,6 +134,39 @@ vless_share() {
  cli raw --surface secrets --method "vless_$method" --payload \
    "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
 }
+log 'checking the Xray mKCP seed profile in both peer roles'
+XRAY_CONE_DISABLED=false xray-routing run -config xray-mkcp.json >"$E2E_RUNTIME/xray-mkcp.log" 2>&1 &
+split_forwarders+=("$!")
+mkcp_client="$(node_id_by_name 'Client mKCP')"
+mkcp_server="$(node_id_by_name 'Server mKCP')"
+wait_node_label "$mkcp_client" '127.0.0.1:20353'
+wait_node_label "$mkcp_server" '127.0.0.1:20350'
+retry "$ALMAGEST_E2E_TIMEOUT" 'Xray mKCP listener' sh -c 'ss -Huln "sport = :20351" | grep -q 20351' || fail 'Xray mKCP listener unavailable'
+for port in 20354 20355 20356 20357; do
+ wait_socks_listener "$port"
+done
+mkcp_uri="$(vless_share export "$mkcp_client" "" none | jq -r '.')"
+[[ $mkcp_uri == *'type=kcp'* && $mkcp_uri == *'fm='* ]] || fail 'mKCP FinalMask export'
+vless_share import "$mkcp_client" "$mkcp_uri" >/dev/null
+mkcp_link="$(link_id_by_port_names 'Client mKCP' out 'Transport' Network)"
+mkcp_listen="$(link_id_by_port_names 'Server mKCP' listen 'Transport' Network)"
+mkcp_replacement="$(node_id_by_name 'Replacement mKCP route')"
+replace_mkcp_route() {
+ cli graph delete-link --id "$2" >/dev/null
+ wait_node_label "$1" "waiting for $3"
+ add_link_by_port_name "$1" right "$3" "$mkcp_replacement" left Network >/dev/null
+ wait_node_label "$1" "$4"
+}
+# Keep the live streams in Python while this shell applies the graph changes.
+coproc MKCP_TEST { exec python3 -u mkcp_transfer.py; }
+mkcp_worker_pid=$MKCP_TEST_PID
+read -r -u "${MKCP_TEST[0]}" mkcp_status || fail 'mKCP transfer failed before route replacement'
+[[ $mkcp_status == replace ]] || fail 'mKCP transfer did not reach route replacement'
+replace_mkcp_route "$mkcp_client" "$mkcp_link" out '127.0.0.1:20353'
+replace_mkcp_route "$mkcp_server" "$mkcp_listen" listen '127.0.0.1:20350'
+printf 'replaced\n' >&"${MKCP_TEST[1]}"
+wait "$mkcp_worker_pid" || fail 'mKCP transfer or cleanup failed'
+mkcp_worker_pid=''
 log 'checking ordered VLESS encryption keys in both peer roles'
 wait_node_label "$(node_id_by_name 'Server encryption sequence')" '127.0.0.1:20330' || fail 'encryption sequence listener unavailable'
 wait_node_label "$(node_id_by_name 'Client encryption sequence valid')" '127.0.0.1:20334' || fail 'encryption sequence client unavailable'

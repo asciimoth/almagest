@@ -347,7 +347,7 @@ func (n *settings) block() formular.Block {
 				formular.FieldEquals("muxProtocol", "smux"), formular.FieldEquals("muxProtocol", "yamux")))))
 	}
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
-	toggle.Help = "Disable only when a TLS wrapper or external endpoint protects the connection. Features that need the TLS connection require built-in TLS."
+	toggle.Help = "Disable for mKCP or when a TLS wrapper or external endpoint provides TLS. Features that need direct TLS access require built-in TLS."
 	items = append(items, toggle, formular.TextField("security", "Built-in security", c.security, formular.AllowedValues("", "reality")))
 	realityStart := len(items)
 	if c.server {
@@ -409,7 +409,7 @@ func (n *settings) policySelector(name string) formular.Item {
 func (n *settings) streamFields() []formular.Item {
 	c := n.config
 	host := formular.TextField("host", "HTTP host", c.stream.Host)
-	noHTTP := formular.AnyStateConditions(formular.FieldEquals("network", "quic"),
+	noHTTP := formular.AnyStateConditions(formular.FieldEquals("network", "quic"), formular.FieldEquals("network", "kcp"),
 		formular.AllStateConditions(formular.FieldEquals("network", "raw"), formular.FieldNotEquals("headerType", "http")))
 	formular.ReadonlyWhen(noHTTP)(&host)
 	path := formular.TextField("path", "HTTP path and query", c.stream.Path)
@@ -418,9 +418,12 @@ func (n *settings) streamFields() []formular.Item {
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
 	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
+	seed := formular.TextField("mkcpSeed", "mKCP seed", c.stream.MKCPSeed, formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
+	seed.Help = "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."
 	items := []formular.Item{
-		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic")),
+		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic", "kcp")),
 		formular.TextField("headerType", "RAW header type", c.stream.HeaderType, formular.AllowedValues("none", "http"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "raw"))),
+		seed,
 		host, path, service, mode,
 	}
 	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))

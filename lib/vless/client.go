@@ -183,6 +183,9 @@ func (n *clientNode) closeNetwork() {
 		n.cancelReverse()
 		n.cancelReverse = nil
 	}
+	if n.network != nil && n.network.cancelMKCP != nil {
+		n.network.cancelMKCP()
+	}
 	if n.network != nil && n.network.quic != nil {
 		n.network.quic.Close()
 	}

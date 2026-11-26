@@ -115,7 +115,7 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"type=ws&ed=26&path=%2Fgraph%3Fed%3D25", "ed"}, {"type=ws&eh=X-Early", "ed"},
 		{"type=ws&ed=26&eh=Connection", "header"}, {"type=ws&ed=16385", "16384"},
 		{"type=http&security=tls&method=HEAD", "method"}, {"type=http&security=tls&method=CONNECT", "method"},
-		{"flow=other", "flow"}, {"type=kcp", "network"}, {"encryption=other", "encryption"},
+		{"flow=other", "flow"}, {"type=kcp", "seed"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
 		{"type=ws&mode=multi", "mode"}, {"type=tcp&host=unused", "host"}, {"security=reality&fp=chrome&alpn=h2", "alpn"},
 		{"type=ws&headerType=http", "headerType"}, {"type=tcp&headerType=other", "headerType"},
@@ -711,5 +711,58 @@ func TestShareXHTTPExportSetsModeForInheritedDownloadLayout(t *testing.T) {
 	}
 	if extra.Download == nil || extra.Download.HTTP.Mode != "packet-up" || extra.Download.HTTP.Method != "GET" {
 		t.Fatalf("Xray download settings must allow the inherited packet layout: %+v", extra.Download)
+	}
+}
+
+func TestMKCPShareAndConfig(t *testing.T) {
+	publishedMask := url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"value":"my-seed"}}]}`)
+	published, err := parseShare(shareBase + "type=kcp&security=none&encryption=none&fm=" + publishedMask)
+	if err != nil || published.stream.MKCPSeed != "my-seed" {
+		t.Fatalf("published mKCP mask: %v", err)
+	}
+
+	seed := " seed + 雪 "
+	legacy := "type=mkcp&headerType=none&seed=" + url.QueryEscape(seed)
+	p, err := parseShare(shareBase + legacy)
+	if err != nil || p.stream.MKCPSeed != seed || p.stream.Network != "kcp" {
+		t.Fatalf("legacy mKCP link: %v", err)
+	}
+	_, preview, err := p.preview("")
+	if err != nil || !strings.Contains(preview, "fm: mkcp-legacy UDP mask with seed") || strings.Contains(preview, seed) {
+		t.Fatal("preview must identify the mKCP mask without revealing its seed")
+	}
+	stored, err := readConfig(configer.NewMemory(p.values()), false)
+	if err != nil || !stored.sameRuntime(p.config) {
+		t.Fatalf("saved mKCP profile changed: %v", err)
+	}
+	link, err := p.export(ShareOptions{Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm := u.Query().Get("fm")
+	var decoded mkcpShareFinalMask
+	if err := json.Unmarshal([]byte(fm), &decoded); err != nil || len(decoded.UDP) != 1 ||
+		decoded.UDP[0].Type != "mkcp-legacy" || decoded.UDP[0].Settings.Value != seed {
+		t.Fatalf("invalid FinalMask export: %v", err)
+	}
+	again, err := parseShare(link)
+	if err != nil || !again.sameRuntime(p.config) {
+		t.Fatalf("FinalMask link changed: %v", err)
+	}
+	for _, query := range []string{
+		"type=kcp&seed=",
+		legacy + "&security=tls",
+		"type=kcp&seed=" + url.QueryEscape(seed) + "&headerType=dtls",
+		legacy + "&fm=" + url.QueryEscape(fm),
+		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"header":"dtls","value":"seed"}}]}`),
+		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"value":"seed"}},{"type":"xdns"}]}`),
+	} {
+		if _, err := parseShare(shareBase + query); err == nil {
+			t.Errorf("accepted unsupported mKCP settings in %s", query)
+		}
 	}
 }

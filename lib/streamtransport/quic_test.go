@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/asciimoth/gonnect"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+	"github.com/sagernet/sing/common/pipe"
 )
 
 func startQUICPair(t *testing.T, parent context.Context, route gonnect.Network, handle func(context.Context, net.Conn)) *V2RayQUICClient {
@@ -270,22 +272,25 @@ func TestV2RayQUICRejectsHTTP3(t *testing.T) {
 	}
 }
 
-// Stall one direction of the graph route until the owning socket closes.
-type stalledQUICRoute struct {
+// Stall one direction of the graph route until the socket closes or times out.
+type stalledPacketRoute struct {
 	gonnect.Network
 	server                 bool
 	stall, writing, closed chan struct{}
 	unblock                func()
 }
 
-func (r *stalledQUICRoute) wrap(socket gonnect.PacketConn, err error) (gonnect.PacketConn, error) {
+func (r *stalledPacketRoute) wrap(socket gonnect.PacketConn, err error) (gonnect.PacketConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stalledQUICSocket{PacketConn: socket, route: r, notify: sync.OnceFunc(func() { close(r.writing) })}, nil
+	return &stalledPacketSocket{
+		PacketConn: socket, route: r, writeDeadline: pipe.MakeDeadline(),
+		notify: sync.OnceFunc(func() { close(r.writing) }),
+	}, nil
 }
 
-func (r *stalledQUICRoute) PacketDial(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
+func (r *stalledPacketRoute) PacketDial(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
 	socket, err := r.Network.PacketDial(ctx, network, address)
 	if r.server {
 		return socket, err
@@ -293,7 +298,7 @@ func (r *stalledQUICRoute) PacketDial(ctx context.Context, network, address stri
 	return r.wrap(socket, err)
 }
 
-func (r *stalledQUICRoute) ListenPacket(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
+func (r *stalledPacketRoute) ListenPacket(ctx context.Context, network, address string) (gonnect.PacketConn, error) {
 	socket, err := r.Network.ListenPacket(ctx, network, address)
 	if !r.server {
 		return socket, err
@@ -301,28 +306,38 @@ func (r *stalledQUICRoute) ListenPacket(ctx context.Context, network, address st
 	return r.wrap(socket, err)
 }
 
-type stalledQUICSocket struct {
+type stalledPacketSocket struct {
 	gonnect.PacketConn
-	route  *stalledQUICRoute
-	notify func()
+	route         *stalledPacketRoute
+	notify        func()
+	writeDeadline pipe.Deadline
 }
 
-func (s *stalledQUICSocket) Write(b []byte) (int, error) {
+func (s *stalledPacketSocket) Write(b []byte) (int, error) {
 	return s.WriteTo(b, s.RemoteAddr())
 }
 
-func (s *stalledQUICSocket) WriteTo(b []byte, addr net.Addr) (int, error) {
+func (s *stalledPacketSocket) WriteTo(b []byte, addr net.Addr) (int, error) {
 	select {
 	case <-s.route.stall:
 		s.notify()
-		<-s.route.closed
-		return 0, net.ErrClosed
+		select {
+		case <-s.route.closed:
+			return 0, net.ErrClosed
+		case <-s.writeDeadline.Wait():
+			return 0, os.ErrDeadlineExceeded
+		}
 	default:
 		return s.PacketConn.WriteTo(b, addr)
 	}
 }
 
-func (s *stalledQUICSocket) Close() error {
+func (s *stalledPacketSocket) SetWriteDeadline(t time.Time) error {
+	s.writeDeadline.Set(t)
+	return s.PacketConn.SetWriteDeadline(t)
+}
+
+func (s *stalledPacketSocket) Close() error {
 	s.route.unblock()
 	return s.PacketConn.Close()
 }
@@ -330,7 +345,7 @@ func (s *stalledQUICSocket) Close() error {
 func TestV2RayQUICCloseWithBlockedPacketWrite(t *testing.T) {
 	for _, stage := range []string{"handshake", "client stream", "server stream"} {
 		t.Run(stage, func(t *testing.T) {
-			route := &stalledQUICRoute{Network: gonnect.NewLoopbackNetwork(), server: stage == "server stream",
+			route := &stalledPacketRoute{Network: gonnect.NewLoopbackNetwork(), server: stage == "server stream",
 				stall: make(chan struct{}), writing: make(chan struct{}), closed: make(chan struct{}),
 			}
 			route.unblock = sync.OnceFunc(func() { close(route.closed) })

@@ -79,6 +79,9 @@ func (c config) validateProfile() error {
 	if c.stream.Network == "quic" && (!c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("V2Ray QUIC requires built-in TLS, TCP destinations and encryption none")
 	}
+	if c.stream.Network == "kcp" && (c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
+		return errors.New("seeded mKCP requires TLS disabled, TCP destinations and encryption none")
+	}
 	if c.mux.Enabled() && (!c.stream.Raw() || c.security != "" || c.encryption != "none" || c.decryption != "none") {
 		return errors.New("mux requires raw transport with ordinary TLS or external TLS")
 	}

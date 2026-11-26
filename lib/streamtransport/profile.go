@@ -17,7 +17,7 @@ type Profile struct {
 	HTTP1, HTTP2, HTTP3                               bool
 	Headers, Method, EarlyDataHeaderName, GRPCMode    string
 	MaxEarlyData                                      int
-	HeaderType                                        string
+	HeaderType, MKCPSeed                              string
 	DownloadALPN                                      string
 	Xmux                                              Xmux
 	XHTTP, DownloadXHTTP                              XHTTPLayout
@@ -85,6 +85,8 @@ func (p Profile) Validate() error {
 		}
 	case "quic":
 		return nil
+	case "kcp":
+		return validateMKCPSeed(p.MKCPSeed)
 	case "ws", "xhttp", "grpc", "httpupgrade", "http":
 	default:
 		return errors.New("unsupported stream network")
@@ -253,6 +255,9 @@ func matchesQuery(route, request *url.URL) bool {
 
 // Active omits settings that have no effect on the current stream.
 func (p Profile) Active() Profile {
+	if p.Network == "kcp" {
+		return Profile{Network: "kcp", MKCPSeed: p.MKCPSeed}
+	}
 	if p.Network == "quic" {
 		return Profile{Network: "quic"}
 	}
@@ -268,6 +273,7 @@ func (p Profile) Active() Profile {
 	}
 	down := p.downloadProfile()
 	p.HeaderType = ""
+	p.MKCPSeed = ""
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
 		p.Path = u.RequestURI()

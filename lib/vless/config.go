@@ -246,7 +246,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
 		{"httpMethod", &c.stream.Method},
 		{"earlyDataHeaderName", &c.stream.EarlyDataHeaderName}, {"grpcMode", &c.stream.GRPCMode},
-		{"network", &c.stream.Network}, {"headerType", &c.stream.HeaderType}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
+		{"network", &c.stream.Network}, {"mkcpSeed", &c.stream.MKCPSeed}, {"headerType", &c.stream.HeaderType}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
 		{"downloadSecurity", &c.downloadSecurity},
 		{"downloadServerName", &c.downloadServerName},
 		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
@@ -276,7 +276,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			if !ok {
 				return c, fmt.Errorf("invalid %s", field.id)
 			}
-			if field.id != "serviceName" {
+			if field.id != "serviceName" && field.id != "mkcpSeed" {
 				value = strings.TrimSpace(value)
 			}
 			*field.ptr = value
@@ -359,6 +359,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.shareLabel = label
 	}
+	if c.stream.Network == "mkcp" {
+		c.stream.Network = "kcp"
+	}
 	if c.stream.Network == "tcp" {
 		c.stream.Network = "raw"
 	}
@@ -439,7 +442,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 // Reject unsupported profiles at both entry points. In particular, an edit
 // must never silently downgrade a requested flow or TLS security mode.
 func validateExtensions(values map[string]any) error {
-	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "httpSettings", "httpupgradeSettings", "xhttpSettings", "quicSettings"} {
+	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "httpSettings", "httpupgradeSettings", "xhttpSettings", "quicSettings", "kcpSettings", "mkcpSettings", "finalmask"} {
 		if _, exists := values[key]; exists {
 			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 		}
@@ -517,6 +520,9 @@ func (c config) values() map[string]any {
 	v["muxProtocol"], v["muxMaxConnections"], v["muxMaxStreams"] = c.mux.Protocol, c.mux.Connections, c.mux.Streams
 	v["network"] = c.stream.Network
 	v["headerType"] = c.stream.HeaderType
+	if c.stream.MKCPSeed != "" {
+		v["mkcpSeed"] = c.stream.MKCPSeed
+	}
 	v["host"] = c.stream.Host
 	v["path"] = c.stream.Path
 	v["httpMethod"] = c.stream.Method
