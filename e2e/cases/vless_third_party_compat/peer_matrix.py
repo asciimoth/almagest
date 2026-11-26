@@ -63,8 +63,11 @@ def xray_in(peer, port, users, carrier=None, decryption="none"):
                  **({"streamSettings": carrier} if carrier else {}))
 
 
-def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none", reverse=None, *, multiplex=None):
+def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none", reverse=None, *, multiplex=None,
+             flow=""):
     settings = {"address": LOOPBACK, "port": port, "id": identity, "encryption": encryption}
+    if flow:
+        settings["flow"] = flow
     if reverse:
         settings["reverse"] = {"tag": reverse}
     if multiplex:
@@ -76,6 +79,8 @@ def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none
 def generate(node, allowed, identity, stream, keys, sing_tls):
     xray_server = PeerConfig("xray-server")
     xray_server.outbound("direct", "freedom", settings=local_freedom())
+    reverse_reference = PeerConfig("reverse-reference")
+    reverse_reference.outbound("reject", "blackhole")
     xray_client = PeerConfig("xray-client")
     xray_client.outbound("reject", "blackhole")
     xhttp_server = PeerConfig("xhttp-mux-server")
@@ -315,6 +320,88 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
                      host="127.0.0.1", port=20644, response=f"bridge-{slot}")
                 xray_server.socks(port + 4 + slot, f"portal-{name}-{slot}-graph")
                 probe("almagest", "reverse", f"Almagest bridge user {slot}", port + 4 + slot, slot)
+
+    reverse_access = str(uuid4())
+    reverse_portals = []
+    reverse_target = 20790
+    vision = "xtls-rprx-vision"
+    peer_0rtt = encryption.replace(".1rtt.", ".0rtt.")
+    graph_0rtt = graph_encryption.replace(".1rtt.", ".0rtt.")
+    peer_tickets = decryption.replace(".0s.", ".600s.")
+
+    def xray_bridge(tag, port, carrier, key="none", flow=""):
+        xray_out(xray_client, tag, port, identity, carrier, encryption=key, reverse=tag, flow=flow)
+        xray_client.outbound(tag + "-target", "freedom", settings=local_freedom(f"{LOOPBACK}:{reverse_target}"))
+        xray_client.route(tag, tag + "-target")
+
+    def xray_portal(peer, tag, port, socks, carrier, key="none", flow=""):
+        account = {"id": identity, "email": tag + "@test", "reverse": {"tag": tag}}
+        if flow:
+            account["flow"] = flow
+        xray_in(peer, port, [account], carrier, decryption=key)
+        peer.socks(socks, tag)
+
+    xray_portal(reverse_reference, "reverse-encrypted-reference", 20701, 20702, stream(True, "bare"),
+                peer_tickets, vision)
+    xray_bridge("reverse-encrypted-reference", 20700, stream(False, "bare"), peer_0rtt, vision)
+    probe("reference", "reverse-replace", "Xray RAW reverse with VLESS Encryption and Vision",
+          20702, 20700, 20701, reverse_target, "reverse-encrypted-reference", reverse_reference.role)
+
+    for index, name in enumerate((*CARRIERS, "encrypted-vision")):
+        port = 20710 + 10 * index
+        encrypted = name == "encrypted-vision"
+        flow = vision if encrypted else ""
+        client_stream, server_stream = carriers("bare" if encrypted else name)
+        to_graph = deepcopy(client_stream)
+        transport = {"serverName": "vless.test"}
+        bridge_fields, portal_fields = {}, {}
+        if name == "reality":
+            transport.update(security="reality", shortId=client_stream["realitySettings"]["shortId"])
+            bridge_fields.update(publicKey=keys["reality"][1], fingerprint="chrome133")
+            portal_fields.update(privateKeySecret="matrix-reality", realityTarget=f"{LOOPBACK}:20658")
+            to_graph["realitySettings"]["publicKey"] = keys["graph-reality"][1]
+        elif encrypted:
+            transport["tlsEnabled"] = False
+            bridge_fields.update(encryption=peer_0rtt, flow=vision)
+            portal_fields.update(decryption="mlkem768x25519plus.native.600s", decryptionSecret="decrypt-key")
+        else:
+            transport.update(network=name, host="vless.test")
+            if name == "grpc":
+                transport["serviceName"] = "GraphTunnel"
+            else:
+                transport["path"] = "/graph"
+
+        tag = "reverse-substitute-" + name
+        xray_portal(xray_server, tag, port + 1, port + 2, server_stream, peer_tickets if encrypted else "none", flow)
+        bridge = graph("client", "reverse bridge " + name, port, reverseEnabled=True, **transport, **bridge_fields)
+        node("Matrix mapping " + name, "PortMapping", [f"Network -> [{bridge}] Reverse"],
+             listenHost=LOOPBACK, listenPort=20644, targetHost=LOOPBACK, targetPort=reverse_target)
+        probe("almagest", "reverse-replace", f"Almagest reverse bridge over {name}",
+              port + 2, port, port + 1, reverse_target, tag)
+
+        portal = "Matrix reverse portal " + name
+        reverse_portals.append(portal)
+        allowed.append(portal)
+        proxy = "Transport" if name == "reality" else "Backend"
+        node(portal, "VlessServer", ["listen -> [Transport] Network", f"proxy -> [{proxy}] Network"],
+             address=f"{LOOPBACK}:{port + 4}", **transport, **portal_fields, users=[
+                 {"id": role, "uuidSecret": secret, "reverseRole": role, "flow": flow}
+                 for role, secret in (("bridge", "peer"), ("access", "matrix-reverse-access"))
+             ])
+        xray_bridge(tag, port + 3, to_graph, graph_0rtt if encrypted else "none", flow)
+        xray_out(xray_client, tag + "-access", port + 4, reverse_access, to_graph,
+                 encryption=graph_0rtt if encrypted else "none", flow=flow)
+        xray_client.socks(port + 5, tag + "-access")
+        probe("almagest", "reverse-replace", f"Almagest reverse portal over {name}",
+              port + 5, port + 3, port + 4, reverse_target)
+
+        if encrypted:
+            xray_bridge("reverse-wrong-key", port + 6, to_graph, peer_0rtt, vision)
+            xray_bridge("reverse-wrong-flow", port + 7, to_graph, graph_0rtt, "")
+            for offset, field in ((6, "key"), (7, "flow")):
+                probe("almagest", "reverse-rejected", f"Almagest rejects reverse {field} mismatch",
+                      port + 5, port + offset, port + 4, reverse_target)
+
     # Translate the same required ECH setting from the share URI into the
     # Mihomo profile. The no-key control serves the same certificate.
     ech_result = subprocess.check_output(
@@ -364,8 +451,10 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
 
     # A missing client route must fail instead of reaching the target directly.
     sing_client.rules.append({"action": "reject"})
-    for peer in (xray_server, xray_client, xhttp_server, xhttp_client, sing_server, sing_client, v2fly):
+    for peer in (xray_server, xray_client, reverse_reference, xhttp_server, xhttp_client, sing_server, sing_client, v2fly):
         peer.write()
     Path("matrix-checks.json").write_text(json.dumps(checks))
     return {"matrix-bridge": {"Value": bridge_b, "Nodes": [graph_bridge_b]},
-            "matrix-reality": {"Value": graph_private, "Nodes": [graph_reality, mux_reality_inbound]}}
+            "matrix-reverse-access": {"Value": reverse_access, "Nodes": reverse_portals},
+            "matrix-reality": {"Value": graph_private, "Nodes": [graph_reality, mux_reality_inbound,
+                                                               "Matrix reverse portal reality"]}}

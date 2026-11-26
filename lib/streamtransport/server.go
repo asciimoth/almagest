@@ -128,7 +128,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			stream.reader = &hunkReader{source: r.Body, multi: p.GRPCMode == "multi"}
 			stream.writer = hunkWriter{w, p.GRPCMode == "multi"}
 		}
-		handle(r.Context(), stream)
+		stream.serve(r.Context(), handle)
 		if p.Network == "grpc" {
 			w.Header().Set("Grpc-Status", "0")
 		}
@@ -151,9 +151,28 @@ type serverStream struct {
 	closed, writing bool
 }
 
+func (c *serverStream) serve(ctx context.Context, handle func(context.Context, net.Conn)) {
+	defer func() {
+		_ = c.Close()
+		// net/http releases the response writer when the handler returns.
+		// Wait for I/O that began before Close.
+		c.readMu.Lock()
+		defer c.readMu.Unlock()
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+	}()
+	handle(ctx, c)
+}
+
 func (c *serverStream) Read(b []byte) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
+		return 0, net.ErrClosed
+	}
 	return c.reader.Read(b)
 }
 func (c *serverStream) Write(b []byte) (int, error) {
@@ -196,9 +215,22 @@ func (c *serverStream) SetDeadline(t time.Time) error {
 	return c.SetWriteDeadline(t)
 }
 func (c *serverStream) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
 	if upload, ok := c.body.(net.Conn); ok {
 		return upload.SetReadDeadline(t)
 	}
 	return c.ctrl.SetReadDeadline(t)
 }
-func (c *serverStream) SetWriteDeadline(t time.Time) error { return c.ctrl.SetWriteDeadline(t) }
+
+func (c *serverStream) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
+	return c.ctrl.SetWriteDeadline(t)
+}

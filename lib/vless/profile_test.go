@@ -927,7 +927,12 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 			check("sing-box mux/"+network, carrier, map[string]any{"muxProtocol": "yamux"},
 				"mux requires raw transport with ordinary TLS or external TLS")
 			check("Xray mux/"+network, carrier, xrayMux, "")
-			check("reverse/"+network, reverse, carrier, "reverse requires raw TCP and empty flow")
+			check("reverse/"+network, reverse, carrier, "")
+			if network != "reality" {
+				cleartext := maps.Clone(carrier)
+				cleartext["tlsEnabled"] = false
+				check("reverse/cleartext "+network, reverse, cleartext, "reverse requires raw TCP")
+			}
 		}
 		for _, tc := range []struct{ alpn, mode string }{
 			{"http/1.1", "stream-up"},
@@ -936,6 +941,7 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 		} {
 			xhttp := map[string]any{"network": "xhttp", "host": "vless.test", "alpn": tc.alpn, "xhttpMode": tc.mode}
 			check("Xray mux/XHTTP "+tc.alpn+" "+tc.mode, xhttp, xrayMux, "muxProtocol xray requires")
+			check("reverse/XHTTP "+tc.alpn+" "+tc.mode, xhttp, reverse, "reverse requires raw TCP")
 		}
 		visionReality := maps.Clone(realityFields)
 		if server {
@@ -944,6 +950,34 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 			visionReality["flow"] = visionFlow
 		}
 		check("Xray mux/REALITY with Vision", visionReality, xrayMux, "mux requires empty flow")
+		reverseVision := maps.Clone(reverse)
+		if server {
+			reverseVision["users"] = []map[string]any{
+				{"id": "bridge", "uuidSecret": "bridge-key", "reverseRole": roleBridge, "flow": visionFlow},
+				{"id": "access", "uuidSecret": "access-key", "reverseRole": roleAccess, "flow": visionFlow},
+			}
+		} else {
+			reverseVision["flow"] = visionFlow
+		}
+		encryptedRaw := map[string]any{encryptionField: encryption, "tlsEnabled": false}
+		if server {
+			encryptedRaw["decryptionSecret"] = "encryption-key"
+		}
+		encryptedConfig, err := readConfig(configer.NewMemory(encryptedRaw), server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := encryptedConfig.withValues(menuValues(t, reverseVision), false); err != nil {
+			t.Fatalf("enable reverse Vision with VLESS Encryption: %v", err)
+		}
+		_, err = readConfig(configer.NewMemory(reverseVision), server)
+		if err == nil || !strings.Contains(err.Error(), "reverse Vision requires VLESS Encryption") {
+			t.Errorf("reverse Vision without VLESS Encryption: %v", err)
+		}
+		maps.Copy(reverseVision, encryptedRaw)
+		if _, err := readConfig(configer.NewMemory(reverseVision), server); err != nil {
+			t.Fatalf("restore reverse Vision with VLESS Encryption: %v", err)
+		}
 		for _, network := range []string{"ws", "grpc", "xhttp", "raw"} {
 			encrypted := map[string]any{encryptionField: encryption, "network": network, "host": "vless.test"}
 			if server {

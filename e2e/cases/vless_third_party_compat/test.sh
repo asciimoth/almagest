@@ -119,6 +119,9 @@ for role in server client; do
  sing-box-routing run -c "matrix-sing-$role.json" >"$E2E_RUNTIME/matrix-sing-$role.log" 2>&1 &
  matrix_pids+=("$!")
 done
+# Keep the encrypted reverse command log specific to its reference portal.
+XRAY_BUF_SPLICE=false xray-routing run -config matrix-reverse-reference.json >"$E2E_RUNTIME/matrix-reverse-reference.log" 2>&1 &
+matrix_pids+=("$!")
 v2ray run -c matrix-v2fly-client.json >"$E2E_RUNTIME/matrix-v2fly-client.log" 2>&1 &
 matrix_pids+=("$!")
 SSL_CERT_FILE="$PWD/ca.pem" mihomo -d "$PWD/matrix-mihomo" -f "$PWD/matrix-mihomo-client.json" >"$E2E_RUNTIME/matrix-mihomo-client.log" 2>&1 &

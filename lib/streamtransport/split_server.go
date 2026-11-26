@@ -149,8 +149,9 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		ctrl := http.NewResponseController(w)
 		if one {
 			if ctrl.Flush() == nil {
-				handle(r.Context(), &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl,
-					local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)})
+				stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl,
+					local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
+				stream.serve(r.Context(), handle)
 			}
 			return
 		}
@@ -168,7 +169,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			conn := &serverStream{body: s.input, reader: s.input, writer: w, ctrl: ctrl, local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
 			stop := context.AfterFunc(r.Context(), finish)
 			defer stop()
-			handle(s.ctx, conn)
+			conn.serve(s.ctx, handle)
 			return
 		}
 		if status := ss.waitUpload(r.Context(), s, seq); status != http.StatusOK {

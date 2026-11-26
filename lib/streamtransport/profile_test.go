@@ -17,6 +17,93 @@ import (
 	"time"
 )
 
+func TestServerStreamRejectsIOAfterHandlerReturns(t *testing.T) {
+	body := io.NopCloser(strings.NewReader("request"))
+	writer := httptest.NewRecorder()
+	stream := &serverStream{body: body, reader: body, writer: writer, ctrl: http.NewResponseController(writer)}
+	stream.serve(t.Context(), func(_ context.Context, conn net.Conn) {
+		if _, err := conn.Write([]byte("response")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := stream.Read(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("late read returned %v", err)
+	}
+	if _, err := stream.Write([]byte("late")); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("late write returned %v", err)
+	}
+	if err := stream.SetReadDeadline(time.Time{}); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("late read deadline returned %v", err)
+	}
+	if err := stream.SetWriteDeadline(time.Time{}); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("late write deadline returned %v", err)
+	}
+	if got := writer.Body.String(); got != "response" {
+		t.Errorf("response body = %q", got)
+	}
+}
+
+type blockedResponseWriter struct {
+	*httptest.ResponseRecorder
+	started, deadline chan struct{}
+	release           <-chan struct{}
+}
+
+func (w *blockedResponseWriter) Write(p []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return w.ResponseRecorder.Write(p)
+}
+
+func (w *blockedResponseWriter) SetWriteDeadline(time.Time) error {
+	close(w.deadline)
+	return nil
+}
+
+func TestServerStreamWaitsForWriteBeforeReturning(t *testing.T) {
+	ctx, release := context.WithCancel(t.Context())
+	defer release()
+	writer := &blockedResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{}),
+		deadline: make(chan struct{}), release: ctx.Done(),
+	}
+	body := io.NopCloser(strings.NewReader(""))
+	stream := &serverStream{body: body, reader: body, writer: writer, ctrl: http.NewResponseController(writer)}
+	streamDone := make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() {
+		defer close(streamDone)
+		stream.serve(t.Context(), func(_ context.Context, conn net.Conn) {
+			go func() {
+				_, err := conn.Write([]byte("response"))
+				writeDone <- err
+			}()
+			<-writer.started
+		})
+	}()
+	select {
+	case <-writer.deadline:
+	case <-time.After(time.Second):
+		t.Fatal("stream close did not interrupt the pending write")
+	}
+	// A real HTTP writer takes time to act on its deadline. Keep this
+	// write blocked after Close sets the deadline.
+	select {
+	case <-streamDone:
+		t.Fatal("HTTP handler returned during a write")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-streamDone:
+	case <-time.After(time.Second):
+		t.Fatal("HTTP handler did not finish after the write returned")
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConcurrentStreamsAndShutdown(t *testing.T) {
 	for _, name := range []string{"ws", "grpc", "httpupgrade", "http", "http2", "xhttp", "stream-up", "packet-up", "auto/xhttp", "auto/stream-up", "auto/packet-up"} {
 		t.Run(name, func(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
+	"github.com/sagernet/sing/common/buf"
 )
 
 const (
@@ -23,6 +24,13 @@ const (
 
 func (c config) validateReverse() error {
 	reverse := c.reverseEnabled
+	encrypted := c.encryption != "none" || c.decryption != "none"
+	checkFlow := func(flow string) error {
+		if flow != "" && (flow != visionFlow || !encrypted) {
+			return errors.New("reverse Vision requires VLESS Encryption")
+		}
+		return nil
+	}
 	if reverse {
 		if c.mux.Enabled() || c.udpEnabled {
 			return errors.New("reverse bridge requires UDP and forward mux to be disabled")
@@ -30,13 +38,16 @@ func (c config) validateReverse() error {
 		if c.server {
 			return errors.New("reverseEnabled requires a VLESS client")
 		}
+		if err := checkFlow(c.flow); err != nil {
+			return err
+		}
 	}
 	bridges := 0
 	for _, u := range c.users {
 		if u.Reverse != "" {
 			reverse = true
-			if u.Flow != "" {
-				return errors.New("reverse roles require empty flow")
+			if err := checkFlow(u.Flow); err != nil {
+				return err
 			}
 			if u.Reverse == roleBridge {
 				bridges++
@@ -46,10 +57,29 @@ func (c config) validateReverse() error {
 	if bridges > 1 {
 		return errors.New("select one reverse bridge per server")
 	}
-	if reverse && (c.flow != "" || c.security != "" || !c.stream.Raw() || c.encryption != "none" || c.decryption != "none") {
-		return errors.New("reverse requires raw TCP and empty flow")
+	if !reverse {
+		return nil
 	}
-	return nil
+	if encrypted {
+		if !c.stream.Raw() || c.stream.RawHTTP() || c.tlsEnabled || c.security != "" {
+			return errors.New("reverse with VLESS Encryption requires raw TCP without outer TLS or an HTTP header")
+		}
+		return nil
+	}
+	if c.stream.Raw() && (c.security == "" || c.security == "reality" && !c.stream.RawHTTP()) {
+		return nil
+	}
+	if c.tlsEnabled && c.security == "" {
+		switch c.stream.Network {
+		case "ws", "grpc":
+			return nil
+		case "xhttp":
+			if c.stream.Mode == "stream-one" && (c.alpn == "" || c.alpn == "h2") {
+				return nil
+			}
+		}
+	}
+	return errors.New("reverse requires raw TCP, TLS WebSocket, TLS gRPC, or TLS HTTP/2 XHTTP stream-one")
 }
 
 // Supply a destination-free mux command so the upstream decoder can validate
@@ -94,6 +124,35 @@ type reverseStatus struct {
 	label   string
 }
 
+func (n *clientNetwork) openReverse(ctx context.Context) (net.Conn, error) {
+	return n.open(ctx, func(stream net.Conn, response *responseConn) (net.Conn, error) {
+		// The shared encoder omits the destination only for Mux. Reverse
+		// uses the same header layout with a different command byte.
+		req := wire.Request{UUID: n.credential, Command: vmess.CommandMux, Flow: n.flow}
+		header := buf.NewSize(wire.RequestLen(req))
+		defer header.Release()
+		if err := wire.EncodeRequest(req, header); err != nil {
+			return nil, err
+		}
+		data := header.Bytes()
+		data[len(data)-1] = commandReverse
+		if _, err := stream.Write(data); err != nil {
+			return nil, err
+		}
+		if err := wire.ReadResponse(response); err != nil {
+			return nil, err
+		}
+		if n.flow == visionFlow {
+			v, err := newVisionStream(response, stream, n.credential)
+			if err != nil {
+				return nil, err
+			}
+			return withReadDeadline(v), nil
+		}
+		return response, nil
+	})
+}
+
 func (n *clientNetwork) runReverse(ctx context.Context, listeners *reverseNetwork, status func(string)) {
 	// Keep one replacement available while an old carrier finishes its streams.
 	slots := make(chan struct{}, 2)
@@ -105,16 +164,7 @@ func (n *clientNetwork) runReverse(ctx context.Context, listeners *reverseNetwor
 		case <-ctx.Done():
 			return
 		}
-		conn, err := n.open(ctx, func(stream net.Conn, _ *responseConn) (net.Conn, error) {
-			var header [19]byte
-			header[0] = wire.Version
-			copy(header[1:17], n.credential[:])
-			header[18] = commandReverse
-			if _, err := stream.Write(header[:]); err != nil {
-				return nil, err
-			}
-			return stream, wire.ReadResponse(stream)
-		})
+		conn, err := n.openReverse(ctx)
 		if err == nil {
 			status("reverse bridge connected")
 			draining, done := make(chan struct{}), make(chan struct{})

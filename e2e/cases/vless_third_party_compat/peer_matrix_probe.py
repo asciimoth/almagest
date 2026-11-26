@@ -3,11 +3,13 @@
 import json
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
 import sys
 import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
@@ -155,6 +157,75 @@ def reverse(socks, slot):
         if time.monotonic() >= deadline:
             raise AssertionError(result.stderr.decode().strip())
         time.sleep(0.2)
+
+
+@contextmanager
+def reverse_relay(port, portal):
+    with TemporaryDirectory() as temp:
+        log = Path(temp) / "relay.log"
+        with log.open("w") as output, subprocess.Popen(
+            ["socat", "-d", "-d", f"TCP-LISTEN:{port},bind={LOOPBACK},reuseaddr,fork", f"TCP:{LOOPBACK}:{portal}"],
+            stdout=output, stderr=output, start_new_session=True,
+        ) as relay:
+            try:
+                yield log
+            finally:
+                with suppress(ProcessLookupError):
+                    os.killpg(relay.pid, signal.SIGTERM)
+
+
+def reverse_stream(socks, target):
+    # Xray's gRPC client can back off for over 19 seconds after a failed dial.
+    deadline = time.monotonic() + 30
+    while True:
+        with connect(socks) as access:
+            try:
+                assert request(access, 1, address(20644))[0] == 0, "SOCKS CONNECT failed"
+                access.sendall(TCP_UPLOAD)
+                bridge, _ = target.accept()
+            except (AssertionError, OSError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.15)
+                continue
+            with bridge:
+                bridge.settimeout(3)
+                assert read(bridge, len(TCP_UPLOAD)) == TCP_UPLOAD
+                bridge.sendall(TCP_REPLY)
+                assert read(access, len(TCP_REPLY)) == TCP_REPLY
+                for payload in (bytes(range(256)) * 128, TCP_UPLOAD[::-1]):
+                    access.sendall(payload)
+                    assert read(bridge, len(payload)) == payload
+                    bridge.sendall(payload[::-1])
+                    assert read(access, len(payload)) == payload[::-1]
+                return
+
+
+def reverse_replace(socks, relay, portal, port, tag=None, peer="xray-server"):
+    with socket.create_server((LOOPBACK, port)) as target:
+        target.settimeout(2)
+        for _ in range(2):
+            offset = len(peer_log(peer)) if tag else 0
+            with reverse_relay(relay, portal):
+                reverse_stream(socks, target)
+            if tag:
+                expect_log(peer, offset, "received request for tcp:v1.rvs.cool:0", f"[in-{socks} -> {tag}]")
+
+
+def reverse_rejected(socks, relay, portal, port):
+    with socket.create_server((LOOPBACK, port)) as target, reverse_relay(relay, portal) as log:
+        deadline = time.monotonic() + 10
+        while "successfully connected" not in log.read_text():
+            assert time.monotonic() < deadline, "test bridge did not reach the portal"
+            time.sleep(0.1)
+        for _ in range(4):
+            with connect(socks) as access:
+                if request(access, 1, address(20644))[0] == 0:
+                    try:
+                        assert access.recv(1) == b"", "rejected bridge returned application bytes"
+                    except ConnectionResetError:
+                        pass
+                expect_no_connection(target)
 
 
 def gun_reply(body):
@@ -318,6 +389,10 @@ def check(kind, args):
         tcp(args[0])
     elif kind == "reverse":
         reverse(*args)
+    elif kind == "reverse-replace":
+        reverse_replace(*args)
+    elif kind == "reverse-rejected":
+        reverse_rejected(*args)
     elif kind in ("udp", "quic-udp"):
         offset = len(peer_log("sing-server"))
         if kind == "quic-udp":

@@ -554,6 +554,12 @@ NXDOMAIN response with the same question and transaction ID. It sends
 replies must include the original target address and port in the SOCKS header.
 The UDP client accepts replies only from the relay in the SOCKS response.
 
+The RAW reverse reference at port 20701 uses the published Xray profile with
+fixture keys. It uses Vision, native VLESS Encryption, a `0rtt` client, and
+`600s` server tickets. The Xray portal log identifies the reverse command as
+`v1.rvs.cool` and confirms the route through the registered bridge.
+[Xray reverse profile](https://github.com/XTLS/Xray-docs-next/blob/main/docs/en/document/level-2/vless_reverse.md).
+
 ### Reference limitations
 
 - Xray 26.11.9 rejects TCP mux over XHTTP stream-one with TLS and HTTP/2 on port
@@ -587,6 +593,12 @@ The UDP client accepts replies only from the relay in the SOCKS response.
   UUID. The Almagest portal rejects two bridge rows. Supporting multiple bridge
   users would require a per-identity portal and access routing to the selected
   bridge.
+- Almagest replaces the Xray bridge and then the portal over TLS WebSocket, TLS
+  gRPC, TLS HTTP/2 XHTTP stream-one, RAW + REALITY, and RAW with VLESS
+  Encryption and Vision. Each probe checks the first reply, transfers multiple
+  writes in both directions, and opens a new stream after the relay closes and
+  replaces the carrier. Xray bridges with a wrong encryption key or an empty
+  flow cannot reach the service on the encrypted Vision portal.
 - Mihomo transfers the same first bytes to Almagest on port 20652 through Xray
   ECH termination on port 20653. The Xray fixture disables TCP splicing with
   `XRAY_BUF_SPLICE=false` so both directions use TLS. Almagest share preview and

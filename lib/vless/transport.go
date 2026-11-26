@@ -111,9 +111,11 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 	stop := context.AfterFunc(ctx, abort)
 	stream := carrier
 	var encrypted *encryptedStream
+	var resumed *encryption.ClientInstance
 	if n.encryption != nil {
 		encrypted, err = newEncryptedClientStream(carrier, n.encryption)
 		if err == nil {
+			resumed = encrypted.Client
 			stream = encrypted
 			// Vision applies its deadline above both framed and direct reads.
 			if !usesVision(n.flow) {
@@ -134,11 +136,14 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 		return nil, ctx.Err()
 	}
 	if encrypted != nil {
-		// The request write can fail because the caller canceled the dial.
-		// Only a peer failure should invalidate the shared resumption ticket.
-		encrypted.pendingTicket.Store(encrypted.Client)
 		if err != nil {
+			// Reading a peer's record header can clear Client before the
+			// record authenticates. Keep the original ticket for a failed
+			// handshake. Cancellation has already been handled above.
+			encrypted.pendingTicket.Store(resumed)
 			encrypted.discardUnconfirmedTicket()
+		} else {
+			encrypted.pendingTicket.Store(encrypted.Client)
 		}
 	}
 	if err != nil {
@@ -499,8 +504,18 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		return
 	}
 	if user.Reverse == roleBridge {
-		if req.Command == commandReverse && finishHandshake() {
-			s.portal.Serve(ctx, &muxResponse{Conn: conn})
+		if req.Command != commandReverse {
+			return
+		}
+		var payload net.Conn = &muxResponse{Conn: conn}
+		if flow == visionFlow {
+			payload, err = newVisionStream(payload, carrier, req.UUID)
+			if err != nil {
+				return
+			}
+		}
+		if finishHandshake() {
+			s.portal.Serve(ctx, payload)
 		}
 		return
 	}

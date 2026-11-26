@@ -152,6 +152,66 @@ func TestFailedResumedWritePreservesNewerTicket(t *testing.T) {
 	}
 }
 
+func TestReverseHandshakeDiscardsTicketAfterTruncatedRecord(t *testing.T) {
+	_, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, peer := net.Pipe()
+	defer peer.Close() //nolint:errcheck
+	defer raw.Close()  //nolint:errcheck
+	client := &clientNetwork{
+		upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil }},
+		flow:     visionFlow,
+	}
+	client.encryption, err = encryption.NewClient(encMethod + ".native.0rtt." + public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := client.encryption
+	ticket.PfsKey = make([]byte, 64)
+	ticket.Ticket = make([]byte, 16)
+	ticket.Expire = time.Now().Add(time.Minute)
+	peerDone := make(chan error, 1)
+	go func() {
+		defer peer.Close() //nolint:errcheck
+		// Consume the resumed hello, including the encrypted ticket, and
+		// the request record bundled with it.
+		_, err := io.CopyN(io.Discard, peer, int64(16+ticket.RelaysLength+18+32))
+		var header [5]byte
+		if err == nil {
+			_, err = io.ReadFull(peer, header[:])
+		}
+		if err == nil {
+			var size int
+			size, err = encryption.DecodeHeader(header[:])
+			if err == nil {
+				_, err = io.CopyN(io.Discard, peer, int64(size))
+			}
+		}
+		if err == nil {
+			// Send the server IV and a valid header, then close before
+			// sending the authenticated record.
+			var response [16 + 5]byte
+			encryption.EncodeHeader(response[16:], 17)
+			_, err = peer.Write(response[:])
+		}
+		peerDone <- err
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if conn, err := client.openReverse(ctx); err == nil {
+		_ = conn.Close()
+		t.Fatal("reverse handshake accepted a truncated encrypted response")
+	}
+	if err := <-peerDone; err != nil {
+		t.Fatal(err)
+	}
+	if !ticket.Expire.IsZero() {
+		t.Fatal("reverse handshake kept an unconfirmed ticket")
+	}
+}
+
 func TestClosingResumedStreamKeepsTicket(t *testing.T) {
 	for _, flow := range []string{"none", "vision"} {
 		t.Run(flow, func(t *testing.T) {
