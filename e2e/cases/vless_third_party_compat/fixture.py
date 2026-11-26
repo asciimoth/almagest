@@ -8,6 +8,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
 
+from peer_matrix import generate as generate_peer_matrix
+
 identity = str(uuid4())
 nodes = {}
 inbounds = []
@@ -1224,6 +1226,14 @@ Path("reverse.json").write_text(json.dumps({
     "routing": {"rules": reverse_rules},
     "dns": {"hosts": {"target.xray.test": "127.0.0.1"}, "servers": ["localhost"]},
 }))
+
+custom_secrets.update(generate_peer_matrix(
+    node, allowed, identity, stream,
+    {"reality": (peer_private, peer_public),
+     "encryption": ("mlkem768x25519plus.native.1rtt." + peer_encryption,
+                    "mlkem768x25519plus.native.0s." + peer_decryption)},
+    (sing_client_tls, sing_server_tls),
+))
 
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())

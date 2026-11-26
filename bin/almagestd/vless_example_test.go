@@ -198,7 +198,7 @@ func TestVlessShareAdminAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close() //nolint:errcheck
-	conf, err := ParseConfig([]byte(`{"nodes":{"client":{"Class":"almagest/VlessClient"}}}`), []byte(`{}`))
+	conf, err := ParseConfig([]byte(`{"nodes":{"client":{"Class":"almagest/VlessClient","address":"existing.example:443"}}}`), []byte(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,14 +221,32 @@ func TestVlessShareAdminAPI(t *testing.T) {
 	node, _ := engine.NodeByName("main", "client")
 	const id = "00112233-4455-4677-8899-aabbccddeeff"
 	link := "vless://" + id + "@vpn.example:8443?type=ws&security=tls&sni=name.example&path=%2Fv#Work"
-	invalid := map[string]any{"node": node, "uri": link, "localEndpoint": "forwarder/path:443"}
-	rejected, err := session.handleMessage(mustRequest(t, "invalid", api.SurfaceSecrets, string(api.MethodVLESSImport), invalid))
-	if err != nil || rejected.Error == nil || !strings.Contains(rejected.Error.Message, "localEndpoint") {
-		t.Fatal("expected a localEndpoint error before import", err)
+	before, err := saver.Snapshot(false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	secrets, err := manager.secretsSnapshot()
-	if err != nil || len(secrets.Secrets) != 0 || writer.attemptCount() != 0 {
-		t.Fatal("invalid import changed secrets or attempted a config save", err)
+	for _, tc := range []struct {
+		name, uri, localEndpoint, message string
+	}{
+		{"invalid endpoint", link, "forwarder/path:443", "localEndpoint"},
+		{"required ECH", "vless://" + id + "@vpn.example:8443?security=tls&ech=required", "", "ech: unsupported for this profile"},
+		{"raw gRPC codec", "vless://" + id + "@vpn.example:8443?security=tls&type=grpc&serviceName=GraphTunnel&mode=guna", "", "mode: unsupported for this profile"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := map[string]any{"node": node, "uri": tc.uri, "localEndpoint": tc.localEndpoint}
+			rejected, err := session.handleMessage(mustRequest(t, "invalid", api.SurfaceSecrets, string(api.MethodVLESSImport), payload))
+			if err != nil || rejected.Error == nil || !strings.Contains(rejected.Error.Message, tc.message) {
+				t.Fatalf("expected %q before import, got %v %v", tc.message, rejected.Error, err)
+			}
+			secrets, err := manager.secretsSnapshot()
+			if err != nil || len(secrets.Secrets) != 0 || writer.attemptCount() != 0 {
+				t.Fatal("invalid import changed secrets or attempted a config save", err)
+			}
+			after, err := saver.Snapshot(false)
+			if err != nil || after != before {
+				t.Fatal("invalid import changed the live configuration", err)
+			}
+		})
 	}
 	call := func(method api.SecretsMethod, payload map[string]any) string {
 		t.Helper()

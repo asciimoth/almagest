@@ -1,10 +1,14 @@
 """TLS 1.3 target for concurrent REALITY handshakes and Xray target probes."""
 import socketserver
 import ssl
+import sys
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_3
-context.load_cert_chain("signed-target.pem", "server.key")
+port, cert, *alpn = sys.argv[1:] or ["18096", "signed-target.pem"]
+context.load_cert_chain(cert, "server.key")
+if alpn:
+    context.set_alpn_protocols(alpn)
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -19,5 +23,5 @@ class Handler(socketserver.BaseRequestHandler):
             pass
 
 
-with socketserver.ThreadingTCPServer(("127.0.0.1", 18096), Handler) as server:
+with socketserver.ThreadingTCPServer(("127.0.0.1", int(port)), Handler) as server:
     server.serve_forever()

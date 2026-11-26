@@ -16,16 +16,16 @@ reply. Use empty VLESS flow. A VLESS fallback listener uses the RAW header type
 To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
 padding** to require padded carriers. With padding off, the server accepts both
-padded and unpadded carriers. Use raw transport, empty flow, and encryption
-`none`. The default protocol is `none`. Set the maximum number of mux
-connections (1 to 256, default 4) and streams per connection (1 to 64, default
-8). An empty carrier closes after one minute. Yamux supports closing the write
-side of a stream while reading the reply. H2mux, smux, and Xray support a full
-stream close. Smux shares a receive buffer across streams. If one stream fills
-the buffer, reads on the other streams can stall. If an Xray reader falls behind
-and fills its receive queue, that stream closes. Other streams can continue.
-After a clean Xray stream close, the server gives the destination up to five
-seconds to accept pending data.
+padded and unpadded carriers. Each listener accepts one mux protocol. Use raw
+transport, empty flow, and encryption `none`. The default protocol is `none`.
+Set the maximum number of mux connections (1 to 256, default 4) and streams per
+connection (1 to 64, default 8). An empty carrier closes after one minute. Yamux
+supports closing the write side of a stream while reading the reply. H2mux,
+smux, and Xray support a full stream close. Smux shares a receive buffer across
+streams. If one stream fills the buffer, reads on the other streams can stall.
+If an Xray reader falls behind and fills its receive queue, that stream closes.
+Other streams can continue. After a clean Xray stream close, the server gives
+the destination up to five seconds to accept pending data.
 
 To accept datagrams, select **Enable UDP**. The server reads the encoding from
 each authenticated request. One listener accepts `native` for one destination
@@ -85,6 +85,9 @@ listen host and the default fallback name are `127.0.0.1`. For a client that
 connects by IP without SNI, set the fallback name to that IP address. Give
 external clients the CA's public certificate. Set ALPN to match the client.
 Listener TLS applies only to the connection from the client.
+
+A TLS endpoint can terminate ECH and forward the decrypted stream to this node.
+Turn off **Built-in TLS** and use a private link to that endpoint.
 
 For Vision, select `xtls-rprx-vision` in the user row. Each client must send the
 flow from its own row. On raw TCP, Vision requires built-in TLS 1.3 or VLESS

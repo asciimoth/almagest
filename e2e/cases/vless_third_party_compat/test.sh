@@ -3,6 +3,7 @@ set -euo pipefail
 # shellcheck disable=SC1091
 source /e2e/lib/common.sh
 split_forwarders=()
+matrix_pids=()
 target_pid=''
 xray_pid=''
 reverse_pid=''
@@ -19,7 +20,14 @@ stop_udp_capture() {
    udp_capture_pid=''
  fi
 }
+stop_matrix_peers() {
+ local pid
+ for pid in "${matrix_pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+ for pid in "${matrix_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+ matrix_pids=()
+}
 cleanup() {
+ stop_matrix_peers
  stop_udp_capture
  if [[ -n "$mkcp_worker_pid" ]]; then kill "$mkcp_worker_pid" 2>/dev/null || true; wait "$mkcp_worker_pid" 2>/dev/null || true; fi
  if [[ -n "$reverse_pid" ]]; then kill "$reverse_pid" 2>/dev/null || true; wait "$reverse_pid" 2>/dev/null || true; fi
@@ -98,6 +106,26 @@ done < stream-cases
 gost -L 'udp://127.0.0.1:19306/127.0.0.1:19304' -F 'socks5://127.0.0.1:19305' >"$E2E_RUNTIME/quic-forward.log" 2>&1 &
 split_forwarders+=("$!")
 retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC UDP forwarder' sh -c 'ss -Huln "sport = :19306" | grep -q 19306' || fail "GOST failed to bind"
+log 'checking additional VLESS combinations between pinned upstream peers'
+python3 signed_target.py 20658 server.pem h2 >"$E2E_RUNTIME/matrix-reality-target.log" 2>&1 &
+matrix_pids+=("$!")
+retry "$ALMAGEST_E2E_TIMEOUT" 'matrix REALITY target' nc -z 127.0.0.1 20658
+# Use the TLS connection for both directions of the ECH relay.
+for role in server client; do
+ XRAY_BUF_SPLICE=false XRAY_CONE_DISABLED=false xray-routing run -config "matrix-xray-$role.json" >"$E2E_RUNTIME/matrix-xray-$role.log" 2>&1 &
+ matrix_pids+=("$!")
+ sing-box-routing run -c "matrix-sing-$role.json" >"$E2E_RUNTIME/matrix-sing-$role.log" 2>&1 &
+ matrix_pids+=("$!")
+done
+v2ray run -c matrix-v2fly-client.json >"$E2E_RUNTIME/matrix-v2fly-client.log" 2>&1 &
+matrix_pids+=("$!")
+SSL_CERT_FILE="$PWD/ca.pem" mihomo -d "$PWD/matrix-mihomo" -f "$PWD/matrix-mihomo-client.json" >"$E2E_RUNTIME/matrix-mihomo-client.log" 2>&1 &
+matrix_pids+=("$!")
+for user in 0 1; do
+ pid="$(start_static_http_target 127.0.0.1 "$((20645+user))" "bridge-$user" "$E2E_RUNTIME/matrix-bridge-$user.log")"
+ matrix_pids+=("$pid")
+done
+python3 peer_matrix_probe.py reference
 # All TLS peers in this case use the built-in fixture CA or a local pin.
 mkdir -p fixture-ca-dir
 SSL_CERT_FILE="$PWD/system-ca.pem" SSL_CERT_DIR="$PWD/fixture-ca-dir" start_daemon
@@ -134,6 +162,26 @@ vless_share() {
  cli raw --surface secrets --method "vless_$method" --payload \
    "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" '{node:$node,uri:$uri,security:$security}')"
 }
+log 'checking Almagest substitutions for the additional VLESS matrix'
+wait_node_label "$(node_id_by_name 'Matrix sing mux inbound')" '127.0.0.1:20541'
+wait_node_label "$(node_id_by_name 'Matrix packetaddr inbound')" '127.0.0.1:20566'
+wait_node_label "$(node_id_by_name 'Matrix external ECH inbound')" '127.0.0.1:20652'
+python3 peer_matrix_probe.py almagest
+matrix_share_node="$(node_id_by_name 'Matrix share client')"
+for field in ech guna; do
+ link="$(jq -r --arg field "$field" '.[$field]' matrix-links.json)"
+ control="$(jq -r --arg field "$field-control" '.[$field]' matrix-links.json)"
+ vless_share preview "$matrix_share_node" "$control" >/dev/null || fail "cannot preview the $field control link"
+ rejected_field="$field"
+ if [[ $field == guna ]]; then rejected_field=mode; fi
+ for action in preview import; do
+   if result="$(vless_share "$action" "$matrix_share_node" "$link" 2>&1)"; then
+     fail "Almagest accepted the required $field link field during $action"
+   fi
+   [[ $result == *"$rejected_field: unsupported for this profile"* ]] || fail "unexpected $field $action result"
+ done
+done
+stop_matrix_peers
 log 'checking the Xray mKCP seed profile in both peer roles'
 XRAY_CONE_DISABLED=false xray-routing run -config xray-mkcp.json >"$E2E_RUNTIME/xray-mkcp.log" 2>&1 &
 split_forwarders+=("$!")

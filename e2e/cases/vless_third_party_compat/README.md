@@ -496,3 +496,75 @@ regression fixtures exercise TCP without a header in both roles.
 
 The isolated compatibility case and the VLESS and stream transport race tests
 passed on 2026-11-26.
+
+## Additional peer combinations
+
+`peer_matrix.py` writes the exact per-role profiles and probes. The case runs
+the reference pairs before it starts the Almagest graph. It uses Xray 26.11.9,
+sing-box 1.14.4, Mihomo 1.19.34 as an ECH client, and V2Fly 5.53.0 as a
+packetaddr client. Earlier fixtures keep their peer versions. Unless specified,
+the VLESS flow is empty and encryption and decryption are `none`.
+
+### Reference exchanges
+
+| Carrier and peer direction                                       | Profile and payload check                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Xray client to Xray server, forward TCP mux                      | WebSocket at 20500 uses TLS, HTTP/1.1, host `vless.test` and path `/graph`. gRPC at 20510 uses TLS, HTTP/2 and `/GraphTunnel/Tun`. RAW at 20530 uses REALITY, the Chrome fingerprint, SNI `vless.test` and short ID `9a1104`. Each sets `concurrency` to 8 and disables XUDP mux. The server must log both destinations under one mux session ID. The probe sends `stream 0` and `stream 1` through one carrier and checks a 64 KiB SHAKE-256 reply on each stream. |
+| sing-box client to one sing-box inbound at 20540                 | Raw TCP without TLS. The inbound enables multiplexing. Three outbounds use h2mux, smux and yamux on separate unpadded carriers. Each repeats the two-stream probe.                                                                                                                                                                                                                                                                                                  |
+| Xray client to Xray server, UDP with VLESS Encryption at 20560   | Raw TCP, X25519, native mode, 1rtt client and 0s server tickets. Port 53 uses native UDP. Port 20660 uses XUDP. The inbound log confirms both VLESS commands.                                                                                                                                                                                                                                                                                                       |
+| sing-box client to sing-box server, UDP over V2Ray QUIC at 20562 | TLS with ALPN `h3`. The sing-box inbound log confirms native UDP at both ports.                                                                                                                                                                                                                                                                                                                                                                                     |
+| V2Fly client to sing-box server, packetaddr at 20564             | Raw TCP without TLS and `packetEncoding: Packet` on the V2Fly SOCKS inbound. The sing-box inbound log confirms packetaddr.                                                                                                                                                                                                                                                                                                                                          |
+| Xray bridges to one Xray portal per profile                      | Ports 20570, 20580, 20590, 20600 and 20610 use bare RAW, TLS WebSocket, TLS gRPC, TLS XHTTP stream-one and RAW with REALITY, respectively. Each portal has two UUIDs and two reverse tags. Both callers request `127.0.0.1:20644`. The bridges return their own HTTP bodies, `bridge-0` and `bridge-1`.                                                                                                                                                             |
+| Mihomo client to Xray server, required ECH at 20650              | The `ech` link supplies the ECH config list for public name `other.test` and inner SNI `vless.test`. Mihomo verifies the test CA and requires ECH. The probe checks `matrix first upload\x00\xff` and `matrix first download\x00\xff`. With the same certificate and ECH keys removed at 20651, Mihomo reports ECH rejection and the destination stays closed.                                                                                                      |
+
+Each UDP probe sends a DNS A query for `matrix.test` to port 53 and checks the
+NXDOMAIN response with the same question and transaction ID. It sends
+`matrix high port\x00\xff` to port 20660 and checks the reversed bytes. Both
+replies must include the original target address and port in the SOCKS header.
+The UDP client accepts replies only from the relay in the SOCKS response.
+
+### Reference limitations
+
+- Xray 26.11.9 rejects TCP mux over XHTTP stream-one with TLS and HTTP/2 on port
+  20520\. Its mux handler reports `unexpected network TCP` and does not dial the
+  destination. Direct VLESS transfers the expected bytes through the same
+  listener.
+- The VLESS share proposal includes the raw gRPC codec `mode=guna`. The pinned
+  peers provide no confirmed `guna` pair. The capability probe posts the first
+  VLESS request and `matrix gRPC` to `/GraphTunnel/Tun` over TLS and HTTP/2 on
+  Xray 26.11.9. The protobuf control reaches the target and returns
+  `matrix RPC reply` after the VLESS response header in the decoded gRPC frames.
+  The raw `application/grpc+guna` request receives gRPC status 13 and leaves the
+  destination unopened.
+  [Share-link proposal](https://github.com/XTLS/Xray-core/discussions/716).
+  [Raw codec proposal](https://github.com/Qv2ray/gun-lite/discussions/6).
+
+### Almagest substitutions
+
+- Almagest clients pass all three sing-box mux protocols against the one
+  sing-box inbound. The Almagest server with h2mux accepts the h2mux client and
+  closes smux and yamux before a target opens. The sing-box client log confirms
+  each rejected request used its configured mux outbound. Accepting all three on
+  one Almagest inbound would require codec selection from the sing-mux request.
+- V2Fly to Almagest and Almagest to sing-box pass the same packetaddr probe.
+- Two Almagest RAW bridges register on one Xray portal with distinct UUIDs. The
+  same destination returns each bridge's own response. The existing reverse
+  fixture covers one Xray bridge on an Almagest portal with a separate access
+  UUID. The Almagest portal rejects two bridge rows. Supporting multiple bridge
+  users would require a per-identity portal and access routing to the selected
+  bridge.
+- Mihomo transfers the same first bytes to Almagest on port 20652 through Xray
+  ECH termination on port 20653. The Xray fixture disables TCP splicing with
+  `XRAY_BUF_SPLICE=false` so both directions use TLS. Almagest share preview and
+  import reject required `ech` and `mode=guna` fields. Share preview accepts the
+  corresponding links with `ech` omitted or with `mode=gun`. Native ECH requires
+  TLS configuration support. The raw codec requires a distinct RPC message
+  codec.
+- `TestAdditionalPeerProfileLimits` checks both endpoint roles on edits and
+  restore. Almagest forward mux and reverse require a raw carrier with ordinary
+  or external TLS. VLESS Encryption and V2Ray QUIC need UDP destination support
+  in their profile validation and interoperability checks before these
+  combinations can be enabled.
+
+The isolated compatibility case and the two selected VLESS Go tests passed on
+2026-11-26. The Go tests ran with the race detector.

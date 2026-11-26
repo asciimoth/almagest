@@ -122,7 +122,8 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"type=tcp&headerType=http&security=tls&flow=xtls-rprx-vision", "flow"},
 		{"security=tls&fp=random", "fp"}, {"security=reality&fp=random", "fp"}, {"type=xhttp&mode=bad", "mode"},
 		{"security=tls&fp=", "fp"}, {"security=tls&pcs=bad", "pcs"}, {"security=tls&vcn=bad%20name", "vcn"},
-		{"security=tls&ech=required", "ech"}, {"security=reality&fp=chrome&spx=relative", "spx"},
+		{"security=tls&ech=required", "ech"}, {"type=grpc&serviceName=GraphTunnel&mode=guna", "mode"},
+		{"security=reality&fp=chrome&spx=relative", "spx"},
 		{"security=tls&sni=relay.example:443", "sni"},
 		{"security=tls&sni=relay%00.example", "sni"}, {"security=tls&sni=relay%5Cname", "sni"},
 	} {

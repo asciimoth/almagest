@@ -1,0 +1,282 @@
+"""Compare isolated peer traffic with the profiles in matrix-checks.json."""
+
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+
+from mux_streams import exchange_streams, read
+
+LOOPBACK = "127.0.0.1"
+DNS_QUERY = bytes.fromhex("332101000001000000000000066d617472697804746573740000010001")
+DNS_REPLY = bytes.fromhex("332181830001000000000000") + DNS_QUERY[12:]
+PACKET = b"matrix high port\x00\xff"
+TCP_UPLOAD = b"matrix first upload\x00\xff"
+TCP_REPLY = b"matrix first download\x00\xff"
+RPC_UPLOAD = b"matrix gRPC"
+RPC_REPLY = b"matrix RPC reply"
+
+
+def address(port):
+    return b"\x01" + socket.inet_aton(LOOPBACK) + struct.pack("!H", port)
+
+
+def request(sock, command, dst):
+    sock.sendall(b"\x05\x01\x00")
+    assert read(sock, 2) == b"\x05\x00"
+    sock.sendall(bytes((5, command, 0)) + dst)
+    version, status, reserved, family = read(sock, 4)
+    assert (version, reserved) == (5, 0), "invalid SOCKS reply header"
+    if family == 1:
+        host = socket.inet_ntop(socket.AF_INET, read(sock, 4))
+    elif family == 4:
+        host = socket.inet_ntop(socket.AF_INET6, read(sock, 16))
+    else:
+        assert family == 3, f"unsupported SOCKS address type {family}"
+        host = read(sock, read(sock, 1)[0]).decode("ascii")
+    return status, (host, struct.unpack("!H", read(sock, 2))[0])
+
+
+def connect(port):
+    deadline = time.monotonic() + 8
+    while True:
+        try:
+            return socket.create_connection((LOOPBACK, port), timeout=3)
+        except ConnectionRefusedError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
+def tcp(socks, rejected=False, timeout=3):
+    with socket.socket() as target, connect(socks) as client:
+        target.bind((LOOPBACK, 0))
+        target.listen()
+        target.settimeout(3)
+        client.settimeout(timeout)
+        status, _ = request(client, 1, address(target.getsockname()[1]))
+        if status == 0:
+            try:
+                client.sendall(TCP_UPLOAD)
+            except (BrokenPipeError, ConnectionResetError):
+                if not rejected:
+                    raise
+        if rejected:
+            if status == 0:
+                try:
+                    assert client.recv(1) == b"", "rejected profile returned application bytes"
+                except ConnectionResetError:
+                    pass
+            expect_no_connection(target)
+            return
+        assert status == 0, f"SOCKS CONNECT failed with status {status}"
+        conn, _ = target.accept()
+        with conn:
+            conn.settimeout(3)
+            assert read(conn, len(TCP_UPLOAD)) == TCP_UPLOAD
+            conn.sendall(TCP_REPLY)
+            assert read(client, len(TCP_REPLY)) == TCP_REPLY
+
+
+def expect_no_connection(target):
+    target.settimeout(0.5)
+    try:
+        conn, _ = target.accept()
+    except TimeoutError:
+        return
+    conn.close()
+    raise AssertionError("rejected profile opened the target")
+
+
+def udp(socks):
+    targets = ((53, DNS_QUERY, DNS_REPLY), (20660, PACKET, PACKET[::-1]))
+    for port, payload, reply in targets:
+        with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as target,
+              socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client,
+              connect(socks) as control):
+            target.bind((LOOPBACK, port))
+            target.settimeout(3)
+            client.bind((LOOPBACK, 0))
+            client.settimeout(3)
+            status, relay = request(control, 3, b"\x01" + bytes(6))
+            assert status == 0, f"SOCKS UDP ASSOCIATE failed with status {status}"
+            if relay[0] == "0.0.0.0":
+                relay = (LOOPBACK, relay[1])
+            client.connect(relay)
+            prefix = bytes(3) + address(port)
+            client.send(prefix + payload)
+            try:
+                received, sender = target.recvfrom(512)
+            except TimeoutError as error:
+                raise AssertionError(f"UDP target on port {port} did not receive the packet") from error
+            assert received == payload, (port, received)
+            target.sendto(reply, sender)
+            assert client.recv(512) == prefix + reply, port
+
+
+def reverse(socks, slot):
+    deadline = time.monotonic() + 10
+    while True:
+        result = subprocess.run(
+            ["curl", "--fail", "--silent", "--show-error", "--max-time", "2", "--noproxy", "",
+             "--socks5-hostname", f"{LOOPBACK}:{socks}", f"http://{LOOPBACK}:20644/"],
+            capture_output=True, check=False,
+        )
+        if result.returncode == 0:
+            assert result.stdout == f"bridge-{slot}".encode(), (socks, result.stdout)
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(result.stderr.decode().strip())
+        time.sleep(0.2)
+
+
+def gun_reply(body):
+    data = bytearray()
+    while body:
+        assert len(body) >= 5, "truncated gRPC message header"
+        compressed, size = struct.unpack_from("!BI", body)
+        assert compressed == 0 and size <= len(body) - 5
+        hunk, body = body[5:5 + size], body[5 + size:]
+        # These test replies use one bytes field with a one-byte length.
+        assert len(hunk) >= 2 and hunk[0] == 0x0a and hunk[1] == len(hunk) - 2
+        data.extend(hunk[2:])
+    return data
+
+
+def guna():
+    link = urlsplit(json.loads(Path("matrix-links.json").read_text())["guna"])
+    fields = parse_qs(link.query)
+    sni, service, mode = (fields[key][0] for key in ("sni", "serviceName", "mode"))
+    # Qv2ray's proposal puts raw data after the five-byte gRPC message header.
+    with socket.socket() as target, TemporaryDirectory() as directory:
+        target.bind((LOOPBACK, 0))
+        target.listen()
+        target.settimeout(3)
+        data = bytes(1) + UUID(link.username).bytes + b"\x00\x01" + struct.pack("!H", target.getsockname()[1])
+        data += b"\x01" + socket.inet_aton(LOOPBACK) + RPC_UPLOAD
+        body_path = Path(directory) / "reply"
+        for subtype, payload in (("proto", b"\x0a" + bytes((len(data),)) + data), (mode, data)):
+            frame = struct.pack("!BI", 0, len(payload)) + payload
+            command = ["curl", "--http2", "--silent", "--show-error", "--max-time", "4",
+                       "--cacert", "ca.pem", "--resolve", f"{sni}:{link.port}:{link.hostname}", "--noproxy", "*",
+                       "-H", f"content-type: application/grpc+{subtype}", "-H", "te: trailers",
+                       "--data-binary", "@-", "--dump-header", "-", "--output", str(body_path),
+                       f"https://{sni}:{link.port}/{service}/Tun"]
+            body_path.unlink(missing_ok=True)
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rpc:
+                rpc.stdin.write(frame)
+                rpc.stdin.close()
+                rpc.stdin = None
+                if subtype == "proto":
+                    conn, _ = target.accept()
+                    with conn:
+                        conn.settimeout(3)
+                        assert read(conn, len(RPC_UPLOAD)) == RPC_UPLOAD
+                        conn.sendall(RPC_REPLY)
+                headers, stderr = rpc.communicate(timeout=6)
+                assert rpc.returncode == 0, stderr
+                assert headers.startswith(b"HTTP/2 200"), headers
+                if subtype == "proto":
+                    assert gun_reply(body_path.read_bytes()) == bytes(2) + RPC_REPLY
+                else:
+                    assert b"grpc-status: 13" in headers.splitlines(), headers
+                    assert not body_path.exists() or body_path.stat().st_size == 0
+                    expect_no_connection(target)
+                    print("  REFERENCE UNSUPPORTED: Xray rejected the guna codec with gRPC status 13", flush=True)
+
+
+def peer_log(name):
+    return (Path(os.environ["E2E_RUNTIME"]) / f"matrix-{name}.log").read_text()
+
+
+def expect_log(peer, offset, *messages):
+    deadline = time.monotonic() + 2
+    while True:
+        recent = peer_log(peer)[offset:]
+        missing = [message for message in messages if message not in recent]
+        if not missing:
+            return recent
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{peer} log missing {missing}")
+        time.sleep(0.05)
+
+
+def check(kind, args):
+    if kind == "mux":
+        socks, carrier = args
+        with connect(socks):
+            pass
+        exchange_streams(socks, carrier, shared_inbound=True)
+    elif kind == "xray-mux":
+        socks, direct = args
+        tcp(direct)
+        offset = len(peer_log("xray-server"))
+        ports = exchange_streams(socks)
+        # gRPC can carry separate VLESS requests on one TCP connection. Verify
+        # that Xray decoded both destinations inside the same mux session.
+        prefix = "common/mux: received request for tcp:127.0.0.1:"
+        recent = expect_log("xray-server", offset, *(f"{prefix}{port}" for port in ports))
+        records = re.findall(r"\[(\d+)\] " + re.escape(prefix) + r"(\d+)$",
+                             recent, re.MULTILINE)
+        sessions = [{session for session, dest in records if int(dest) == port} for port in ports]
+        assert len(sessions[0]) == 1 and sessions[0] == sessions[1], f"mux sessions for {ports}: {sessions}"
+    elif kind == "xhttp-mux":
+        socks, direct = args
+        tcp(direct)
+        offset = len(peer_log("xray-server"))
+        tcp(socks, rejected=True)
+        expect_log("xray-server", offset, "common/mux: unexpected network TCP")
+        print("  REFERENCE UNSUPPORTED: Xray XHTTP rejected TCP mux; direct VLESS passed", flush=True)
+    elif kind == "encrypted-udp":
+        offset = len(peer_log("xray-server"))
+        udp(args[0])
+        expect_log("xray-server", offset,
+                   "proxy/vless/inbound: received request for udp:127.0.0.1:53",
+                   "proxy/vless/inbound: received request for tcp:v1.mux.cool:0",
+                   "common/mux: received request for udp:127.0.0.1:20660")
+    elif kind == "ech-rejected":
+        offset = len(peer_log("mihomo-client"))
+        tcp(args[0], rejected=True, timeout=10)
+        expect_log("mihomo-client", offset, "tls: server rejected ECH")
+    elif kind == "mux-rejected":
+        socks, tag = args
+        offset = len(peer_log("sing-client"))
+        tcp(socks, rejected=True)
+        expect_log("sing-client", offset,
+                   f"outbound/vless[{tag}]: outbound connection to sp.mux.sing-box.arpa:444")
+    elif kind == "tcp":
+        tcp(args[0])
+    elif kind == "reverse":
+        reverse(*args)
+    elif kind == "udp":
+        socks, *server_messages = args
+        if server_messages:
+            offset = len(peer_log("sing-server"))
+        udp(socks)
+        if server_messages:
+            expect_log("sing-server", offset, *server_messages)
+    elif kind == "guna":
+        guna()
+    else:
+        raise AssertionError(f"unknown matrix probe {kind}")
+
+
+if __name__ == "__main__":
+    phase = sys.argv[1]
+    failures = []
+    for kind, label, *args in json.loads(Path("matrix-checks.json").read_text())[phase]:
+        print(f"{phase}: {label}", flush=True)
+        try:
+            check(kind, args)
+        except (AssertionError, OSError, subprocess.SubprocessError) as error:
+            failures.append(label)
+            print(f"{phase} FAILURE: {label}: {error}", file=sys.stderr, flush=True)
+    assert not failures, f"{phase} failures: {', '.join(failures)}"

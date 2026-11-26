@@ -56,6 +56,8 @@ specified by the Xray share-link standard. Select **Export share link** to show
 the URI with its UUID. For external TLS, enter the public endpoint, its server
 name, and any required ALPN.
 
+VLESS share import rejects a required ECH config and the gRPC `guna` codec.
+
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
 Set **ALPN** if the peer requires a specific application protocol.
@@ -281,7 +283,8 @@ Enable **Reverse bridge** and select the UUID secret for the server's bridge
 user. Connect **out** to the Network that reaches the VLESS server. Use raw TCP,
 empty flow, and encryption `none`. Turn off UDP and forward TCP mux. Built-in
 TLS supports server verification. The client provides **Reverse** in bridge mode
-and **Network** in forward mode.
+and **Network** in forward mode. On a shared Xray portal, give each bridge its
+own user UUID and reverse tag.
 
 Connect an HttpServer or another TCP server to [Reverse](@port/left/Reverse).
 Each listener publishes its host and port in the bridge's private Network. For

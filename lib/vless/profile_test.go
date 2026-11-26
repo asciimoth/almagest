@@ -791,7 +791,7 @@ func TestV2RayQUICProfile(t *testing.T) {
 			t.Fatal("equivalent QUIC settings would close active streams")
 		}
 		flow := map[string]any{"flow": visionFlow}
-		reverse := map[string]any{"reverseEnabled": true}
+		reverse := map[string]any{"reverseEnabled": true, "uuidSecret": "bridge-key"}
 		encryption := map[string]any{"encryption": encPrefix + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
 		if server {
 			flow = map[string]any{"users": []formular.ArrayElementValue{{ID: "one", Values: map[string]any{"flow": visionFlow}}}}
@@ -820,4 +820,103 @@ func TestV2RayQUICProfile(t *testing.T) {
 			t.Errorf("restored unsupported QUIC settings: %v", err)
 		}
 	}
+}
+
+func TestAdditionalPeerProfileLimits(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+	reality := map[string]any{
+		"security": "reality", "serverName": "vless.test", "shortId": "01",
+		"publicKey": publicKey,
+	}
+	menuValues := func(t *testing.T, fields map[string]any) map[string]any {
+		t.Helper()
+		users, ok := fields["users"]
+		if !ok {
+			return fields
+		}
+		rows, err := storedRows(users)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := maps.Clone(fields)
+		values["users"] = rows
+		return values
+	}
+	for _, server := range []bool{false, true} {
+		role := "client"
+		encryptionField := "encryption"
+		encryption := encPrefix + publicKey
+		reverse := map[string]any{"reverseEnabled": true, "uuidSecret": "bridge-key"}
+		realityFields := maps.Clone(reality)
+		if server {
+			role = "server"
+			encryptionField = "decryption"
+			encryption = "mlkem768x25519plus.native.0s"
+			reverse = map[string]any{"users": []map[string]any{{"id": "user", "uuidSecret": "bridge-key", "reverseRole": roleBridge}}}
+			delete(realityFields, "publicKey")
+			realityFields["privateKeySecret"] = "reality-key"
+			realityFields["realityTarget"] = "127.0.0.1:443"
+		}
+		check := func(name string, fields, incompatible map[string]any, message string) {
+			t.Run(role+"/"+name, func(t *testing.T) {
+				checkEdit := func(order string, base, edit map[string]any) {
+					t.Helper()
+					cfg, err := readConfig(configer.NewMemory(base), server)
+					if err != nil {
+						t.Fatalf("%s base profile: %v", order, err)
+					}
+					if _, err := cfg.withValues(menuValues(t, edit), false); err == nil || !strings.Contains(err.Error(), message) {
+						t.Fatalf("%s edit: got %v, want %q", order, err, message)
+					}
+				}
+				checkEdit("feature first", fields, incompatible)
+				checkEdit("feature second", incompatible, fields)
+				stored := maps.Clone(fields)
+				maps.Copy(stored, incompatible)
+				if _, err := readConfig(configer.NewMemory(stored), server); err == nil || !strings.Contains(err.Error(), message) {
+					t.Fatalf("restoring profile: got %v, want %q", err, message)
+				}
+			})
+		}
+		for _, network := range []string{"ws", "grpc", "xhttp", "reality"} {
+			carrier := map[string]any{"network": network, "host": "vless.test"}
+			if network == "reality" {
+				carrier = realityFields
+			}
+			check("forward mux/"+network, carrier, map[string]any{"muxProtocol": "xray"},
+				"mux requires raw transport with ordinary TLS or external TLS")
+			check("reverse/"+network, reverse, carrier, "reverse requires raw TCP and empty flow")
+		}
+		encrypted := map[string]any{encryptionField: encryption}
+		if server {
+			encrypted["decryptionSecret"] = "encryption-key"
+		}
+		check("encrypted UDP", encrypted, map[string]any{"udpEnabled": true},
+			"VLESS Encryption requires TCP destinations")
+		check("QUIC UDP", map[string]any{"network": "quic"}, map[string]any{"udpEnabled": true},
+			"V2Ray QUIC requires built-in TLS, TCP destinations and encryption none")
+	}
+	t.Run("server/multiple bridges", func(t *testing.T) {
+		users := []map[string]any{
+			{"id": "first", "uuidSecret": "first-key", "reverseRole": roleBridge},
+			{"id": "second", "uuidSecret": "second-key", "reverseRole": roleAccess},
+		}
+		cfg, err := readConfig(configer.NewMemory(map[string]any{"users": users}), true)
+		if err != nil {
+			t.Fatalf("one bridge and one access user: %v", err)
+		}
+		users[1]["reverseRole"] = roleBridge
+		values := map[string]any{"users": users}
+		const message = "select one reverse bridge per server"
+		if _, err := cfg.withValues(menuValues(t, values), false); err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("editing profile: got %v, want %q", err, message)
+		}
+		if _, err := readConfig(configer.NewMemory(values), true); err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("restoring profile: got %v, want %q", err, message)
+		}
+	})
 }
