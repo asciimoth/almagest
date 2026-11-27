@@ -17,19 +17,22 @@ To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool. For sing-box, select a specific protocol or select `sing-auto` to
 accept `h2mux`, `smux`, and `yamux` on the same listener. Enable **Sing-box mux
 padding** to require padded carriers. With padding off, the server accepts both
-padded and unpadded carriers. Sing-box mux uses raw transport. Xray mux uses raw
-transport, raw with REALITY, WebSocket, gRPC, or HTTP/2 XHTTP stream-one. On
-Xray clients at revision `35805f9`, set `settings.multiplex.concurrency` to a
-positive value to enable TCP mux over XHTTP. Use empty flow and decryption
-`none`. The default protocol is `none`. Set the maximum number of mux
-connections (1 to 256, default 4) and streams per connection (1 to 64, default
-8). An empty carrier closes after one minute. Yamux supports closing the write
-side of a stream while reading the reply. H2mux, smux, and Xray support a full
-stream close. Smux shares a receive buffer across streams. If one stream fills
-the buffer, reads on the other streams can stall. If an Xray reader falls behind
-and fills its receive queue, that stream closes. Other streams can continue.
-After a clean Xray stream close, the server gives the destination up to five
-seconds to accept pending data.
+padded and unpadded carriers. Sing-box mux uses raw transport, TLS WebSocket, or
+TLS gRPC. Set **HTTP host** to the authority the client sends. For the sing-box
+1.14.4 gRPC client, include the port, for example `vless.test:443`. Xray mux
+uses raw transport, raw with REALITY, WebSocket, gRPC, or HTTP/2 XHTTP
+stream-one. On Xray clients at revision `35805f9`, set
+`settings.multiplex.concurrency` to a positive value to enable TCP mux over
+XHTTP. Use empty flow. To use VLESS Encryption with mux, select `xray` and raw
+TCP with header type `none`. The default protocol is `none`. Set the maximum
+number of mux connections (1 to 256, default 4) and streams per connection (1 to
+64, default 8). An empty carrier closes after one minute. Yamux supports closing
+the write side of a stream while reading the reply. H2mux, smux, and Xray
+support a full stream close. Smux shares a receive buffer across streams. If one
+stream fills the buffer, reads on the other streams can stall. If an Xray reader
+falls behind and fills its receive queue, that stream closes. Other streams can
+continue. After a clean Xray stream close, the server gives the destination up
+to five seconds to accept pending data.
 
 To accept datagrams, select **Enable UDP**. The server reads the encoding from
 each authenticated request. One listener accepts `native` for one destination
@@ -167,14 +170,16 @@ set to `none`. See the
 
 Select `kcp` and connect **listen** to a Network that supports UDP. Set **mKCP
 seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
-the transport defaults. Disable **Built-in TLS** and **Enable UDP**, leave each
-user's VLESS flow empty, and set VLESS decryption and **Mux protocol** to
-`none`. The node uses one mKCP stream per TCP destination connection. mKCP
-shutdown closes both directions of the stream. Use this profile on a trusted
-route. Anyone who knows the seed can decode the mKCP traffic.
+the transport defaults. Disable **Built-in TLS**, leave each user's VLESS flow
+empty, and set VLESS decryption and **Mux protocol** to `none`. Select **Enable
+UDP** to accept native UDP and XUDP. Each TCP connection or UDP association uses
+its own mKCP stream. mKCP shutdown closes both directions of the stream. Use
+this profile on a trusted route. Anyone who knows the seed can decode the mKCP
+traffic.
 
-To export a user's share link, select **Plain stream** for endpoint security.
-The node config stores the seed and the exported link includes it in `fm`.
+To export a user's share link, turn off **Enable UDP** and select **Plain
+stream** for endpoint security. The node config stores the seed and the exported
+link includes it in `fm`.
 
 ## V2Ray QUIC
 
@@ -247,10 +252,10 @@ When one leg uses HTTP/3 and the other uses TCP, the server listens on the same
 port over TCP and UDP and shares the limits across both listeners.
 
 VLESS Encryption supports TCP destinations over raw TCP, WebSocket, gRPC, or
-XHTTP. To accept UDP destinations, use raw TCP without an HTTP header and select
-**Enable UDP**. The tested Xray profile uses empty flow, an X25519 key, `native`
-encryption mode, and `0s` ticket lifetime. The listener identifies native UDP
-and XUDP from the authenticated request.
+XHTTP. To accept UDP destinations, use WebSocket or raw TCP without an HTTP
+header and select **Enable UDP**. The tested Xray profiles use empty flow,
+`native` encryption mode, and a `0s` ticket lifetime. The listener identifies
+native UDP and XUDP from the authenticated request.
 
 For TCP destinations, leave the flow empty or select `xtls-rprx-vision` on both
 endpoints. Vision keeps the HTTP stream open when it switches to direct

@@ -3,6 +3,7 @@
 import json
 import subprocess
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
@@ -76,7 +77,124 @@ def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none
                   **({"mux": mux} if mux else {}))
 
 
-def generate(node, allowed, identity, stream, keys, sing_tls):
+def additional_mux_and_udp(graph, socks, probe, identity, stream, keys, sing_tls, udp_egress):
+    sing_server = PeerConfig("carriers-sing-server", sing=True)
+    sing_server.outbound("direct", "direct")
+    sing_client = PeerConfig("carriers-sing-client", sing=True)
+    client_tls, server_tls = sing_tls
+    for network, base in (("ws", 21300), ("grpc", 21312)):
+        host = "vless.test"
+        listener_host = host
+        if network == "ws":
+            transport = {"type": "ws", "path": "/graph", "headers": {"Host": host}}
+            fields = {"path": "/graph"}
+        else:
+            transport = {"type": "grpc", "service_name": "GraphTunnel"}
+            fields = {"serviceName": "GraphTunnel"}
+            # The pinned sing-box gRPC transport sends the SNI and port as its authority.
+            listener_host = f"{host}:{base + 1}"
+        fields.update(network=network, serverName=host, muxMaxStreams=8)
+        sing_server.inbound("vless", base, users=[{"uuid": identity}], tls=server_tls,
+                            transport=transport, multiplex={"enabled": True})
+        graph("server", f"sing mux {network} inbound", base + 1,
+              host=listener_host, muxProtocol="sing-auto", muxPadding=True, **fields)
+        for index, protocol in enumerate(PROTOCOLS):
+            label = f"{network} {protocol}"
+            for endpoint, port, padding, phase, log_role in (
+                (base, base + 2 + index, False, "carrier-reference", sing_server.role),
+                (base + 1, base + 5 + index, True, "carrier-almagest", sing_client.role),
+            ):
+                tag = f"{network}-{protocol}-{endpoint}"
+                sing_client.outbound(tag, "vless", server=LOOPBACK, server_port=endpoint, uuid=identity,
+                                     tls=client_tls, transport=transport, multiplex={
+                                         "enabled": True, "protocol": protocol, "max_connections": 1, "padding": padding,
+                                     })
+                sing_client.socks(port, tag)
+                direction = "to sing-box" if endpoint == base else "to Almagest"
+                probe(phase, "sing-carrier-mux", f"sing-box {label} {direction}", port, log_role,
+                      str(endpoint) if endpoint == base else tag)
+            name = graph("client", f"sing mux {label}", base, host=host,
+                         muxProtocol=protocol, muxMaxConnections=1, **fields)
+            socks("Matrix SOCKS sing mux " + label, base + 8 + index, name)
+            probe("carrier-almagest", "sing-carrier-mux", f"Almagest {label}", base + 8 + index,
+                  sing_server.role, str(base))
+    sing_client.rules.append({"action": "reject"})
+
+    xray_server = PeerConfig("carriers-xray-server")
+    xray_server.outbound("direct", "freedom", settings=local_freedom())
+    xray_client = PeerConfig("carriers-xray-client")
+    xray_client.outbound("reject", "blackhole")
+    encryption, decryption = keys["encryption"]
+    graph_encryption = keys["graph-encryption"]
+    decrypt_fields = {"decryption": "mlkem768x25519plus.native.0s", "decryptionSecret": "decrypt-key"}
+    mux = {"enabled": True, "concurrency": 8, "xudpConcurrency": -1}
+    mux_fields = {"tlsEnabled": False, "muxProtocol": "xray", "muxMaxConnections": 1, "muxMaxStreams": 8}
+    xray_in(xray_server, 21324, [{"id": identity}], decryption=decryption)
+    graph("server", "encrypted RAW mux inbound", 21325, **mux_fields, **decrypt_fields)
+    for tag, port, endpoint, key in (
+        ("encrypted-raw", 21326, 21324, encryption), ("encrypted-raw-graph", 21327, 21325, graph_encryption),
+    ):
+        xray_out(xray_client, tag, endpoint, identity, mux=mux, encryption=key)
+        xray_client.socks(port, tag)
+    name = graph("client", "encrypted RAW mux outbound", 21324, encryption=encryption, **mux_fields)
+    socks("Matrix SOCKS encrypted RAW mux", 21328, name)
+    probe("carrier-reference", "xray-mux", "Xray encrypted RAW mux", 21326, xray_server.role)
+    probe("carrier-almagest", "xray-mux-inbound", "Xray encrypted RAW mux to Almagest",
+          21327, 21325, xray_client.role, "encrypted-raw-graph")
+    probe("carrier-almagest", "xray-mux", "Almagest encrypted RAW mux to Xray", 21328, xray_server.role)
+
+    seed = "carrier-udp"
+    kcp = {"network": "kcp", "finalmask": {"udp": [{"type": "mkcp-legacy", "settings": {"value": seed}}]}}
+    for network, base, client_transport, server_transport, fields, encrypted in (
+        ("kcp", 21330, kcp, kcp, {"tlsEnabled": False, "mkcpSeed": seed}, False),
+        ("ws", 21340, stream(False, "ws"), stream(True, "ws"),
+         {"serverName": "vless.test", "host": "vless.test", "path": "/graph"}, True),
+    ):
+        fields.update(network=network, udpEnabled=True)
+        xray_in(xray_server, base, [{"id": identity}], server_transport, decryption if encrypted else "none")
+        graph("server", f"{network} UDP inbound", base + 1, proxy=udp_egress, **fields,
+              **(decrypt_fields if encrypted else {}))
+        for index, encoding in enumerate(("native", "xudp")):
+            label = f"{network} {encoding}"
+            udp_mux = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1} if encoding == "xudp" else None
+            for port, endpoint, key in (
+                (base + 2 + index, base, encryption), (base + 4 + index, base + 1, graph_encryption),
+            ):
+                tag = f"{network}-{encoding}-{endpoint}"
+                xray_out(xray_client, tag, endpoint, identity, client_transport, mux=udp_mux,
+                         encryption=key if encrypted else "none")
+                xray_client.socks(port, tag, udp=True)
+            client_fields = {"encryption": encryption} if encrypted else {}
+            name = graph("client", label, base, packetEncoding=encoding, **fields, **client_fields)
+            socks("Matrix SOCKS " + label, base + 6 + index, name, udp=True)
+            probe("carrier-reference", "xray-carrier-udp", f"Xray {label}",
+                  base + 2 + index, encoding, False, xray_server.role)
+            probe("carrier-almagest", "xray-carrier-udp", f"Almagest {label} to Xray",
+                  base + 6 + index, encoding, encoding == "native", xray_server.role)
+            probe("carrier-almagest", "graph-carrier-udp", f"Xray {label} to Almagest", base + 4 + index, encoding)
+            if encrypted:
+                tag = f"wrong-key-{encoding}"
+                for endpoint, port, key in (
+                    (base, 21352 + index, graph_encryption), (base + 1, 21348 + index, encryption),
+                ):
+                    outbound = f"{tag}-{endpoint}"
+                    xray_out(xray_client, outbound, endpoint, identity, client_transport, mux=udp_mux, encryption=key)
+                    xray_client.socks(port, outbound, udp=True)
+                probe("carrier-reference", "carrier-udp-rejected", f"Xray {label} with wrong key",
+                      21352 + index, False, xray_server.role)
+                probe("carrier-almagest", "carrier-udp-rejected", f"Xray {label} to Almagest with wrong key",
+                      21348 + index, False, xray_client.role, f"{tag}-{base + 1}")
+                name = graph("client", f"wrong key {label}", base, packetEncoding=encoding,
+                             encryption=graph_encryption, **fields)
+                socks("Matrix SOCKS wrong key " + label, 21350 + index, name, udp=True)
+                probe("carrier-almagest", "carrier-udp-rejected", f"Almagest {label} with wrong key",
+                      21350 + index, encoding == "native", xray_server.role)
+
+    for peer in (sing_server, sing_client, xray_server, xray_client):
+        peer.write()
+
+
+def generate(node, allowed, identity, stream, keys, sing_tls, carrier_node):
     xray_server = PeerConfig("xray-server")
     xray_server.outbound("direct", "freedom", settings=local_freedom())
     reverse_reference = PeerConfig("reverse-reference")
@@ -95,22 +213,22 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     def probe(phase, kind, label, *args):
         checks.setdefault(phase, []).append([kind, label, *args])
 
-    def graph(kind, name, address, secret="peer", proxy="Transport", **fields):
+    def graph(kind, name, address, secret="peer", proxy="Transport", *, add_node=node, **fields):
         name = "Matrix " + name
         if secret == "peer":
             allowed.append(name)
         if kind == "client":
-            node(name, "VlessClient", ["out -> [Transport] Network"],
-                 address=f"{LOOPBACK}:{address}", uuidSecret=secret, **fields)
+            add_node(name, "VlessClient", ["out -> [Transport] Network"],
+                     address=f"{LOOPBACK}:{address}", uuidSecret=secret, **fields)
         else:
-            node(name, "VlessServer", ["listen -> [Transport] Network", f"proxy -> [{proxy}] Network"],
-                 address=f"{LOOPBACK}:{address}", users=[{"id": "matrix", "uuidSecret": secret}], **fields)
+            add_node(name, "VlessServer", ["listen -> [Transport] Network", f"proxy -> [{proxy}] Network"],
+                     address=f"{LOOPBACK}:{address}", users=[{"id": "matrix", "uuidSecret": secret}], **fields)
         return name
 
-    def graph_socks(name, port, client, udp=False):
-        node(name, "LocalProxy", [f"proxy -> [{client}] Network"],
-             socksHost=LOOPBACK, socksPort=port, wsHost="", wsPort=0,
-             commands={"cmdUDPAssoc": True} if udp else {})
+    def graph_socks(name, port, client, udp=False, *, add_node=node):
+        add_node(name, "LocalProxy", [f"proxy -> [{client}] Network"],
+                 socksHost=LOOPBACK, socksPort=port, wsHost="", wsPort=0,
+                 commands={"cmdUDPAssoc": True} if udp else {})
 
     def carriers(name):
         client, server = stream(False, name), stream(True, name)
@@ -204,6 +322,8 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     # from XUDP at the Almagest listener without inspecting the secure carrier.
     node(udp_egress, "Remapper", ["Network -> [Transport] Network"],
          rules=f"LISTEN\nUDP\nAND\nREMAP SRC ADDR {PACKET_LISTEN_IP}")
+    additional_mux_and_udp(partial(graph, add_node=carrier_node), partial(graph_socks, add_node=carrier_node),
+                           probe, identity, stream, keys, sing_tls, udp_egress)
     encryption, decryption = keys["encryption"]
     graph_encryption = keys["graph-encryption"]
     dec_profile = "mlkem768x25519plus.native.0s"

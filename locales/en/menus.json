@@ -1819,7 +1819,7 @@
           },
           "mkcpSeed": {
             "label": "mKCP seed",
-            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."
+            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Disable Built-in TLS for mKCP."
           },
           "host": {
             "label": "HTTP host"
@@ -2029,7 +2029,7 @@
           },
           "mkcpSeed": {
             "label": "mKCP seed",
-            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."
+            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Disable Built-in TLS for mKCP."
           },
           "host": {
             "label": "HTTP host"
@@ -2108,7 +2108,7 @@
           },
           "udpEnabled": {
             "label": "Enable UDP",
-            "help": "Accept native UDP, XUDP, and packetaddr for forward and reverse access users. Vision users use XUDP. Forward XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
+            "help": "Use WebSocket or raw TCP without an HTTP header for UDP with VLESS Encryption. Accept native UDP, XUDP, and packetaddr for forward and reverse access users. Vision users use XUDP. Forward XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
           },
           "tlsEnabled": {
             "label": "Built-in TLS",

@@ -85,27 +85,32 @@ func (c config) validateProfile() error {
 	if err := c.mux.Validate(); err != nil {
 		return err
 	}
-	if c.stream.Network == "quic" && (!c.tlsEnabled || c.security != "" || c.encryption != "none" || c.decryption != "none") {
+	encrypted := c.encryption != "none" || c.decryption != "none"
+	raw := c.stream.Raw()
+	rawWithoutHeader := raw && !c.stream.RawHTTP()
+	ws := c.stream.Network == "ws"
+	grpc := c.stream.Network == "grpc"
+	if c.stream.Network == "quic" && (!c.tlsEnabled || c.security != "" || encrypted) {
 		return errors.New("V2Ray QUIC requires built-in TLS and encryption none")
 	}
-	if c.stream.Network == "kcp" && (c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
-		return errors.New("mKCP requires TLS disabled, TCP destinations and encryption none")
+	if c.stream.Network == "kcp" && (c.tlsEnabled || c.security != "" || encrypted) {
+		return errors.New("mKCP requires TLS disabled and encryption none")
 	}
 	if c.mux.Protocol == streammux.SingAuto && !c.server {
 		return errors.New("sing-auto mux requires a VLESS server")
 	}
-	if c.mux.Enabled() && (c.encryption != "none" || c.decryption != "none") {
-		return errors.New("mux requires VLESS encryption and decryption set to none")
+	if c.mux.Enabled() && encrypted && (c.mux.Protocol != streammux.Xray || !rawWithoutHeader) {
+		return errors.New("mux with VLESS Encryption requires Xray mux over raw TCP without an HTTP header")
 	}
-	if c.mux.Sing() && (!c.stream.Raw() || c.security != "") {
-		return errors.New("sing-box mux requires raw transport with ordinary TLS or external TLS")
+	if c.mux.Sing() && (!raw && !ws && !grpc || c.security != "") {
+		return errors.New("sing-box mux requires raw, WebSocket, or gRPC transport without REALITY")
 	}
 	if c.mux.Protocol == streammux.Xray {
 		ordinary := c.security == ""
-		raw := c.stream.Raw() && (ordinary || c.security == "reality" && !c.stream.RawHTTP())
-		http := ordinary && (c.stream.Network == "ws" || c.stream.Network == "grpc" ||
+		rawMux := raw && (ordinary || c.security == "reality" && rawWithoutHeader)
+		http := ordinary && (ws || grpc ||
 			c.stream.Network == "xhttp" && c.stream.Mode == "stream-one" && (c.alpn == "" || c.alpn == "h2"))
-		if !raw && !http {
+		if !rawMux && !http {
 			return errors.New("muxProtocol xray requires raw, WebSocket, gRPC, or HTTP/2 XHTTP stream-one transport")
 		}
 	}
@@ -165,9 +170,8 @@ func (c config) validateProfile() error {
 			return err
 		}
 	}
-	encrypted := c.encryption != "none" || c.decryption != "none"
-	if encrypted && c.udpEnabled && (!c.stream.Raw() || c.stream.RawHTTP()) {
-		return errors.New("UDP with VLESS Encryption requires raw TCP without an HTTP header")
+	if encrypted && c.udpEnabled && !rawWithoutHeader && !ws {
+		return errors.New("UDP with VLESS Encryption requires WebSocket or raw TCP without an HTTP header")
 	}
 	if c.stream.HTTP() || encrypted {
 		realityHTTP := c.stream.Network == "xhttp" || c.stream.Network == "grpc" && !encrypted

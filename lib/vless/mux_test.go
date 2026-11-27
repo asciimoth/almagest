@@ -18,6 +18,7 @@ import (
 	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
+	"github.com/metacubex/mihomo/transport/vless/encryption"
 	vmess "github.com/sagernet/sing-vmess"
 	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
@@ -31,7 +32,7 @@ func TestTCPMuxConfig(t *testing.T) {
 		}
 		for _, values := range []map[string]any{
 			{"muxProtocol": ""}, {"muxProtocol": "invalid"}, {"muxPadding": "invalid"}, {"muxMaxStreams": 0}, {"muxMaxConnections": 257},
-			{"muxProtocol": "yamux", "flow": visionFlow}, {"muxProtocol": "yamux", "network": "ws"},
+			{"muxProtocol": "yamux", "flow": visionFlow}, {"muxProtocol": "yamux", "network": "xhttp"},
 			{"muxProtocol": "xray", "network": "xhttp", "xhttpMode": "packet-up"},
 		} {
 			if _, err := c.withValues(values, true); err == nil {
@@ -80,18 +81,41 @@ func TestTCPMuxConfig(t *testing.T) {
 // XUDP and TCP Mux.Cool share VLESS command 3. The network in the first
 // stream frame selects the handler for this carrier.
 func TestTCPMuxAlongsideXUDP(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		testTCPMuxAlongsideXUDP(t, nil, nil)
+	})
+	t.Run("encrypted", func(t *testing.T) {
+		private, public, _, err := encryption.GenX25519("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decryption, err := encryption.NewServer(encMethod + ".native.0s." + private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = decryption.Close() })
+		client, err := encryption.NewClient(encPrefix + public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testTCPMuxAlongsideXUDP(t, client, decryption)
+	})
+}
+
+func testTCPMuxAlongsideXUDP(t *testing.T, encrypt *encryption.ClientInstance, decrypt *encryption.ServerInstance) {
+	t.Helper()
 	proxy := gonnect.NewLoopbackNetwork()
 	defer proxy.Close() //nolint:errcheck
 	id := uuid.Must(uuid.NewV4())
 	cfg := streammux.Config{Protocol: streammux.Xray, Connections: 1, Streams: 2}
-	server := inbound{mux: cfg, muxSlots: make(chan struct{}, 1), proxy: proxy, users: map[uuid.UUID]account{id: {}}, udpEnabled: true}
+	server := inbound{mux: cfg, muxSlots: make(chan struct{}, 1), proxy: proxy, users: map[uuid.UUID]account{id: {}}, udpEnabled: true, decryption: decrypt}
 	up := dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
 		a, b := net.Pipe()
 		go server.serve(t.Context(), b, handshakeTimeout)
 		return a, nil
 	}}
 	client, _ := wire.NewClient(id.String(), "", nil)
-	n := clientNetwork{mux: cfg, credential: id, client: client, upstream: &up}
+	n := clientNetwork{mux: cfg, credential: id, client: client, upstream: &up, encryption: encrypt}
 	n.pool = streammux.NewPool(cfg, n.openMux)
 	defer n.pool.Close()
 	listener, err := proxy.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -140,7 +164,7 @@ func TestTCPMuxAlongsideXUDP(t *testing.T) {
 	}
 	var pending []pendingReply
 	for _, enc := range []string{"native", "packetaddr", "xudp"} {
-		packetClient := clientNetwork{credential: id, upstream: &up, udpEnabled: true, packetEncoding: enc}
+		packetClient := clientNetwork{credential: id, upstream: &up, udpEnabled: true, packetEncoding: enc, encryption: encrypt}
 		udp, err := packetClient.PacketDial(t.Context(), "udp", target.LocalAddr().String())
 		if err != nil {
 			t.Fatalf("dial with %s: %v", enc, err)

@@ -4,6 +4,7 @@ import json
 import os
 import ssl
 import subprocess
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
@@ -13,6 +14,7 @@ from quic_packets import generate as generate_quic_packets
 
 identity = str(uuid4())
 nodes = {}
+carrier_nodes = {}
 inbounds = []
 outbounds = [{"tag": "target", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}}]
 rules = []
@@ -43,8 +45,10 @@ for label, text in custom_ids.items():
         custom_secrets[mode] = {"Value": native, "Nodes": ["Client " + mode, "Server " + mode]}
 
 
-def node(name, kind, links=(), **settings):
-    nodes[name] = {"Class": "almagest/" + kind, "Links": list(links), **settings}
+def node(name, kind, links=(), *, graph=None, **settings):
+    if graph is None:
+        graph = nodes
+    graph[name] = {"Class": "almagest/" + kind, "Links": list(links), **settings}
 
 
 node("Transport", "OutNetwork")
@@ -1448,6 +1452,7 @@ custom_secrets.update(generate_peer_matrix(
      "encryption": ("mlkem768x25519plus.native.1rtt." + peer_encryption,
                     "mlkem768x25519plus.native.0s." + peer_decryption)},
     (sing_client_tls, sing_server_tls),
+    partial(node, graph=carrier_nodes),
 ))
 
 generate_quic_packets(node, allowed, identity, directory)
@@ -1467,11 +1472,23 @@ for selector, key in (
 ):
     config["Secrets"][selector] = {"Value": key, "Nodes": [name for name, cfg in nodes.items() if cfg.get("decryptionSecret") == selector]}
 config["Secrets"]["access"] = {"Value": access_id, "Nodes": reverse_portals}
-config["Secrets"]["peer"] = {"Value": identity, "Nodes": allowed}
+config["Secrets"]["peer"] = {"Value": identity, "Nodes": [name for name in allowed if name not in carrier_nodes]}
 config["Secrets"].update(custom_secrets)
 config["TLS"]["BuiltinCA"] = {"PEM": Path("ca-pair.pem").read_text()}
 protected.write_text(json.dumps(config))
 Path("alm.hujson").write_text(json.dumps({"nodes": nodes}))
+
+carrier_secrets = {
+    "peer": {"Value": identity, "Nodes": [name for name in allowed if name in carrier_nodes]},
+    "decrypt-key": {"Value": graph_decryption, "Nodes": [
+        name for name, cfg in carrier_nodes.items() if cfg.get("decryptionSecret") == "decrypt-key"
+    ]},
+}
+carrier_nodes.update({name: nodes[name] for name in ("Transport", "Matrix UDP egress")})
+carrier_config = Path("carrier-config")
+carrier_config.mkdir()
+(carrier_config / protected.name).write_text(json.dumps({**config, "Secrets": carrier_secrets}))
+(carrier_config / "alm.hujson").write_text(json.dumps({"nodes": carrier_nodes}))
 peer_config = {
     "log": {"loglevel": "info"},
     "inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": rules},

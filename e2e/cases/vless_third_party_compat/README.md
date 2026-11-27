@@ -709,8 +709,7 @@ stream after the UDP clients close.
 - Almagest share preview and import reject `mode=guna`. Share preview accepts
   `mode=gun`. The raw codec requires a distinct RPC message codec.
 - `TestAdditionalPeerProfileLimits` checks transport compatibility in both
-  endpoint roles. Sing-box mux and reverse use raw transport with ordinary or
-  external TLS.
+  endpoint roles, including the additional mux and UDP carrier profiles.
 
 The isolated compatibility case and the two selected VLESS Go tests passed on
 2026-11-26. The Go tests ran with the race detector.
@@ -722,6 +721,26 @@ resolver over HTTPS using the workspace default TLS policy. The case checks the
 resolver URL after share export and reimport, then rotates the ECH key and
 record and reconnects after the TTL expires. The destination stays closed when
 the record is missing or invalid.
+
+### Mux and UDP on additional carriers
+
+The `matrix-carriers-*` profiles use empty VLESS flow. The `carrier-reference`
+probes run the pinned upstream pairs. `carrier-almagest` repeats each exchange
+with Almagest as the client and as the listener.
+
+| Peer            | Carrier and listener ports (upstream / Almagest)       | Profile and checks                                                                                                                                                                                                                                                      |
+| --------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| sing-box 1.14.4 | TLS WebSocket 21300 / 21301 and TLS gRPC 21312 / 21313 | WebSocket path `/graph`, gRPC service `GraphTunnel`, SNI `vless.test`, encryption `none`. Each of h2mux, smux, and yamux sends two independent TCP streams on one authenticated VLESS carrier. Both Almagest listeners use `sing-auto` and require padding.             |
+| Xray 26.11.9    | mKCP 21330 / 21331                                     | Default mKCP settings and a `mkcp-legacy` UDP mask with seed `carrier-udp`. TLS and VLESS Encryption are off. Native UDP and XUDP each transfer a DNS query and a datagram on port 20660, with exact reply payloads and addresses.                                      |
+| Xray 26.11.9    | RAW 21324 / 21325                                      | Mux.Cool with native-mode VLESS Encryption, an X25519 key, and a 1-RTT client with server tickets disabled. Both TCP streams transfer data on one mux carrier. One stream keeps transferring after the other closes.                                                    |
+| Xray 26.11.9    | TLS WebSocket 21340 / 21341                            | WebSocket path `/graph` and the same VLESS Encryption settings as RAW. Native UDP and XUDP each check both destinations, payloads, and reply addresses. The upstream pair and both substitutions reject wrong keys for each encoding. The targets receive no datagrams. |
+
+The upstream pairs passed all 11 exchanges and both wrong-key checks. Both
+Almagest roles passed the same exchanges and wrong-key checks. The packet probes
+disable Xray's automatic conversion of high-port UDP to XUDP and explicitly
+enable XUDP on the matching outbounds. Xray logs identify the incoming wire
+encoding. For Almagest listeners, the graph remaps the source of XUDP sockets so
+the UDP target can distinguish them from native UDP sockets.
 
 ### UDP with Encryption, QUIC, and empty-flow REALITY
 

@@ -758,6 +758,10 @@ done
 if get_target 12004 http://target.almagest.test:18090/; then fail 'untrusted server certificate accepted'; fi
 retry "$ALMAGEST_E2E_TIMEOUT" 'Xray certificate verification failure' \
  grep -Fq 'certificate signed by unknown authority' "$E2E_RUNTIME/xray.log" || fail 'missing certificate rejection from Xray'
+# Start a new isolation session for the late UDP and mux fixtures. Earlier
+# transfers can exhaust the broker's operation limit.
+stop_daemon
+SSL_CERT_FILE="$PWD/system-ca.pem" SSL_CERT_DIR="$PWD/fixture-ca-dir" start_daemon
 wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18100' || fail 'missing graph UDP target'
 wait_log_contains almagest/UDPPingServer 'udp server listening on 127.0.0.1:18101' || fail 'missing peer UDP target'
 start_udp_capture() {
@@ -984,4 +988,23 @@ for port in 21228 21229; do
    fail "xdns resolver on $port did not return a reply"
 done
 stop_mkcp_peers
+log 'checking mux and UDP on additional carriers with pinned upstream peers'
+for role in server client; do
+ XRAY_BUF_SPLICE=false XRAY_CONE_DISABLED=true xray-routing run -config "matrix-carriers-xray-$role.json" >"$E2E_RUNTIME/matrix-carriers-xray-$role.log" 2>&1 &
+ matrix_pids+=("$!")
+ sing-box-routing run -c "matrix-carriers-sing-$role.json" >"$E2E_RUNTIME/matrix-carriers-sing-$role.log" 2>&1 &
+ matrix_pids+=("$!")
+done
+python3 peer_matrix_probe.py carrier-reference
+log 'checking mux and UDP on additional carriers in both Almagest roles'
+stop_daemon
+cp carrier-config/{alm,protected_alm}.hujson .
+SSL_CERT_FILE="$PWD/system-ca.pem" SSL_CERT_DIR="$PWD/fixture-ca-dir" start_daemon
+for entry in 'sing mux ws 21301' 'sing mux grpc 21313' 'encrypted RAW mux 21325' 'kcp UDP 21331' 'ws UDP 21341'; do
+ name="${entry% *}"
+ port="${entry##* }"
+ wait_node_label "$(node_id_by_name "Matrix $name inbound")" "127.0.0.1:$port"
+done
+python3 peer_matrix_probe.py carrier-almagest
+stop_matrix_peers
 log 'case passed'

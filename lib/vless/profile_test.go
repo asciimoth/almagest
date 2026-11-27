@@ -926,8 +926,11 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 			if network == "reality" {
 				carrier = realityFields
 			}
-			check("sing-box mux/"+network, carrier, map[string]any{"muxProtocol": "yamux"},
-				"mux requires raw transport with ordinary TLS or external TLS")
+			singMuxError := ""
+			if network == "xhttp" || network == "reality" {
+				singMuxError = "sing-box mux requires raw, WebSocket, or gRPC"
+			}
+			check("sing-box mux/"+network, carrier, map[string]any{"muxProtocol": "yamux"}, singMuxError)
 			check("Xray mux/"+network, carrier, xrayMux, "")
 			check("reverse/"+network, reverse, carrier, "")
 			if network != "reality" {
@@ -965,6 +968,12 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 		if server {
 			encryptedRaw["decryptionSecret"] = "encryption-key"
 		}
+		check("encrypted RAW mux", encryptedRaw, xrayMux, "")
+		check("encrypted RAW mux and UDP", encryptedRaw, map[string]any{"muxProtocol": "xray", "udpEnabled": true}, "")
+		check("encrypted RAW sing mux", encryptedRaw, map[string]any{"muxProtocol": "yamux"},
+			"mux with VLESS Encryption requires Xray mux")
+		check("mKCP UDP", map[string]any{"network": "kcp", "tlsEnabled": false}, map[string]any{"udpEnabled": true}, "")
+		check("mKCP encryption", map[string]any{"network": "kcp", "tlsEnabled": false}, encryptedRaw, "mKCP requires")
 		encryptedConfig, err := readConfig(configer.NewMemory(encryptedRaw), server)
 		if err != nil {
 			t.Fatal(err)
@@ -988,8 +997,12 @@ func TestAdditionalPeerProfileLimits(t *testing.T) {
 			if network == "raw" {
 				encrypted["headerType"] = "http"
 			}
-			check("encrypted UDP/"+network, encrypted, map[string]any{"udpEnabled": true},
-				"UDP with VLESS Encryption requires raw TCP without an HTTP header")
+			udpError := ""
+			if network != "ws" {
+				udpError = "UDP with VLESS Encryption requires WebSocket or raw TCP without an HTTP header"
+			}
+			check("encrypted UDP/"+network, encrypted, map[string]any{"udpEnabled": true}, udpError)
+			check("encrypted mux/"+network, encrypted, xrayMux, "mux with VLESS Encryption requires Xray mux")
 		}
 	}
 	for _, encoding := range []string{"native", "xudp", "packetaddr"} {

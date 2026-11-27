@@ -368,15 +368,17 @@ func (n *settings) block() formular.Block {
 	if c.server {
 		muxProtocols = append(muxProtocols, streammux.SingAuto)
 	}
+	mux := formular.TextField("muxProtocol", "Mux protocol", c.mux.Protocol, formular.AllowedValues(muxProtocols...))
+	mux.Help = "Use empty flow. Sing-box mux supports raw TCP, TLS WebSocket, and TLS gRPC. For mux with VLESS Encryption, use xray and raw TCP with header type none."
 	items = append(items,
-		formular.TextField("muxProtocol", "Mux protocol", c.mux.Protocol, formular.AllowedValues(muxProtocols...)),
+		mux,
 		formular.IntField("muxMaxConnections", "Maximum mux connections", c.mux.Connections, muxOff),
 		formular.CheckboxField("muxPadding", "Sing-box mux padding", c.mux.Padding, formular.ReadonlyWhen(formular.AnyStateConditions(
 			formular.FieldEquals("muxProtocol", "none"), formular.FieldEquals("muxProtocol", "xray")))),
 		formular.IntField("muxMaxStreams", "Maximum streams per mux connection", c.mux.Streams, muxOff),
 	)
 	udp := formular.CheckboxField("udpEnabled", "Enable UDP", c.udpEnabled)
-	udp.Help = "Use raw TCP without an HTTP header for UDP with VLESS Encryption. V2Ray QUIC carries UDP in bidirectional streams."
+	udp.Help = "Use WebSocket or raw TCP without an HTTP header for UDP with VLESS Encryption. mKCP and V2Ray QUIC carry UDP in bidirectional streams."
 	if c.server {
 		udp.Help += " Accept native UDP, XUDP, and packetaddr for forward and reverse access users. Vision users use XUDP. Forward XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
 	}
@@ -386,7 +388,7 @@ func (n *settings) block() formular.Block {
 			formular.AllowedValues("native", "xudp", "packetaddr"), formular.ReadonlyWhen(formular.AnyStateConditions(
 				formular.FieldEquals("udpEnabled", false), formular.FieldEquals("muxProtocol", "h2mux"),
 				formular.FieldEquals("muxProtocol", "smux"), formular.FieldEquals("muxProtocol", "yamux"))))
-		encoding.Help = "Select native for sing-box V2Ray QUIC. With raw REALITY and empty flow, select native or xudp. Vision requires xudp."
+		encoding.Help = "Select native for sing-box V2Ray QUIC. Select native or xudp for mKCP, encrypted WebSocket, or raw REALITY with empty flow. Vision requires xudp."
 		items = append(items, encoding)
 	}
 	toggle := formular.CheckboxField("tlsEnabled", "Built-in TLS", c.tlsEnabled)
@@ -482,7 +484,7 @@ func (n *settings) streamFields() []formular.Item {
 	mode.Help = "Cleartext links without ALPN import as HTTP/1.1. Set ALPN to select the version for a local profile. Stream-one uses one streaming POST. Stream-up uses a streaming POST and a separate GET for replies."
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	seed := formular.TextField("mkcpSeed", "mKCP seed", c.stream.MKCPSeed, formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
-	seed.Help = "Set the seed for a single legacy mask. Leave both mKCP fields empty for the unseeded legacy format. Clear Built-in TLS and Enable UDP for mKCP."
+	seed.Help = "Set the seed for a single legacy mask. Leave both mKCP fields empty for the unseeded legacy format. Disable Built-in TLS for mKCP."
 	masks := formular.MultilineTextField("mkcpMasks", "mKCP UDP masks (JSON)", c.stream.MKCPMasks,
 		formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
 	masks.Help = "Paste the UDP array from the peer's FinalMask settings. This array takes precedence over mKCP seed. Keep the peer's order. Legacy headers are dns, dtls, srtp, utp, wechat, and wireguard. Salamander uses a password. Put xdns last. Use TXT records and a delegated domain. The client dials one UDP resolver through the out network. The client uses Address if the mask gives no resolver."

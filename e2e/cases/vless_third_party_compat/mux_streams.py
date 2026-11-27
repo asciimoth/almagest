@@ -58,7 +58,14 @@ def exchange_streams(socks_port, carrier_port=None, protocol="tcp", *, shared_in
             reply = hashlib.shake_256(data).digest(64 * 1024)
             target.sendall(reply)
             assert read(client, len(reply)) == reply
-            client.close()
+        streams[1][0].close()
+        # Check a fresh exchange on the first stream after closing the second.
+        client, target, _ = streams[0]
+        upload, reply = b"another request", b"another reply"
+        client.sendall(upload)
+        assert read(target, len(upload)) == upload
+        target.sendall(reply)
+        assert read(client, len(reply)) == reply
     return ports
 
 

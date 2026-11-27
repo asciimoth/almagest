@@ -118,15 +118,15 @@ def udp(socks, ports=(53, 20660), *, bound=False, rejected=False, xudp_ports=Non
             # Almagest's SOCKS extension uses a specified destination to
             # open a connected graph socket for native VLESS UDP.
             status, relay = request(control, 3, address(port) if bound else b"\x01" + bytes(6))
-            if rejected and bound:
-                assert status != 0, "wrong Encryption key opened the UDP association"
-            else:
+            if not rejected:
                 assert status == 0, f"SOCKS UDP ASSOCIATE failed with status {status}"
+            elif bound:
+                assert status != 0, "wrong Encryption key opened the UDP association"
+            prefix = bytes(3) + address(port)
+            if status == 0:
                 if relay[0] == "0.0.0.0":
                     relay = (LOOPBACK, relay[1])
                 client.connect(relay)
-            prefix = bytes(3) + address(port)
-            if status == 0:
                 client.send(prefix + payload)
             try:
                 received, sender = target.recvfrom(512)
@@ -341,6 +341,16 @@ def check(kind, args):
         with connect(socks):
             pass
         exchange_streams(socks, carrier, shared_inbound=True)
+    elif kind == "sing-carrier-mux":
+        socks, peer, tag = args
+        with connect(socks):
+            pass
+        offset = len(peer_log(peer))
+        exchange_streams(socks)
+        prefix = (f"inbound/vless[in-{tag}]: [0] inbound connection to " if peer.endswith("-server")
+                  else f"outbound/vless[{tag}]: outbound connection to ")
+        recent = expect_log(peer, offset, prefix + "sp.mux.sing-box.arpa:444")
+        assert recent.count(prefix) == 1, f"{tag}: expected one authenticated mux carrier"
     elif kind == "xray-mux":
         socks, peer, *direct = args
         if direct:
@@ -351,7 +361,7 @@ def check(kind, args):
         ports = exchange_streams(socks)
         # gRPC can carry separate VLESS requests on one TCP connection. Verify
         # that Xray decoded both destinations inside the same mux session.
-        logger = "common/mux" if peer == "xray-server" else "proxy/vless/multiplex"
+        logger = "proxy/vless/multiplex" if peer == "xhttp-mux-server" else "common/mux"
         prefix = f"{logger}: received request for tcp:{LOOPBACK}:"
         recent = expect_log(peer, offset, *(f"{prefix}{port}" for port in ports))
         records = re.findall(r"\[(\d+)\] " + re.escape(prefix) + r"(\d+)$",
@@ -389,6 +399,26 @@ def check(kind, args):
     elif kind == "graph-udp-commands":
         socks, native_ports = args
         udp(socks, (*native_ports, 20660), xudp_ports=(20660,))
+    elif kind == "xray-carrier-udp":
+        socks, encoding, bound, peer = args
+        offset = len(peer_log(peer))
+        udp(socks, bound=bound)
+        logger = "proxy/vless/inbound" if encoding == "native" else "common/mux"
+        recent = expect_log(peer, offset, *(f"{logger}: received request for udp:{LOOPBACK}:{port}"
+                                            for port in (53, 20660)))
+        assert ("proxy/vless/inbound: received request for tcp:v1.mux.cool:0" in recent) == (encoding == "xudp")
+    elif kind == "graph-carrier-udp":
+        socks, encoding = args
+        udp(socks, xudp_ports=(53, 20660) if encoding == "xudp" else ())
+    elif kind == "carrier-udp-rejected":
+        socks, bound, peer, *route = args
+        for port in (53, 20660):
+            offset = len(peer_log(peer))
+            udp(socks, (port,), rejected=True, bound=bound)
+            messages = ["ML-KEM-768 handshake failed"]
+            if route:
+                messages.append(f"accepted udp:{LOOPBACK}:{port} [in-{socks} -> {route[0]}]")
+            expect_log(peer, offset, *messages)
     elif kind == "udp-rejected":
         socks, bound = args
         peer = "xray-server" if bound else "xray-client"

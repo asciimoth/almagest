@@ -7,17 +7,18 @@ default profile uses VLESS version 0 over raw TCP with encryption `none`.
 
 To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
-padding** to send padded carriers. Sing-box mux uses raw transport. Xray mux
-uses raw transport, raw with REALITY, WebSocket, gRPC, or HTTP/2 XHTTP
-stream-one. For XHTTP, use an Xray server built from revision `35805f9` or a
-later revision that supports TCP mux. Use empty flow and encryption `none`. The
-default protocol is `none`. Set the maximum number of mux connections (1 to 256,
-default 4) and streams per connection (1 to 64, default 8). An empty carrier
-closes after one minute. Yamux supports closing the write side of a stream while
-reading the reply. H2mux, smux, and Xray support a full stream close. Smux
-shares a receive buffer across streams. If one stream fills the buffer, reads on
-the other streams can stall. If an Xray reader falls behind and fills its
-receive queue, that stream closes. Other streams can continue.
+padding** to send padded carriers. Sing-box mux uses raw transport, TLS
+WebSocket, or TLS gRPC. Xray mux uses raw transport, raw with REALITY,
+WebSocket, gRPC, or HTTP/2 XHTTP stream-one. For XHTTP, use an Xray server built
+from revision `35805f9` or a later revision that supports TCP mux. Use empty
+flow. To use VLESS Encryption with mux, select `xray` and raw TCP with header
+type `none`. The default protocol is `none`. Set the maximum number of mux
+connections (1 to 256, default 4) and streams per connection (1 to 64, default
+8). An empty carrier closes after one minute. Yamux supports closing the write
+side of a stream while reading the reply. H2mux, smux, and Xray support a full
+stream close. Smux shares a receive buffer across streams. If one stream fills
+the buffer, reads on the other streams can stall. If an Xray reader falls behind
+and fills its receive queue, that stream closes. Other streams can continue.
 
 Select **Enable UDP** to send datagrams. With `h2mux`, `smux`, or `yamux`, UDP
 substreams share the carrier pool and stream limits with TCP. A connected UDP
@@ -135,16 +136,17 @@ from **HTTP Client**. Each example includes a demo UUID in its database. Only
 
 Select `kcp` and connect **out** to a Network that supports UDP. Set **mKCP
 seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
-the transport defaults. Disable **Built-in TLS** and **Enable UDP**, leave the
-VLESS flow empty, and set VLESS encryption and **Mux protocol** to `none`. The
-node uses one mKCP stream per TCP destination connection. mKCP shutdown closes
-both directions of the stream. Use this profile on a trusted route. Anyone who
-knows the seed can decode the mKCP traffic.
+the transport defaults. Disable **Built-in TLS**, leave the VLESS flow empty,
+and set VLESS encryption and **Mux protocol** to `none`. For UDP destinations,
+select **Enable UDP** and choose `native` or `xudp`. Each TCP connection or UDP
+association uses its own mKCP stream. mKCP shutdown closes both directions of
+the stream. Use this profile on a trusted route. Anyone who knows the seed can
+decode the mKCP traffic.
 
 Import a link with `type=kcp` and a seeded `mkcp-legacy` mask in `fm`, or with
-the legacy `seed` parameter. To export, select **Plain stream** for endpoint
-security. The node config stores the seed and the exported link includes it in
-`fm`.
+the legacy `seed` parameter. Set the UDP options after import. To export, turn
+off **Enable UDP** and select **Plain stream** for endpoint security. The node
+config stores the seed and the exported link includes it in `fm`.
 
 ## V2Ray QUIC
 
@@ -260,9 +262,9 @@ With external TLS, configure the wrapper's client ALPN to match the transport.
 Use `http/1.1` for WebSocket or HTTP/1.1 XHTTP, or `h2` for HTTP/2.
 
 VLESS Encryption supports TCP destinations over raw TCP, WebSocket, gRPC, or
-XHTTP. For UDP destinations, use raw TCP without an HTTP header and enable UDP
-on both endpoints. The tested Xray profile uses empty flow, an X25519 key,
-`native` encryption mode, and `1rtt`. Use `native` packet encoding for a DNS
+XHTTP. For UDP destinations, use WebSocket or raw TCP without an HTTP header and
+enable UDP on both endpoints. The tested Xray profiles use empty flow and
+`native` encryption mode with `1rtt`. Use `native` packet encoding for one
 destination or `xudp` for addressed datagrams.
 
 For TCP destinations, leave the flow empty or select `xtls-rprx-vision` on both
