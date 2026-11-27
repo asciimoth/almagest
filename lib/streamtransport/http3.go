@@ -37,6 +37,18 @@ func NewHTTP3Pool(p Profile, download bool, network gonnect.Network, address str
 	if cfg == nil {
 		return nil, errors.New("HTTP/3 requires TLS")
 	}
+	cfg = cfg.Clone()
+	return NewHTTP3PoolWithTLS(p, download, network, address, func(context.Context) (*tls.Config, error) { return cfg, nil })
+}
+
+// NewHTTP3PoolWithTLS gets a TLS configuration for each new carrier.
+func NewHTTP3PoolWithTLS(p Profile, download bool, network gonnect.Network, address string, configureTLS func(context.Context) (*tls.Config, error)) (*Pool, error) {
+	if network == nil {
+		return nil, errors.New("HTTP/3 requires a graph network")
+	}
+	if configureTLS == nil {
+		return nil, errors.New("HTTP/3 requires TLS")
+	}
 	pool, err := newPool(p, download)
 	if err != nil {
 		return nil, err
@@ -45,9 +57,16 @@ func NewHTTP3Pool(p Profile, download bool, network gonnect.Network, address str
 		pool.Close()
 		return nil, errors.New("select h3 for this packet route")
 	}
-	cfg = cfg.Clone()
-	cfg.NextProtos = []string{"h3"}
 	pool.dial = func(ctx context.Context) (carrierClient, net.Conn, error) {
+		cfg, err := configureTLS(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if cfg == nil {
+			return nil, nil, errors.New("HTTP/3 requires TLS")
+		}
+		cfg = cfg.Clone()
+		cfg.NextProtos = []string{"h3"}
 		period := pool.profile.Xmux.KeepAlive
 		if period == 0 {
 			period = 45

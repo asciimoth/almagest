@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/gonnect"
 	"golang.org/x/crypto/cryptobyte"
 )
 
@@ -23,6 +24,13 @@ func TestECHInnerCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	record, err := decodeECHConfigList(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := &echPacketRoute{packetDial: func(context.Context, string, string) (gonnect.PacketConn, error) {
+		return echTestUDP(t, "config.test.", record, 10), nil
+	}}
 	negotiated := make(chan tls.ConnectionState, 1)
 	site := httptest.NewUnstartedServer(nil)
 	site.TLS = &tls.Config{
@@ -51,6 +59,14 @@ func TestECHInnerCertificate(t *testing.T) {
 		if err != nil {
 			return tls.ConnectionState{}, err
 		}
+		discovery, err := newECHDiscovery(nil, c.echConfigList, c.tlsServerName())
+		if err != nil {
+			return tls.ConnectionState{}, err
+		}
+		cfg, err = discovery.tlsConfig(ctx, route, cfg)
+		if err != nil {
+			return tls.ConnectionState{}, err
+		}
 		dialer := tls.Dialer{Config: cfg}
 		conn, err := dialer.DialContext(ctx, "tcp", site.Listener.Addr().String())
 		if err != nil {
@@ -60,19 +76,27 @@ func TestECHInnerCertificate(t *testing.T) {
 		return conn.(*tls.Conn).ConnectionState(), nil
 	}
 	c := defaults(false)
-	c.echConfigList, c.serverName = list, inner+"."
-	state, err := dial(c)
-	if err != nil || !state.ECHAccepted || state.ServerName != inner {
-		t.Fatalf("client negotiated ECH=%t with name %q: %v", state.ECHAccepted, state.ServerName, err)
-	}
-	select {
-	case state = <-negotiated:
-		if !state.ECHAccepted || state.ServerName != inner {
-			t.Fatalf("listener negotiated ECH=%t with name %q", state.ECHAccepted, state.ServerName)
+	c.serverName = inner + "."
+	var state tls.ConnectionState
+	for _, test := range []struct{ name, setting string }{
+		{"static ECH", list},
+		{"discovered ECH", "config.test+udp://resolver.test"},
+	} {
+		c.echConfigList = test.setting
+		client, err := dial(c)
+		if err != nil || !client.ECHAccepted || client.ServerName != inner {
+			t.Fatalf("%s: client negotiated ECH=%t with name %q: %v", test.name, client.ECHAccepted, client.ServerName, err)
 		}
-	case <-ctx.Done():
-		t.Fatal("listener did not verify ECH during the handshake")
+		select {
+		case state = <-negotiated:
+			if !state.ECHAccepted || state.ServerName != inner {
+				t.Fatalf("%s: listener negotiated ECH=%t with name %q", test.name, state.ECHAccepted, state.ServerName)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s: listener did not verify ECH during the handshake", test.name)
+		}
 	}
+	c.echConfigList = list
 	c.serverName = "wrong.test"
 	c.certPins = fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))
 	if _, err := dial(c); !errors.As(err, new(x509.HostnameError)) {

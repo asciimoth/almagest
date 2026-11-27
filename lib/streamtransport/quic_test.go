@@ -203,7 +203,11 @@ func TestV2RayQUICRejectsWrongCertificate(t *testing.T) {
 	client := startQUICPair(t, t.Context(), route, func(context.Context, net.Conn) {
 		t.Error("stream reached the handler after certificate verification failed")
 	})
-	tlsConfig := client.tls.Clone()
+	baseTLS, err := client.configureTLS(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsConfig := baseTLS.Clone()
 	tlsConfig.ServerName = "wrong.invalid"
 	untrusted, err := NewV2RayQUICClient(route, client.address, tlsConfig)
 	if err != nil {

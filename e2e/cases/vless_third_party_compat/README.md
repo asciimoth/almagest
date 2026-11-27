@@ -715,6 +715,14 @@ stream after the UDP clients close.
 The isolated compatibility case and the two selected VLESS Go tests passed on
 2026-11-26. The Go tests ran with the race detector.
 
+The ECH discovery fixture serves an HTTPS record for `config.vless.test`. Xray
+and Almagest use the same UDP resolver URL and send the first payload through
+the ECH-required listener with inner SNI `vless.test`. Almagest also queries the
+resolver over HTTPS using the workspace default TLS policy. The case checks the
+resolver URL after share export and reimport, then rotates the ECH key and
+record and reconnects after the TTL expires. The destination stays closed when
+the record is missing or invalid.
+
 ### UDP with Encryption, QUIC, and empty-flow REALITY
 
 The `peer_matrix.py` and `peer_matrix_probe.py` fixtures cover the reference

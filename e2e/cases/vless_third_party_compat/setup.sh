@@ -13,6 +13,8 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
  -subj /CN=vless.test -keyout server.key -out server.csr
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 \
  -extfile <(printf 'subjectAltName=DNS:vless.test,DNS:other.test,DNS:www.less.test,DNS:www.vless.test\nextendedKeyUsage=serverAuth\n') -out server.pem
+openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -days 1 \
+ -extfile <(printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n') -out ech-resolver.pem
 for name in vless.test other.test; do
  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -days 1 \
   -extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$name") -out "ech-$name.pem"

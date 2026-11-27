@@ -279,6 +279,50 @@ cli secrets set --key matrix-ech --value "$(cat matrix-ech-keys)" >/dev/null
 cli secrets set-nodes --key matrix-ech --node 'Matrix native ECH inbound' >/dev/null
 wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
 python3 peer_matrix_probe.py ech-key-restored
+ech_resolver_log="$E2E_RUNTIME/matrix-ech-dns.log"
+python3 ech_dns.py >"$ech_resolver_log" 2>&1 &
+matrix_pids+=("$!")
+retry "$ALMAGEST_E2E_TIMEOUT" 'ECH resolver' sh -c 'ss -Huln "sport = :20683" | grep -q 20683' \
+ || fail "ECH resolver did not bind"
+python3 peer_matrix_probe.py ech-dns-reference
+grep -Fxq 'HTTPS query over UDP' "$ech_resolver_log" || fail 'Xray did not query the UDP resolver'
+ech_doh_link="$(jq -r '."ech-doh"' matrix-links.json)"
+vless_share import "$matrix_share_node" "$ech_doh_link" >/dev/null
+wait_node_label "$matrix_share_node" '127.0.0.1:20676'
+wait_socks_listener 20680
+python3 peer_matrix_probe.py ech-doh-client
+grep -Fxq 'HTTPS query over DoH' "$ech_resolver_log" || fail 'Almagest did not query the DoH resolver'
+ech_dns_link="$(jq -r '."ech-dns"' matrix-links.json)"
+vless_share import "$matrix_share_node" "$ech_dns_link" >/dev/null
+ech_dns_export="$(vless_share export "$matrix_share_node" | jq -r '.')"
+python3 - "$ech_dns_link" "$ech_dns_export" <<'PY'
+from sys import argv
+from urllib.parse import parse_qs, urlsplit
+
+original, exported = (parse_qs(urlsplit(uri).query) for uri in argv[1:])
+assert exported["ech"] == original["ech"]
+PY
+vless_share import "$matrix_share_node" "$ech_dns_export" >/dev/null
+wait_node_label "$matrix_share_node" '127.0.0.1:20676'
+wait_socks_listener 20680
+udp_queries="$(grep -Fxc 'HTTPS query over UDP' "$ech_resolver_log")"
+python3 peer_matrix_probe.py ech-dns-client
+[[ $(grep -Fxc 'HTTPS query over UDP' "$ech_resolver_log") -gt $udp_queries ]] || fail 'Almagest did not query the UDP resolver after reimport'
+cli secrets set --key matrix-ech --value "$(cat matrix-ech-dns-keys)" >/dev/null
+cp matrix-ech-dns-rotated matrix-ech-dns-next
+mv matrix-ech-dns-next matrix-ech-dns-record
+# The first successful connection cached the original record for one second.
+sleep 1.1
+wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
+python3 peer_matrix_probe.py ech-dns-client
+for record in '' invalid; do
+ printf '%s' "$record" >matrix-ech-dns-next
+ mv matrix-ech-dns-next matrix-ech-dns-record
+ sleep 1.1
+ python3 peer_matrix_probe.py ech-dns-rejected
+done
+cli secrets set --key matrix-ech --value "$(cat matrix-ech-keys)" >/dev/null
+wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
 link="$(jq -r '.guna' matrix-links.json)"
 vless_share preview "$matrix_share_node" "$(jq -r '."guna-control"' matrix-links.json)" >/dev/null
 for action in preview import; do
@@ -887,6 +931,10 @@ wait_node_label "$(node_id_by_name 'Server fallback')" '127.0.0.1:14100' || fail
 wait_socks_listener 14103
 python3 fallback_probe.py
 
+# Use a fresh broker session for these independent fixtures. The earlier
+# matrix can fill the broker's session limits for network operations.
+stop_daemon
+SSL_CERT_FILE="$PWD/system-ca.pem" SSL_CERT_DIR="$PWD/fixture-ca-dir" start_daemon
 log 'checking the Xray Salamander and xdns reference pairs'
 XRAY_CONE_DISABLED=false xray-routing run -config xray-mkcp-additional.json >"$E2E_RUNTIME/xray-mkcp-additional.log" 2>&1 &
 mkcp_peer_pids+=("$!")

@@ -45,6 +45,7 @@ type clientNetwork struct {
 	flow                     string
 	reality                  *realityProfile
 	tls                      *tls.Config
+	ech, downloadECH         *echDiscovery
 	hello, downloadHello     utls.ClientHelloID
 	credential               uuid.UUID
 	client                   *wire.Client
@@ -166,7 +167,7 @@ func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, func(), er
 		c, err := n.httpPool.Open(ctx, n.downloadPool)
 		return c, func() { _ = c.Close() }, err
 	}
-	raw, stream, err := n.dialCarrier(ctx, n.address, n.tls, n.reality, n.hello)
+	raw, stream, err := n.dialCarrier(ctx, n.address, n.tls, n.reality, n.hello, n.ech)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -199,7 +200,13 @@ func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReal
 	}
 	if n.stream.Network == "quic" {
 		var err error
-		n.quic, err = n.stream.NewV2RayQUICClient(n.upstream, n.address, n.tls)
+		if n.ech == nil {
+			n.quic, err = n.stream.NewV2RayQUICClient(n.upstream, n.address, n.tls)
+			return err
+		}
+		n.quic, err = n.stream.NewV2RayQUICClientWithTLS(n.upstream, n.address, func(ctx context.Context) (*tls.Config, error) {
+			return n.ech.tlsConfig(ctx, n.upstream, n.tls)
+		})
 		return err
 	}
 	if n.stream.Network != "xhttp" {
@@ -211,14 +218,21 @@ func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReal
 		if down && n.stream.DownloadALPN != "" {
 			h3 = n.stream.DownloadALPN == "h3"
 		}
-		if h3 {
-			return streamtransport.NewHTTP3Pool(n.stream, down, n.upstream, address, cfg)
-		}
-		hello := n.hello
+		hello, ech := n.hello, n.ech
 		if down {
-			hello = n.downloadHello
+			hello, ech = n.downloadHello, n.downloadECH
 		}
-		return streamtransport.NewPool(n.stream, down, func(ctx context.Context) (net.Conn, error) { return n.dialHTTP(ctx, address, cfg, r, hello) })
+		if h3 {
+			if ech == nil {
+				return streamtransport.NewHTTP3Pool(n.stream, down, n.upstream, address, cfg)
+			}
+			return streamtransport.NewHTTP3PoolWithTLS(n.stream, down, n.upstream, address, func(ctx context.Context) (*tls.Config, error) {
+				return ech.tlsConfig(ctx, n.upstream, cfg)
+			})
+		}
+		return streamtransport.NewPool(n.stream, down, func(ctx context.Context) (net.Conn, error) {
+			return n.dialHTTP(ctx, address, cfg, r, hello, ech)
+		})
 	}
 	n.httpPool, err = makePool(false, n.address, n.tls, n.reality)
 	if err != nil || n.downloadAddress == "" {
@@ -235,8 +249,8 @@ type httpCarrier struct {
 
 func (c httpCarrier) Close() error { return c.raw.Close() }
 
-func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.Config, reality *realityProfile, hello utls.ClientHelloID) (net.Conn, error) {
-	raw, stream, err := n.dialCarrier(ctx, address, cfg, reality, hello)
+func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.Config, reality *realityProfile, hello utls.ClientHelloID, ech *echDiscovery) (net.Conn, error) {
+	raw, stream, err := n.dialCarrier(ctx, address, cfg, reality, hello, ech)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +259,11 @@ func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.C
 
 // Keep the graph connection so failed setup can abort it without waiting for
 // a TLS close notification on a peer that has stopped reading.
-func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tls.Config, r *realityProfile, hello utls.ClientHelloID) (net.Conn, net.Conn, error) {
+func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tls.Config, r *realityProfile, hello utls.ClientHelloID, ech *echDiscovery) (net.Conn, net.Conn, error) {
+	cfg, err := ech.tlsConfig(ctx, n.upstream, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
 	raw, err := n.upstream.Dial(ctx, "tcp", address)
 	if err != nil {
 		return nil, nil, err

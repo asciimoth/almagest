@@ -274,7 +274,17 @@ func (n *clientNode) rebuild() {
 	}
 	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	n.network.hello, n.network.downloadHello = n.config.clientHello(), down.clientHello()
-	if err := n.network.initTransportPools(downTLS, downReality); err != nil {
+	n.network.ech, err = newECHDiscovery(&n.Base, n.config.echConfigList, n.config.tlsServerName())
+	if err == nil && n.network.downloadAddress != "" {
+		n.network.downloadECH, err = newECHDiscovery(&n.Base, down.echConfigList, down.tlsServerName())
+		if n.network.downloadECH != nil && n.network.ech != nil && n.network.downloadECH.resolver == n.network.ech.resolver {
+			n.network.downloadECH = n.network.ech
+		}
+	}
+	if err == nil {
+		err = n.network.initTransportPools(downTLS, downReality)
+	}
+	if err != nil {
 		n.closeNetwork()
 		n.runtimeError = err.Error()
 		_ = n.SetLabel("invalid stream transport config")

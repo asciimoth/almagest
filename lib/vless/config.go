@@ -966,9 +966,11 @@ func (c config) resolveTLSSettings(base *nodekit.Base) (*tls.Config, string, err
 			return nil, result.EffectiveName, errors.New("ECH requires a TLS policy that verifies the peer certificate")
 		}
 		cfg.ServerName = peer
-		cfg.EncryptedClientHelloConfigList, err = decodeECHConfigList(c.echConfigList)
-		if err != nil {
-			return nil, result.EffectiveName, err
+		if !isECHResolver(c.echConfigList) {
+			cfg.EncryptedClientHelloConfigList, err = decodeECHConfigList(c.echConfigList)
+			if err != nil {
+				return nil, result.EffectiveName, err
+			}
 		}
 	}
 	if c.clientHello().Client != "" && (len(cfg.Certificates) != 0 || cfg.GetClientCertificate != nil || len(cfg.EncryptedClientHelloConfigList) != 0 || len(cfg.CipherSuites) != 0 || len(cfg.CurvePreferences) != 0 || cfg.ClientSessionCache != nil) {

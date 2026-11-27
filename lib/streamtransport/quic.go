@@ -90,14 +90,14 @@ func dialQUIC(ctx context.Context, network gonnect.Network, address string, cfg 
 
 // V2RayQUICClient owns a shared carrier for one graph route and TLS identity.
 type V2RayQUICClient struct {
-	network  gonnect.Network
-	address  string
-	tls      *tls.Config
-	packet   quicPacketCodec
-	lifetime context.Context
-	cancel   context.CancelFunc
-	gate     chan struct{}
-	active   *quicCarrier
+	network      gonnect.Network
+	address      string
+	configureTLS func(context.Context) (*tls.Config, error)
+	packet       quicPacketCodec
+	lifetime     context.Context
+	cancel       context.CancelFunc
+	gate         chan struct{}
+	active       *quicCarrier
 }
 
 func quicTLS(cfg *tls.Config) *tls.Config {
@@ -116,13 +116,22 @@ func (p Profile) NewV2RayQUICClient(network gonnect.Network, address string, cfg
 	if network == nil || cfg == nil {
 		return nil, errors.New("V2Ray QUIC requires a graph network and TLS")
 	}
+	cfg = cfg.Clone()
+	return p.NewV2RayQUICClientWithTLS(network, address, func(context.Context) (*tls.Config, error) { return cfg, nil })
+}
+
+// NewV2RayQUICClientWithTLS gets a TLS configuration for each new carrier.
+func (p Profile) NewV2RayQUICClientWithTLS(network gonnect.Network, address string, configureTLS func(context.Context) (*tls.Config, error)) (*V2RayQUICClient, error) {
+	if network == nil || configureTLS == nil {
+		return nil, errors.New("V2Ray QUIC requires a graph network and TLS")
+	}
 	packet, err := p.QUICPacket.codec()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &V2RayQUICClient{
-		network: network, address: address, tls: quicTLS(cfg), packet: packet,
+		network: network, address: address, configureTLS: configureTLS, packet: packet,
 		lifetime: ctx, cancel: cancel, gate: make(chan struct{}, 1),
 	}, nil
 }
@@ -149,10 +158,17 @@ func (c *V2RayQUICClient) carrier(ctx context.Context, failed *quic.Conn) (*quic
 	defer cancel()
 	stop := context.AfterFunc(c.lifetime, cancel)
 	defer stop()
+	cfg, err := c.configureTLS(dial)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil {
+		return nil, errors.New("V2Ray QUIC requires TLS")
+	}
 	// V2Ray uses only bidirectional streams opened by the client.
 	options := &quic.Config{MaxIncomingStreams: -1, MaxIncomingUniStreams: -1}
 	c.packet.configure(options)
-	carrier, err := dialQUIC(dial, c.network, c.address, c.tls, options, c.packet)
+	carrier, err := dialQUIC(dial, c.network, c.address, quicTLS(cfg), options, c.packet)
 	if err != nil {
 		return nil, err
 	}

@@ -157,7 +157,11 @@ func (n *settings) form(msg any, rebuild func()) error {
 		case "echConfigList", "downloadECHConfigList":
 			value, _ := formular.StringValue(m.Value)
 			if value = strings.TrimSpace(value); value != "" {
-				_, err = decodeECHConfigList(value)
+				candidate := n.config
+				if m.Field.FieldID == "downloadECHConfigList" {
+					candidate = candidate.downloadProfile()
+				}
+				err = validateECHSetting(value, candidate.tlsServerName())
 			}
 		case "privateKeySecret", "mldsa65SeedSecret":
 			if n.config.security == "reality" {
@@ -283,6 +287,11 @@ func (n *settings) changed(msg any) bool {
 		downloadTLSActive := n.config.downloadSecurity == "tls" && n.config.effectiveDownloadAddress() != ""
 		uploadTLSActive := n.config.security != "reality" && n.config.tlsEnabled
 		if (downRelevant && downloadTLSActive) || (relevant && uploadTLSActive) {
+			return true
+		}
+		_, resolverRelevant := nodekit.HandleTLSConfigChanged(nodekit.DefaultTLSConfigName, nodekit.DefaultTLSConfigName, m)
+		if resolverRelevant && (uploadTLSActive && n.config.usesHTTPSResolver() ||
+			downloadTLSActive && n.config.downloadProfile().usesHTTPSResolver()) {
 			return true
 		}
 		// Policy list changes also update the selector on clients that use
@@ -416,7 +425,7 @@ func (n *settings) block() formular.Block {
 		items = append(items, key)
 	} else {
 		ech := formular.TextField("echConfigList", "ECH config list", c.echConfigList)
-		ech.Help = "Enter the public base64 ECHConfigList. The client uses native TLS and verifies the inner server name."
+		ech.Help = "Enter a base64 ECHConfigList or a udp://, https:// or h2c:// resolver URL. Prefix the URL with name+ to look up a different DNS name."
 		items = append(items, n.policySelector(c.tlsConfig),
 			formular.TextField("tlsFingerprint", "TLS client fingerprint", c.tlsFingerprint),
 			formular.TextField("certPins", "TLS certificate SHA-256 fingerprints", c.certPins),
@@ -526,7 +535,7 @@ func (n *settings) streamFields() []formular.Item {
 		policy.ID, policy.Label = "downloadTLSConfig", "Download TLS policy"
 		tlsOnly(&policy)
 		ech := formular.TextField("downloadECHConfigList", "Download ECH config list", c.downloadECHConfigList, tlsOnly)
-		ech.Help = "Leave empty to use the upload ECH config list. Enter a public base64 ECHConfigList for a separate TLS endpoint."
+		ech.Help = "Leave empty to use the upload ECH setting. Enter a base64 ECHConfigList or a resolver URL for the download TLS endpoint."
 		interval := formular.TextField("scMinPostsIntervalMs", "Minimum POST interval (ms)", postLimit(c.stream.MinPostIntervalMS, c.stream.PostIntervalMSRange).String(), packetOnly)
 		interval.Help = "Enter a time or a range, such as 5-15. Bounds are 0–60000 ms. A single zero selects the 30 ms default."
 		items = append(items,

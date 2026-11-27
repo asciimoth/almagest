@@ -458,6 +458,12 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     ).splitlines()
     ech_list, ech_keys = ech_result[1], ech_result[3]
     Path("matrix-ech-keys").write_text(ech_keys)
+    rotated = subprocess.check_output(
+        ["xray-routing", "tls", "ech", "--serverName", "other.test"], text=True,
+    ).splitlines()
+    Path("matrix-ech-dns-keys").write_text(rotated[3])
+    Path("matrix-ech-dns-rotated").write_text(rotated[1])
+    Path("matrix-ech-dns-record").write_text(ech_list)
     ech_server = stream(True, "builtin")
     ech_server["tlsSettings"].update(echServerKeys=ech_keys, minVersion="1.3")
     xray_in(xray_server, 20650, [{"id": identity}], ech_server)
@@ -478,10 +484,17 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
         query = urlencode({"security": "tls", "sni": "vless.test", "encryption": "none", **fields})
         return f"vless://{identity}@{LOOPBACK}:{port}?{query}"
 
+    resolver = "config.vless.test+udp://127.0.0.1:20683"
+    ech_client = stream(False, "builtin")
+    ech_client["tlsSettings"].update(echConfigList=resolver, minVersion="1.3", fingerprint="unsafe")
+    xray_out(xray_client, "ech-dns", 20676, identity, ech_client)
+    xray_client.socks(20682, "ech-dns")
     links = {
         "ech": share_link(20650, type="tcp", ech=ech_list),
         "ech-control": share_link(20650, type="tcp"),
         "ech-native": share_link(20677, type="tcp", ech=ech_list),
+        "ech-dns": share_link(20676, type="tcp", ech=resolver),
+        "ech-doh": share_link(20676, type="tcp", ech="config.vless.test+https://127.0.0.1:20684/dns-query"),
         "ech-no-keys": share_link(20651, type="tcp", ech=ech_list),
         "ech-wrong-inner": share_link(20678, type="tcp", ech=ech_list),
         "guna": share_link(20510, type="grpc", serviceName="GraphTunnel", mode="guna"),
@@ -510,6 +523,10 @@ def generate(node, allowed, identity, stream, keys, sing_tls):
     probe("almagest", "tcp", "Mihomo ECH to the Almagest TLS listener", 20679)
     probe("almagest", "tcp-rejected", "Almagest rejects a ClientHello without ECH", 20681)
     probe("ech-client", "tcp", "Almagest ECH to Xray with an inner-name-only certificate", 20680)
+    probe("ech-dns-reference", "tcp", "Xray DNS-discovered ECH to the ECH-required listener", 20682)
+    probe("ech-dns-client", "tcp", "Almagest DNS-discovered ECH to the same listener", 20680)
+    probe("ech-doh-client", "tcp", "Almagest ECH discovered through an authenticated DoH resolver", 20680)
+    probe("ech-dns-rejected", "tcp-rejected", "Almagest rejects an unusable HTTPS answer", 20680)
     probe("ech-no-keys", "tcp-rejected", "Almagest ECH client rejects Xray without ECH keys", 20680)
     probe("ech-wrong-inner", "tcp-rejected", "Almagest ECH client rejects Xray's wrong inner certificate", 20680)
     probe("ech-key-removed", "tcp-rejected", "Mihomo to Almagest after the ECH key is removed", 20679)

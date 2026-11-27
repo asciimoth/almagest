@@ -48,8 +48,7 @@ func (c config) validateECH() error {
 	if c.stream.Split() && c.downloadSecurity != "" && c.downloadSecurity != "tls" {
 		return errors.New("ech: the XHTTP download requires built-in TLS")
 	}
-	_, err := decodeECHConfigList(c.echConfigList)
-	return err
+	return validateECHSetting(c.echConfigList, inner)
 }
 
 func decodeECHConfigList(value string) ([]byte, error) {
@@ -57,31 +56,38 @@ func decodeECHConfigList(value string) ([]byte, error) {
 	if err != nil {
 		return nil, errECHConfig
 	}
+	if err := validateECHConfigList(data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func validateECHConfigList(data []byte) error {
 	wire := cryptobyte.String(data)
 	var list cryptobyte.String
 	if !wire.ReadUint16LengthPrefixed(&list) || !wire.Empty() {
-		return nil, errECHConfig
+		return errECHConfig
 	}
 	supported := false
 	for !list.Empty() {
 		var version uint16
 		var body cryptobyte.String
 		if !list.ReadUint16(&version) || !list.ReadUint16LengthPrefixed(&body) {
-			return nil, errECHConfig
+			return errECHConfig
 		}
 		if version != echVersion {
 			continue
 		}
 		public, err := echPublicKey(body)
 		if err != nil {
-			return nil, errECHConfig
+			return errECHConfig
 		}
 		supported = supported || public != nil
 	}
 	if !supported {
-		return nil, errECHConfig
+		return errECHConfig
 	}
-	return data, nil
+	return nil
 }
 
 // A structurally valid config can use an unsupported KEM, cipher suite or extension.
