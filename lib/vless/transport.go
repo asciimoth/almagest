@@ -156,7 +156,7 @@ func (n *clientNetwork) open(ctx context.Context, handshake func(net.Conn, *resp
 // openTransport returns the stream for the VLESS handshake and a function to abort it.
 func (n *clientNetwork) openTransport(ctx context.Context) (net.Conn, func(), error) {
 	if n.stream.Network == "kcp" {
-		return streamtransport.DialMKCP(ctx, n.mkcpLifetime, n.upstream, n.address, n.stream.MKCPSeed)
+		return n.stream.DialMKCP(ctx, n.mkcpLifetime, n.upstream, n.address)
 	}
 	if n.stream.Network == "quic" {
 		c, err := n.quic.Open(ctx)

@@ -18,7 +18,7 @@ import (
 
 const (
 	mkcpWindow      = 64
-	mkcpMaxDatagram = 2048
+	mkcpMaxDatagram = 4096
 	mkcpTick        = 50 * time.Millisecond
 	mkcpRetry       = 200 * time.Millisecond
 	mkcpIdle        = 30 * time.Second
@@ -289,17 +289,30 @@ func (c *mkcpConn) flush(now time.Time, lastPing *time.Time) ([][]byte, bool) {
 	return packets, false
 }
 
-// DialMKCP opens one reliable byte stream over a connected graph UDP route.
+// DialMKCP opens a seeded mKCP stream over a connected graph UDP route.
+func DialMKCP(ctx, lifetime context.Context, route gonnect.Network, address, seed string) (net.Conn, func(), error) {
+	return (Profile{MKCPSeed: seed}).dialMKCP(ctx, lifetime, route, address, true)
+}
+
+// DialMKCP opens a graph UDP stream with the profile's packet masks.
 // It returns the stream and an abort function for failed application setup.
 // The dial context covers socket setup. The lifetime context owns the socket.
-func DialMKCP(ctx, lifetime context.Context, route gonnect.Network, address, seed string) (net.Conn, func(), error) {
+func (p Profile) DialMKCP(ctx, lifetime context.Context, route gonnect.Network, address string) (net.Conn, func(), error) {
+	return p.dialMKCP(ctx, lifetime, route, address, false)
+}
+
+func (p Profile) dialMKCP(ctx, lifetime context.Context, route gonnect.Network, address string, requireSeed bool) (net.Conn, func(), error) {
 	if lifetime.Err() != nil {
 		return nil, nil, net.ErrClosed
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if err := validateMKCPSeed(seed); err != nil {
+	if requireSeed && p.MKCPSeed == "" {
+		return nil, nil, errMKCPSeed
+	}
+	masks, err := p.mkcpPacketMasks()
+	if err != nil {
 		return nil, nil, err
 	}
 	dial, cancel := context.WithCancel(ctx)
@@ -321,9 +334,8 @@ func DialMKCP(ctx, lifetime context.Context, route gonnect.Network, address, see
 		stop()
 		closeSocket()
 	}
-	mask := mkcpMask(seed)
 	c := newMKCPConn(lifetime, socket.LocalAddr(), socket.RemoteAddr(), uint16(atomic.AddUint32(&mkcpConversation, 1)), func(p []byte) error {
-		return writeMKCPPacket(socket, nil, mask.Seal(nil, nil, p, nil))
+		return writeMKCPPacket(socket, nil, masks.seal(p))
 	})
 	go func() {
 		defer stopClose()
@@ -340,8 +352,8 @@ func DialMKCP(ctx, lifetime context.Context, route gonnect.Network, address, see
 			if err != nil {
 				return
 			}
-			plain, err := mask.Open(packet[:0], nil, packet[:n], nil)
-			if err != nil {
+			plain := masks.open(packet[:n])
+			if plain == nil {
 				continue
 			}
 			conv, segments := parseMKCP(plain)
@@ -375,7 +387,16 @@ func writeMKCPPacket(socket gonnect.PacketConn, peer net.Addr, packet []byte) er
 
 // ServeMKCP accepts seeded mKCP streams on one graph UDP listener.
 func ServeMKCP(ctx context.Context, route gonnect.Network, address, seed string, limit int, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
-	if err := validateMKCPSeed(seed); err != nil {
+	if seed == "" {
+		return errMKCPSeed
+	}
+	return (Profile{MKCPSeed: seed}).ServeMKCP(ctx, route, address, limit, ready, handle)
+}
+
+// ServeMKCP accepts graph UDP streams with the profile's packet masks.
+func (p Profile) ServeMKCP(ctx context.Context, route gonnect.Network, address string, limit int, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
+	masks, err := p.mkcpPacketMasks()
+	if err != nil {
 		return err
 	}
 	socket, err := route.ListenPacket(ctx, "udp", address)
@@ -400,7 +421,6 @@ func ServeMKCP(ctx context.Context, route gonnect.Network, address, seed string,
 		peer, network string
 		conv          uint16
 	}
-	mask := mkcpMask(seed)
 	sessions := make(map[sessionID]*mkcpConn)
 	var mu sync.Mutex
 	// Each send owns the listener's write deadline until it finishes.
@@ -415,8 +435,8 @@ func ServeMKCP(ctx context.Context, route gonnect.Network, address, seed string,
 			}
 			return err
 		}
-		plain, err := mask.Open(packet[:0], nil, packet[:n], nil)
-		if err != nil || peer == nil {
+		plain := masks.open(packet[:n])
+		if plain == nil || peer == nil {
 			continue
 		}
 		conv, segments := parseMKCP(plain)
@@ -437,7 +457,7 @@ func ServeMKCP(ctx context.Context, route gonnect.Network, address, seed string,
 				if err := session.Err(); err != nil {
 					return err
 				}
-				return writeMKCPPacket(socket, peer, mask.Seal(nil, nil, p, nil))
+				return writeMKCPPacket(socket, peer, masks.seal(p))
 			})
 			sessions[id] = c
 			handled := make(chan struct{})

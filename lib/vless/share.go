@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/gofrs/uuid/v5"
 )
 
@@ -111,8 +112,8 @@ func parseShare(raw string) (shareProfile, error) {
 		switch {
 		case key == "type" || key == "security" || key == "flow" || key == "encryption":
 		case key == "headerType" && p.stream.Raw() && (v == "none" || v == "http"):
-		case key == "headerType" && p.stream.Network == "kcp" && v == "none":
-		case (key == "seed" || key == "fm") && p.stream.Network == "kcp": // Parsed together below.
+		case p.stream.Network == "kcp" && (key == "seed" || key == "fm" || key == "headerType" && v != ""):
+			// Parse the mKCP fields together below.
 		case key == "sni" && p.tlsEnabled:
 			if !validShareServerName(v) {
 				return p, errors.New("sni: enter a server name")
@@ -238,7 +239,7 @@ func parseShare(raw string) (shareProfile, error) {
 		}
 	}
 	if p.stream.Network == "kcp" {
-		p.stream.MKCPSeed, err = parseMKCPShareSeed(q)
+		err = parseMKCPShareMasks(&p.stream, q)
 		if err != nil {
 			return p, err
 		}
@@ -249,33 +250,49 @@ func parseShare(raw string) (shareProfile, error) {
 	return p, p.validate()
 }
 
-type mkcpShareMask struct {
-	Type     string `json:"type"`
-	Settings struct {
-		Header string `json:"header,omitempty"`
-		Value  string `json:"value"`
-	} `json:"settings"`
-}
-
 type mkcpShareFinalMask struct {
-	UDP []mkcpShareMask `json:"udp"`
+	UDP []streamtransport.MKCPMask `json:"udp"`
 }
 
-func parseMKCPShareSeed(q url.Values) (string, error) {
-	if !q.Has("fm") {
-		return q.Get("seed"), nil
+func parseMKCPShareMasks(p *streamtransport.Profile, q url.Values) error {
+	header, seed := q.Get("headerType"), q.Get("seed")
+	if q.Has("fm") && (q.Has("seed") || header != "" && header != "none") {
+		return errors.New("fm: specify either FinalMask or legacy mKCP fields")
 	}
-	if q.Has("seed") {
-		return "", errors.New("fm: specify either a final mask or a legacy seed")
+	var masks []streamtransport.MKCPMask
+	switch {
+	case q.Has("fm"):
+		var fm mkcpShareFinalMask
+		dec := json.NewDecoder(strings.NewReader(q.Get("fm")))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&fm); err != nil || dec.Decode(new(any)) != io.EOF || len(fm.UDP) == 0 {
+			return errors.New("fm: enter an object with a non-empty UDP mask array")
+		}
+		masks = fm.UDP
+	case header != "" && header != "none":
+		if q.Has("seed") {
+			return errors.New("fm: use an ordered mask array to combine a seed and a header")
+		}
+		mask := streamtransport.MKCPMask{Type: "mkcp-legacy"}
+		mask.Settings.Header = header
+		masks = []streamtransport.MKCPMask{mask}
+	default:
+		if !q.Has("seed") && header != "none" {
+			return errors.New("fm: specify a legacy UDP mask or use headerType or seed")
+		}
+		if q.Has("seed") && seed == "" {
+			return errors.New("seed: omit the seed for unseeded legacy mKCP")
+		}
+		p.MKCPSeed = seed
+		return nil
 	}
-	var fm mkcpShareFinalMask
-	dec := json.NewDecoder(strings.NewReader(q.Get("fm")))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&fm); err != nil || dec.Decode(new(any)) != io.EOF || len(fm.UDP) != 1 ||
-		fm.UDP[0].Type != "mkcp-legacy" || fm.UDP[0].Settings.Header != "" || fm.UDP[0].Settings.Value == "" {
-		return "", errors.New("fm: mKCP requires one seeded mkcp-legacy UDP mask")
+	if len(masks) == 1 && masks[0].Type == "mkcp-legacy" && masks[0].Settings.Header == "" {
+		p.MKCPSeed = masks[0].Settings.Value
+	} else {
+		encoded, _ := json.Marshal(masks)
+		p.MKCPMasks = string(encoded)
 	}
-	return fm.UDP[0].Settings.Value, nil
+	return nil
 }
 
 func isWSEarlyDataParam(key string) bool {
@@ -340,7 +357,19 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	q.Del("type")
 	q.Del("flow")
 	if c.stream.Network == "kcp" {
-		q.Set("fm", "mkcp-legacy UDP mask with seed")
+		masks, _ := c.stream.MKCPMaskList()
+		var formats []string
+		for _, mask := range masks {
+			format := mask.Settings.Header
+			if format == "" {
+				format = "unseeded"
+				if mask.Settings.Value != "" {
+					format = "with seed"
+				}
+			}
+			formats = append(formats, format)
+		}
+		q.Set("fm", "mkcp-legacy UDP mask "+strings.Join(formats, ", "))
 	}
 	for _, field := range slices.Sorted(maps.Keys(q)) {
 		summary += fmt.Sprintf("\n%s: %s", field, q.Get(field))
@@ -434,9 +463,8 @@ func (c config) shareQuery() url.Values {
 			set("path", c.stream.Path)
 		}
 	case "kcp":
-		mask := mkcpShareMask{Type: "mkcp-legacy"}
-		mask.Settings.Value = c.stream.MKCPSeed
-		fm, _ := json.Marshal(mkcpShareFinalMask{UDP: []mkcpShareMask{mask}})
+		masks, _ := c.stream.MKCPMaskList()
+		fm, _ := json.Marshal(mkcpShareFinalMask{UDP: masks})
 		q.Set("fm", string(fm))
 	case "grpc":
 		set("authority", c.stream.Host)

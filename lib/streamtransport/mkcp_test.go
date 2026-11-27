@@ -31,6 +31,20 @@ func TestMKCPRejectsInvalidSeedBeforeOpeningRoute(t *testing.T) {
 }
 
 func TestMKCPGraphPacketLifetime(t *testing.T) {
+	t.Run("seed", func(t *testing.T) {
+		testMKCPGraphPacketLifetime(t, Profile{MKCPSeed: "seed"}, Profile{MKCPSeed: "different"})
+	})
+	t.Run("mask stack", func(t *testing.T) {
+		const seed = `{"type":"mkcp-legacy","settings":{"value":"seed"}}`
+		const dtls = `{"type":"mkcp-legacy","settings":{"header":"dtls"}}`
+		testMKCPGraphPacketLifetime(t,
+			Profile{MKCPMasks: "[" + dtls + "," + seed + "]"},
+			Profile{MKCPMasks: "[" + seed + "," + dtls + "]"})
+	})
+}
+
+func testMKCPGraphPacketLifetime(t *testing.T, profile, mismatch Profile) {
+	t.Helper()
 	route := &countedPacketRoute{Network: gonnect.NewLoopbackNetwork()}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -38,7 +52,7 @@ func TestMKCPGraphPacketLifetime(t *testing.T) {
 	accepted := make(chan net.Conn, 1)
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- ServeMKCP(ctx, route, "127.0.0.1:0", "seed", 1, func(a net.Addr) { ready <- a },
+		stopped <- profile.ServeMKCP(ctx, route, "127.0.0.1:0", 1, func(a net.Addr) { ready <- a },
 			func(_ context.Context, conn net.Conn) {
 				accepted <- conn
 				_, _ = io.Copy(conn, conn)
@@ -53,9 +67,9 @@ func TestMKCPGraphPacketLifetime(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("mKCP did not bind the UDP route")
 	}
-	open := func(ctx context.Context, seed string) net.Conn {
+	open := func(ctx context.Context, profile Profile) net.Conn {
 		t.Helper()
-		c, abort, err := DialMKCP(t.Context(), ctx, route, address, seed)
+		c, abort, err := profile.DialMKCP(t.Context(), ctx, route, address)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,16 +78,16 @@ func TestMKCPGraphPacketLifetime(t *testing.T) {
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
-	bad := open(lifetime, "different")
-	if _, err := bad.Write([]byte("wrong seed")); err != nil {
+	bad := open(lifetime, mismatch)
+	if _, err := bad.Write([]byte("mismatched masks")); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-accepted:
-		t.Fatal("mKCP accepted a packet with the wrong seed")
+		t.Fatal("mKCP accepted a packet with the wrong masks")
 	case <-time.After(250 * time.Millisecond):
 	}
-	c := open(lifetime, "seed")
+	c := open(lifetime, profile)
 	_ = c.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
 	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("empty read with expired deadline: %v", err)
@@ -96,7 +110,7 @@ func TestMKCPGraphPacketLifetime(t *testing.T) {
 	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("old client carrier survived replacement: %v", err)
 	}
-	if _, _, err := DialMKCP(t.Context(), lifetime, route, address, "seed"); !errors.Is(err, net.ErrClosed) {
+	if _, _, err := profile.DialMKCP(t.Context(), lifetime, route, address); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("old client output accepted a new dial: %v", err)
 	}
 	stop()

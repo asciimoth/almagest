@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -815,13 +816,94 @@ func TestMKCPShareAndConfig(t *testing.T) {
 	for _, query := range []string{
 		"type=kcp&seed=",
 		legacy + "&security=tls",
+		"type=kcp&seed=test&headerType=",
 		"type=kcp&seed=" + url.QueryEscape(seed) + "&headerType=dtls",
 		legacy + "&fm=" + url.QueryEscape(fm),
-		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"header":"dtls","value":"seed"}}]}`),
+		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"header":"unknown","value":"seed"}}]}`),
 		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"value":"seed"}},{"type":"xdns"}]}`),
 	} {
 		if _, err := parseShare(shareBase + query); err == nil {
 			t.Errorf("accepted unsupported mKCP settings in %s", query)
 		}
+	}
+}
+
+func TestMKCPUnseededShare(t *testing.T) {
+	for _, query := range []string{
+		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{}}]}`),
+		"type=mkcp&headerType=none",
+	} {
+		p, err := parseShare(shareBase + query)
+		if err != nil || p.stream.MKCPSeed != "" || p.stream.MKCPMasks != "" {
+			t.Fatalf("unseeded mKCP link: %v", err)
+		}
+		exported, err := p.export(ShareOptions{Security: "none"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reimported, err := parseShare(exported)
+		if err != nil || !reimported.sameRuntime(p.config) {
+			t.Fatalf("unseeded mKCP link changed: %v", err)
+		}
+	}
+}
+
+func TestMKCPMaskStackShareAndConfig(t *testing.T) {
+	stack := `[{"type":"mkcp-legacy","settings":{"header":"dns","value":"carrier.test"}},{"type":"mkcp-legacy","settings":{"value":" seed + 雪 "}},{"type":"mkcp-legacy","settings":{"header":"dtls","value":"preserve this"}}]`
+	c, err := defaults(false).withValues(map[string]any{
+		"network": "kcp", "tlsEnabled": false, "address": "example.com:443", "mkcpMasks": stack,
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := shareProfile{config: c}
+	link, err := p.export(ShareOptions{Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := parseShare(link)
+	if err != nil || imported.stream.MKCPMasks != stack || !c.sameRuntime(imported.config) {
+		t.Fatalf("mask stack changed during export and import: %v", err)
+	}
+	_, preview, err := imported.preview("")
+	if err != nil || !strings.Contains(preview, "dns, with seed, dtls") || strings.Contains(preview, "seed + 雪") {
+		t.Fatal("preview must show the mask order and omit the seed")
+	}
+	stored, err := readConfig(configer.NewMemory(imported.values()), false)
+	if err != nil || stored.stream.MKCPMasks != stack || !stored.sameRuntime(c) {
+		t.Fatalf("saved mask stack changed: %v", err)
+	}
+	equivalent, err := stored.withValues(map[string]any{
+		"mkcpMasks": strings.ReplaceAll(stack, `"dtls","value":"preserve this"`, `"DTLS"`),
+	}, false)
+	if err != nil || !equivalent.sameRuntime(stored) {
+		t.Fatalf("equivalent stack would restart the carrier: %v", err)
+	}
+	masks, err := stored.stream.MKCPMaskList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(masks)
+	reversed, err := json.Marshal(masks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := stored.withValues(map[string]any{"mkcpMasks": string(reversed)}, false)
+	if err != nil || changed.sameRuntime(stored) {
+		t.Fatalf("mask order must affect the carrier: %v", err)
+	}
+
+	seeded, err := parseShare(shareBase + "type=kcp&seed=original-seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := configer.NewMemory(stored.values())
+	node := settings{config: seeded.config}
+	if err := node.OnSave(cfg); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := readConfig(cfg, false)
+	if err != nil || restored.stream.MKCPMasks != "" || !restored.sameRuntime(seeded.config) {
+		t.Fatalf("saved seed-only profile retained the mask stack: %v", err)
 	}
 }

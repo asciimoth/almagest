@@ -261,7 +261,9 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
 		{"httpMethod", &c.stream.Method},
 		{"earlyDataHeaderName", &c.stream.EarlyDataHeaderName}, {"grpcMode", &c.stream.GRPCMode},
-		{"network", &c.stream.Network}, {"mkcpSeed", &c.stream.MKCPSeed}, {"headerType", &c.stream.HeaderType}, {"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
+		{"network", &c.stream.Network}, {"headerType", &c.stream.HeaderType},
+		{"mkcpSeed", &c.stream.MKCPSeed}, {"mkcpMasks", &c.stream.MKCPMasks},
+		{"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
 		{"downloadSecurity", &c.downloadSecurity},
 		{"downloadServerName", &c.downloadServerName},
 		{"downloadCertPins", &c.downloadCertPins}, {"downloadVerifyNames", &c.downloadVerifyNames},
@@ -566,6 +568,9 @@ func (c config) values() map[string]any {
 	v["headerType"] = c.stream.HeaderType
 	if c.stream.MKCPSeed != "" {
 		v["mkcpSeed"] = c.stream.MKCPSeed
+	}
+	if c.stream.MKCPMasks != "" {
+		v["mkcpMasks"] = c.stream.MKCPMasks
 	}
 	v["host"] = c.stream.Host
 	v["path"] = c.stream.Path

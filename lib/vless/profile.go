@@ -89,7 +89,7 @@ func (c config) validateProfile() error {
 		return errors.New("V2Ray QUIC requires built-in TLS and encryption none")
 	}
 	if c.stream.Network == "kcp" && (c.tlsEnabled || c.security != "" || c.udpEnabled || c.encryption != "none" || c.decryption != "none") {
-		return errors.New("seeded mKCP requires TLS disabled, TCP destinations and encryption none")
+		return errors.New("mKCP requires TLS disabled, TCP destinations and encryption none")
 	}
 	if c.mux.Protocol == streammux.SingAuto && !c.server {
 		return errors.New("sing-auto mux requires a VLESS server")

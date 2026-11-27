@@ -288,6 +288,28 @@ replace_mkcp_route "$mkcp_server" "$mkcp_listen" listen '127.0.0.1:20350'
 printf 'replaced\n' >&"${MKCP_TEST[1]}"
 wait "$mkcp_worker_pid" || fail 'mKCP transfer or cleanup failed'
 mkcp_worker_pid=''
+log 'checking Xray legacy mKCP packet masks in both peer roles'
+while read -r port; do
+ wait_socks_listener "$port"
+done < <(jq -r '(.socks[], .reject[] | .[]), .reimportSocks' mkcp-masks.json)
+python3 mkcp_transfer.py masks
+mkcp_stack_client="$(node_id_by_name 'Client mKCP masks stack')"
+mkcp_stack_uri="$(vless_share export "$mkcp_stack_client" '' none | jq -r '.')"
+python3 - "$mkcp_stack_uri" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+query = parse_qs(urlsplit(sys.argv[1]).query)
+assert query["type"] == ["kcp"]
+stack = json.loads(query["fm"][0])["udp"]
+expected = json.loads(Path("mkcp-masks.json").read_text())["stack"]
+assert stack == expected
+PYTHON
+mkcp_import_client="$(node_id_by_name 'Client mKCP masks reimport')"
+vless_share import "$mkcp_import_client" "$mkcp_stack_uri" >/dev/null
+python3 mkcp_transfer.py reimported
 log 'checking ordered VLESS encryption keys in both peer roles'
 wait_node_label "$(node_id_by_name 'Server encryption sequence')" '127.0.0.1:20330' || fail 'encryption sequence listener unavailable'
 wait_node_label "$(node_id_by_name 'Client encryption sequence valid')" '127.0.0.1:20334' || fail 'encryption sequence client unavailable'

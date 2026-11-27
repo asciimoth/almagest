@@ -1,14 +1,9 @@
 package streamtransport
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"slices"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -23,24 +18,6 @@ const (
 	mkcpDataHeader = 18
 	mkcpPayload    = mkcpMTU - mkcpDataHeader
 )
-
-var errMKCPSeed = errors.New("mKCP requires a non-empty UTF-8 seed")
-
-func validateMKCPSeed(seed string) error {
-	if seed == "" || !utf8.ValidString(seed) {
-		return errMKCPSeed
-	}
-	return nil
-}
-
-func mkcpMask(seed string) cipher.AEAD {
-	key := sha256.Sum256([]byte(seed))
-	block, _ := aes.NewCipher(key[:16])
-	// Xray's seeded mkcp-legacy mask prefixes a random 12-byte nonce
-	// to the AES-128-GCM ciphertext and its 16-byte authentication tag.
-	mask, _ := cipher.NewGCMWithRandomNonce(block)
-	return mask
-}
 
 type mkcpSegment struct {
 	command      byte

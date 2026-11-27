@@ -1,6 +1,7 @@
-"""Exercise loss, reordering and route replacement with Xray's seeded profile."""
+"""Check Xray mKCP masks and graph route replacement."""
 
 import hashlib
+import json
 import selectors
 import socket
 import struct
@@ -8,6 +9,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
+from pathlib import Path
 
 
 def read(sock, size):
@@ -126,7 +128,7 @@ def exchange(stack, port, target, size):
 
 def rejected(stack, port, target):
     client = dial(stack, port, target)
-    client.sendall(b"wrong seed")
+    client.sendall(b"mismatched mKCP transport")
     target.settimeout(2)
     try:
         conn, _ = target.accept()
@@ -134,46 +136,83 @@ def rejected(stack, port, target):
         pass
     else:
         conn.close()
-        raise AssertionError("wrong seed reached the destination")
+        raise AssertionError(f"mismatched mKCP transport via SOCKS port {port} reached the destination")
     finally:
         target.settimeout(12)
 
 
-with ExitStack() as relays, ExitStack() as sockets:
-    target = sockets.enter_context(socket.create_server(("127.0.0.1", 20358)))
-    target.settimeout(12)
-    old_sessions = []
-    for listen, backend, socks in ((20352, 20350, 20354), (20353, 20351, 20355)):
-        upload, download = relay(relays, listen, backend)
-        try:
-            old_sessions.append(exchange(sockets, socks, target, 192 * 1024))
-            assert (
-                upload.dropped
-                and upload.reordered
-                and download.dropped
-                and download.reordered
-            )
-        except Exception as exc:
-            raise AssertionError(
-                f"impaired transfer via SOCKS port {socks} failed"
-            ) from exc
-    rejected(sockets, 20356, target)
-    rejected(sockets, 20357, target)
-    print("replace")
-    assert sys.stdin.readline().strip() == "replaced"
-    # Replacing the client route closes its downstream SOCKS stream. Replacing
-    # the server route closes the accepted target connection.
-    for stream in (old_sessions[0][1], old_sessions[1][0]):
-        try:
-            assert not stream.recv(1), "old route still carried data"
-        except ConnectionResetError:
-            pass
-    for port in (20354, 20355):
-        client, upstream = exchange(sockets, port, target, 64 * 1024)
-        # Close immediately after the last write. The carrier must deliver the
-        # queued data before it reports EOF to the client.
-        final = hashlib.shake_256(b"final reply").digest(32 * 1024)
-        upstream.sendall(final)
-        upstream.shutdown(socket.SHUT_WR)
-        assert read(client, len(final)) == final, port
-        assert client.recv(1) == b"", port
+def check_seed_route():
+    with ExitStack() as relays, ExitStack() as sockets:
+        target = sockets.enter_context(socket.create_server(("127.0.0.1", 20358)))
+        target.settimeout(12)
+        old_sessions = []
+        for listen, backend, socks in ((20352, 20350, 20354), (20353, 20351, 20355)):
+            upload, download = relay(relays, listen, backend)
+            try:
+                old_sessions.append(exchange(sockets, socks, target, 192 * 1024))
+                assert (
+                    upload.dropped
+                    and upload.reordered
+                    and download.dropped
+                    and download.reordered
+                )
+            except Exception as exc:
+                raise AssertionError(
+                    f"impaired transfer via SOCKS port {socks} failed"
+                ) from exc
+        rejected(sockets, 20356, target)
+        rejected(sockets, 20357, target)
+        print("replace")
+        assert sys.stdin.readline().strip() == "replaced"
+        # Replacing the client route closes its downstream SOCKS stream. Replacing
+        # the server route closes the accepted target connection.
+        for stream in (old_sessions[0][1], old_sessions[1][0]):
+            try:
+                assert not stream.recv(1), "old route still carried data"
+            except ConnectionResetError:
+                pass
+        for port in (20354, 20355):
+            client, upstream = exchange(sockets, port, target, 64 * 1024)
+            # Close immediately after the last write. The carrier must deliver the
+            # queued data before it reports EOF to the client.
+            final = hashlib.shake_256(b"final reply").digest(32 * 1024)
+            upstream.sendall(final)
+            upstream.shutdown(socket.SHUT_WR)
+            assert read(client, len(final)) == final, port
+            assert client.recv(1) == b"", port
+
+
+def check_masks(reimported=False):
+    profiles = json.loads(Path("mkcp-masks.json").read_text())
+    socks = profiles["socks"]
+    if reimported:
+        socks = {"reimported stack": [socks["stack"][0], profiles["reimportSocks"]]}
+    with socket.create_server(("127.0.0.1", 20358)) as target:
+        target.settimeout(12)
+        for label, ports in socks.items():
+            for port in ports:
+                with ExitStack() as sockets:
+                    try:
+                        exchange(sockets, port, target, 64 * 1024)
+                    except Exception as exc:
+                        raise AssertionError(
+                            f"mKCP {label} transfer via SOCKS port {port} failed"
+                        ) from exc
+        if reimported:
+            return
+        for ports in profiles["reject"].values():
+            for port in ports:
+                with ExitStack() as sockets:
+                    rejected(sockets, port, target)
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case []:
+            check_seed_route()
+        case ["masks"]:
+            check_masks()
+        case ["reimported"]:
+            check_masks(reimported=True)
+        case _:
+            raise SystemExit("usage: mkcp_transfer.py [masks|reimported]")

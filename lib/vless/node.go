@@ -459,11 +459,14 @@ func (n *settings) streamFields() []formular.Item {
 	mode.Help = "For cleartext or TLS HTTP/1.1, select http/1.1 in ALPN. Stream-one uses one streaming POST. Stream-up uses a streaming POST and a separate GET for replies."
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	seed := formular.TextField("mkcpSeed", "mKCP seed", c.stream.MKCPSeed, formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
-	seed.Help = "Enter the value from the peer's mkcp-legacy UDP mask. Clear the Built-in TLS and Enable UDP checkboxes."
+	seed.Help = "Set the seed for a single legacy mask. Leave both mKCP fields empty for the unseeded legacy format. Clear Built-in TLS and Enable UDP for mKCP."
+	masks := formular.MultilineTextField("mkcpMasks", "mKCP UDP masks (JSON)", c.stream.MKCPMasks,
+		formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
+	masks.Help = "Paste the UDP array from the peer's FinalMask settings. This array takes precedence over mKCP seed. Keep the peer's order. Legacy headers are dns, dtls, srtp, utp, wechat, and wireguard."
 	items := []formular.Item{
 		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic", "kcp")),
 		formular.TextField("headerType", "RAW header type", c.stream.HeaderType, formular.AllowedValues("none", "http"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "raw"))),
-		seed,
+		seed, masks,
 		host, path, service, mode,
 	}
 	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))

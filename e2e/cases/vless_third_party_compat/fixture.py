@@ -1215,10 +1215,17 @@ for suffix, seed, port in (("", mkcp_seed, 20355), (" wrong seed", "wrong-seed",
          socksHost="127.0.0.1", socksPort=port, wsHost="", wsPort=0)
 
 
-def mkcp_stream(seed):
-    return {"network": "kcp", "finalmask": {"udp": [
-        {"type": "mkcp-legacy", "settings": {"value": seed}},
-    ]}}
+def legacy_mask(header="", value=""):
+    settings = {}
+    if header:
+        settings["header"] = header
+    if value:
+        settings["value"] = value
+    return {"type": "mkcp-legacy", "settings": settings}
+
+
+def mkcp_stream(masks):
+    return {"network": "kcp", "finalmask": {"udp": masks}}
 
 
 mkcp_config = {
@@ -1226,22 +1233,82 @@ mkcp_config = {
     "inbounds": [
         {"protocol": "vless", "tag": "server", "listen": "127.0.0.1", "port": 20351,
          "settings": {"decryption": "none", "clients": [{"id": identity}]},
-         "streamSettings": mkcp_stream(mkcp_seed)},
+         "streamSettings": mkcp_stream([legacy_mask(value=mkcp_seed)])},
     ],
     "outbounds": [{"tag": "target", "protocol": "freedom", "settings": {"finalRules": [
         {"action": "allow", "network": "tcp", "ip": ["127.0.0.1"], "port": 20358},
     ]}}],
     "routing": {"rules": []},
 }
-for tag, seed, port in (("client", mkcp_seed, 20354), ("wrong", "wrong-seed", 20357)):
-    mkcp_config["inbounds"].append({"protocol": "socks", "tag": tag, "listen": "127.0.0.1", "port": port,
-                                    "settings": {"udp": True}})
+
+
+def mkcp_xray_client(tag, socks, listener, masks, *, udp=False):
+    mkcp_config["inbounds"].append(
+        {"protocol": "socks", "tag": tag, "listen": "127.0.0.1", "port": socks, "settings": {"udp": udp}},
+    )
     mkcp_config["outbounds"].append(
         {"protocol": "vless", "tag": tag,
-         "settings": {"address": "127.0.0.1", "port": 20352, "id": identity, "encryption": "none"},
-         "streamSettings": mkcp_stream(seed)},
+         "settings": {"address": "127.0.0.1", "port": listener, "id": identity, "encryption": "none"},
+         "streamSettings": mkcp_stream(masks)},
     )
     mkcp_config["routing"]["rules"].append({"type": "field", "inboundTag": [tag], "outboundTag": tag})
+
+
+def mkcp_graph_client(label, socks, listener, masks):
+    client = "Client mKCP masks " + label
+    allowed.append(client)
+    mask_fields = {"mkcpMasks": json.dumps(masks)} if masks is not None else {}
+    node(client, "VlessClient", ["out -> [Transport] Network"], address=f"127.0.0.1:{listener}",
+         network="kcp", tlsEnabled=False, uuidSecret="peer", **mask_fields)
+    node("SOCKS mKCP masks " + label, "LocalProxy", [f"proxy -> [{client}] Network"],
+         socksHost="127.0.0.1", socksPort=socks, wsHost="", wsPort=0)
+
+
+mkcp_xray_client("client", 20354, 20352, [legacy_mask(value=mkcp_seed)], udp=True)
+mkcp_xray_client("wrong", 20357, 20352, [legacy_mask(value="wrong-seed")], udp=True)
+
+mask_profiles = {"unseeded": [legacy_mask()]}
+for header in ("dns", "dtls", "srtp", "utp", "wechat", "wireguard"):
+    mask_profiles[header] = [legacy_mask(header, "carrier.test" if header == "dns" else "")]
+mask_profiles["stack"] = [legacy_mask("dns", "stack.test"), legacy_mask(value=mkcp_seed)]
+
+mask_port_base = 21100
+mask_listeners = {}
+mask_socks = {}
+for i, (label, masks) in enumerate(mask_profiles.items()):
+    base = mask_port_base + 4 * i
+    mask_listeners[label] = base
+    server = "Server mKCP masks " + label
+    allowed.append(server)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+         address=f"127.0.0.1:{base}", network="kcp", tlsEnabled=False,
+         mkcpMasks=json.dumps(masks), users=[{"id": "mkcp", "uuidSecret": "peer"}])
+    mkcp_config["inbounds"].append(
+        {"protocol": "vless", "tag": "server-" + label, "listen": "127.0.0.1", "port": base + 1,
+         "settings": {"decryption": "none", "clients": [{"id": identity}]},
+         "streamSettings": mkcp_stream(masks)},
+    )
+    mkcp_xray_client("client-" + label, base + 2, base, masks)
+    mkcp_graph_client(label, base + 3, base + 1, masks)
+    mask_socks[label] = [base + 2, base + 3]
+
+mask_reject_port = mask_port_base + 4 * len(mask_profiles)
+mask_failures = {}
+for i, (label, server, masks) in enumerate((
+    ("wrong-format", mask_listeners["unseeded"], mask_profiles["dtls"]),
+    ("reversed-stack", mask_listeners["stack"], mask_profiles["stack"][::-1]),
+)):
+    socks = mask_reject_port + 2 * i
+    mkcp_xray_client(label, socks, server, masks)
+    mkcp_graph_client(label, socks + 1, server + 1, masks)
+    mask_failures[label] = [socks, socks + 1]
+
+reimport_socks = mask_reject_port + 2 * len(mask_failures)
+mkcp_graph_client("reimport", reimport_socks, mask_listeners["stack"] + 1, None)
+Path("mkcp-masks.json").write_text(json.dumps({
+    "socks": mask_socks, "reject": mask_failures, "stack": mask_profiles["stack"],
+    "reimportSocks": reimport_socks,
+}))
 Path("xray-mkcp.json").write_text(json.dumps(mkcp_config))
 
 

@@ -64,6 +64,26 @@ tests with the race detector.
 
 The compatibility case and the selected race tests passed on 2026-11-26.
 
+The same Xray 26.11.9 fixture covers the unseeded legacy format and each legacy
+header, `dns`, `dtls`, `srtp`, `utp`, `wechat`, and `wireguard`. The DNS entry
+sets `settings.value` to `carrier.test`. The ordered stack lists a DNS header
+for `stack.test` before the `my-seed` mask. In this Xray release the first entry
+is the inner layer. Legacy header readers strip a fixed number of bytes, so
+headers of the same size can interoperate.
+[Xray 26.11.9 UDP mask implementation](https://github.com/XTLS/Xray-core/blob/v26.11.9/transport/internet/finalmask/finalmask.go#L44-L46)
+and
+[packet read and write order](https://github.com/XTLS/Xray-core/blob/v26.11.9/transport/internet/finalmask/finalmask.go#L282-L355).
+
+For each format the fixture checks a first request and reply, then 64 KiB in
+each direction with each endpoint in the Almagest role. It also checks that the
+TCP destination stays closed when DTLS meets the unseeded format or when one
+peer reverses the stack. It compares the ordered `fm.udp` settings from the
+export, imports the link into a separate Almagest client, and repeats the
+transfer. These checks passed with Xray 26.11.9 on 2026-11-27.
+
+The Go tests also check the header bytes, checksum rejection, and route shutdown
+with a DTLS header and a seed in one stack.
+
 ## REALITY listener policy and ML-DSA-65
 
 The `Signed REALITY` fixtures use Xray 26.3.27 as both server and client with
