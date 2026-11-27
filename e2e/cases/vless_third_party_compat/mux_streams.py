@@ -26,22 +26,22 @@ def carriers(port, protocol):
     return result
 
 
-def exchange_streams(socks_port, carrier_port=None, protocol="tcp", *, shared_inbound=False):
+def exchange_streams(socks_port, carrier_port=None, protocol="tcp", *, shared_inbound=False, second_socks_port=None):
     previous_carriers = carriers(carrier_port, protocol) if shared_inbound else set()
     with ExitStack() as stack:
         streams = []
-        for index in range(2):
+        for index, port in enumerate((socks_port, second_socks_port or socks_port)):
             listener = stack.enter_context(socket.socket())
             listener.settimeout(5)
             listener.bind(("127.0.0.1", 0))
             listener.listen()
-            client = stack.enter_context(socket.create_connection(("127.0.0.1", socks_port), timeout=5))
+            client = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
             client.sendall(b"\x05\x01\x00")
             assert read(client, 2) == b"\x05\x00"
             client.sendall(b"\x05\x01\x00\x01" + socket.inet_aton("127.0.0.1") +
                            struct.pack("!H", listener.getsockname()[1]))
             version, status, _, family = read(client, 4)
-            assert (version, status) == (5, 0), f"SOCKS port {socks_port} returned version {version}, status {status}"
+            assert (version, status) == (5, 0), f"SOCKS port {port} returned version {version}, status {status}"
             size = read(client, 1)[0] if family == 3 else {1: 4, 4: 16}[family]
             read(client, size + 2)
             data = f"stream {index}".encode()

@@ -412,7 +412,7 @@ func (n *settings) block() formular.Block {
 			fingerprints = append(fingerprints, name)
 		}
 		fingerprint := formular.TextField("fingerprint", "REALITY client fingerprint", c.fingerprint, formular.AllowedValues(fingerprints...))
-		fingerprint.Help = "Almagest sends REALITY client version 1.8.3 with these fingerprints. The peer's version bounds must include 1.8.3."
+		fingerprint.Help = "Almagest sends REALITY client version 1.8.4 with these fingerprints. The peer's version bounds must include 1.8.4."
 		items = append(items, formular.TextField("publicKey", "REALITY public key", c.publicKey), fingerprint)
 	}
 	for i := realityStart; i < len(items); i++ {
@@ -479,6 +479,9 @@ func (n *settings) streamFields() []formular.Item {
 	rawHeaders := formular.MultilineTextField("rawHttpResponseHeaders", "RAW HTTP response headers", c.stream.RawHTTPResponseHeaders, rawOnly)
 	rawHeaders.Help = "Enter one name and value per line. The listener sends these headers and the client checks them."
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
+	if c.server {
+		service.Help = "With a plain service name, the listener accepts Tun and TunMulti. For custom methods, enter a path such as /service/One|Many with two distinct names."
+	}
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
 	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
 	mode.Help = "Cleartext links without ALPN import as HTTP/1.1. Set ALPN to select the version for a local profile. Stream-one uses one streaming POST. Stream-up uses a streaming POST and a separate GET for replies."
@@ -503,10 +506,14 @@ func (n *settings) streamFields() []formular.Item {
 		host, path, rawPaths, rawMethod, rawRequestHeaders, rawStatus, rawHeaders, service, mode,
 	}
 	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))
+	grpcMode := formular.TextField("grpcMode", "gRPC mode", c.stream.GRPCMode, formular.AllowedValues("", "gun", "multi"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc")))
+	if c.server {
+		grpcMode.Help = "Select the mode for exported share links and for a listener with one custom method. A listener with two distinct methods selects the mode from the request path."
+	}
 	items = append(items,
 		formular.IntField("maxEarlyData", "Maximum WebSocket early bytes", c.stream.MaxEarlyData, wsOnly),
 		formular.TextField("earlyDataHeaderName", "Early data header name", c.stream.EarlyDataHeaderName, wsOnly),
-		formular.TextField("grpcMode", "gRPC mode", c.stream.GRPCMode, formular.AllowedValues("", "gun", "multi"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))),
+		grpcMode,
 		formular.TextField("httpMethod", "HTTP method", c.stream.Method, formular.ReadonlyWhen(formular.FieldNotEquals("network", "http"))))
 	if !c.server {
 		inactive := formular.AllStateConditions(formular.FieldNotEquals("network", "ws"), formular.FieldNotEquals("network", "http"), formular.FieldNotEquals("network", "httpupgrade"))

@@ -34,12 +34,12 @@ func TestRealityClientVersionCipherPreference(t *testing.T) {
 				t.Fatal(err)
 			}
 			suites := conn.HandshakeState.Hello.CipherSuites
-			// 1.8.3 skips GREASE and chooses the cipher family from the first known suite.
+			// Xray 1.8.4 skips GREASE and uses the cipher family of the first known suite.
 			i := slices.IndexFunc(suites, func(id uint16) bool {
 				return id&0x0f0f != 0x0a0a || byte(id>>8) != byte(id)
 			})
 			if i < 0 || suites[i] != utls.TLS_AES_128_GCM_SHA256 {
-				t.Fatalf("REALITY 1.8.3 fingerprint must prefer AES-GCM, got suites %x", suites)
+				t.Fatalf("REALITY fingerprint must prefer AES-GCM, got suites %x", suites)
 			}
 		})
 	}

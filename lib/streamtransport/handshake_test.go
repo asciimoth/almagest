@@ -484,6 +484,76 @@ func TestGRPCRouteEscaping(t *testing.T) {
 	}
 }
 
+func TestGRPCListenerRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		name, service, mode, gun, multi, unknown string
+	}{
+		{"empty service", "", "multi", "//Tun", "//TunMulti", "//Unknown"},
+		{"escaped methods", "/graph/雪/One?|Many %", "gun", "/graph/%E9%9B%AA/One%3F", "/graph/%E9%9B%AA/Many%20%25", "/graph/%E9%9B%AA/Unknown"},
+		{"single method", "/graph/Single", "multi", "", "/graph/Single", "/graph/Tun"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Profile{Network: "grpc", Host: "route.test", ServiceName: tc.service, GRPCMode: tc.mode}
+			endpoint, err := p.endpoint()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := bytes.Repeat([]byte("grpc"), 4096)
+			handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(_ context.Context, conn net.Conn) {
+				if _, err := io.Copy(conn, conn); err != nil {
+					t.Error(err)
+				}
+			})
+			for _, route := range []struct {
+				path  string
+				multi bool
+				code  int
+			}{{tc.gun, false, http.StatusOK}, {tc.multi, true, http.StatusOK}, {tc.unknown, false, http.StatusNotFound}} {
+				if route.path == "" {
+					continue
+				}
+				var wire bytes.Buffer
+				if _, err := (hunkWriter{&wire, route.multi}).Write(body); err != nil {
+					t.Fatal(err)
+				}
+				want := bytes.Clone(wire.Bytes())
+				r := httptest.NewRequest(http.MethodPost, "http://route.test"+route.path, &wire)
+				r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+				r.Header.Set("Content-Type", "application/grpc")
+				ctx := context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{})
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r.WithContext(ctx))
+				if w.Code != route.code {
+					t.Errorf("%s: status %d, want %d", route.path, w.Code, route.code)
+				} else if w.Code == http.StatusOK && !bytes.Equal(w.Body.Bytes(), want) {
+					t.Errorf("%s: unexpected framing or payload in %d-byte response", route.path, w.Body.Len())
+				}
+			}
+		})
+	}
+}
+
+func TestGRPCListenerActiveProfile(t *testing.T) {
+	p := Profile{Network: "grpc", Host: "route.test", ServiceName: "/graph/One|Many"}
+	next := p
+	next.GRPCMode = "multi"
+	if p.ActiveListener() != next.ActiveListener() || p.Active() == next.Active() {
+		t.Fatal("mode must select the client route only")
+	}
+	next.ServiceName = "/graph/One|Batch"
+	if p.ActiveListener() == next.ActiveListener() {
+		t.Fatal("listener profile ignored the second route")
+	}
+	p.ServiceName, next.ServiceName = "/graph/Single", "/graph/Single"
+	if p.ActiveListener() == next.ActiveListener() {
+		t.Fatal("listener profile ignored framing for a single method")
+	}
+	p.ServiceName, next.ServiceName = "graph", "/graph/Tun|TunMulti"
+	if p.ActiveListener() != next.ActiveListener() {
+		t.Fatal("equivalent listener routes have different profiles")
+	}
+}
+
 func TestHTTPVersionMismatch(t *testing.T) {
 	for _, http2 := range []bool{false, true} {
 		p := Profile{Network: "http", Host: "route.test", Path: "/rpc", HTTP2: http2}

@@ -120,7 +120,7 @@ the test removes the old ID from the running listener and opens new connections
 with both IDs.
 
 Both listeners set equal minimum and maximum versions and a 60000 ms clock
-limit. The expected handshake versions are `1.8.3` for Almagest and `26.3.27`
+limit. The expected handshake versions are `1.8.4` for Almagest and `26.3.27`
 for Xray. `TestRealityHandshakeBoundaries` sets the handshake and server clocks
 to check inclusive boundaries and rejection one millisecond outside.
 `TestRealityKeyRotationAndProxyReplacement` checks seed revocation and recovery.
@@ -482,6 +482,17 @@ sing-box WebSocket path with early bytes. Go tests also send initial raw bytes
 with the upgrade request and verify escaped XHTTP paths on both split routes.
 The compatibility case passed on 2026-11-25.
 
+## Dual-mode gRPC listeners
+
+Two cleartext Almagest listeners accept both modes from Xray 26.11.9. The
+`graph` service on port 20112 accepts `Tun` and `TunMulti`. The custom
+`/graph/rpc/Pipe|Batch` service on port 20116 accepts `Pipe` with gun framing
+and `Batch` with multi framing. For each listener, the fixture keeps both
+clients connected at the same time, checks distinct 64 KiB replies, closes the
+multi stream, and checks another exchange on the gun stream. A third client
+requests `Unknown` on the same service and must fail. An existing listener with
+a single custom method continues to use its configured mode.
+
 ## gRPC over REALITY
 
 The `reality-grpc` fixtures use the
@@ -498,24 +509,30 @@ then exports and reimports it and repeats the request. Both roles reject a wrong
 REALITY key and a wrong RPC route. Almagest uses Chrome 133 with the hybrid
 X25519/ML-KEM key share. `reality-grpc-key-share` checks that Chrome 120 fails
 with the same key and version range. The `reality-grpc` Xray listener sets both
-version bounds to `1.8.3`. The `reality-grpc-version` Xray listener sets its
-minimum to `1.8.4`. Almagest advertises `1.8.3` and connects to the first
-listener with the matching key. The Xray client connects to the second listener,
-which rejects Almagest.
+version bounds to `1.8.4`. Almagest advertises `1.8.4` and transfers data
+through that listener. The `reality-grpc-version` Xray listener sets its minimum
+to `1.8.5`. It accepts the pinned Xray client and rejects Almagest. An existing
+peer with a maximum of `1.8.3` must raise that limit to accept Almagest.
 
-Xray 1.8.3 uses the ClientHello cipher order to select AES-GCM or
-ChaCha20-Poly1305 and sets the reserved session ID byte to zero. Almagest
-already sets that byte to zero. Its six supported fingerprints put AES-GCM
-first, which `TestRealityClientVersionCipherPreference` checks.
-[Xray 1.8.3 client handshake](https://github.com/XTLS/Xray-core/blob/v1.8.3/transport/internet/reality/reality.go#L118-L159).
+Xray 1.8.4 derives the authentication key from the X25519 share and uses a
+context-bound TLS handshake. The ClientHello session ID retains the zero
+reserved byte, timestamp, and short ID. Xray 1.8.4 uses the ClientHello cipher
+order to select the cipher for this field. All six Almagest fingerprints select
+AES-GCM, which Xray 26.11.9 uses and `TestRealityClientVersionCipherPreference`
+checks on the Almagest side.
+[Xray 1.8.4 client handshake](https://github.com/XTLS/Xray-core/blob/v1.8.4/transport/internet/reality/reality.go).
+[Xray 26.11.9 client handshake](https://github.com/XTLS/Xray-core/blob/v26.11.9/transport/internet/reality/reality.go).
 
-A local handshake check used the Xray 1.8.3 release with both version bounds set
-to `1.8.3`. All six fingerprints authenticated when the TLS 1.3 target used
-X25519 only. Chrome 133 failed with the same target's default curve list.
+Before the version change, a local handshake check used the Xray 1.8.3 release
+with both version bounds set to `1.8.3`. All six fingerprints authenticated when
+the TLS 1.3 target used X25519 only. Chrome 133 failed with the same target's
+default curve list.
 [Xray 1.8.3 release](https://github.com/XTLS/Xray-core/releases/tag/v1.8.3).
 
-The compatibility case and the VLESS and stream transport race tests passed on
-2026-11-27. The case repeated the signed and unsigned REALITY fixtures.
+The dual-mode gRPC fixtures and the REALITY version checks passed on 2026-11-27.
+The VLESS and stream transport packages passed with the Go race detector.
+`TestRealityAuthentication` also checks a transfer with each supported
+fingerprint against an Almagest listener that requires exactly `1.8.4`.
 
 ## XHTTP over HTTP/1.1
 

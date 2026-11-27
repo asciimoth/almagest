@@ -82,7 +82,7 @@ func (c config) sameRuntimeExceptUsers(next config) bool {
 	if c.effectiveDownloadAddress() != "" && !c.sameDownloadSecurity(next) {
 		return false
 	}
-	if c.runtimeStream().Active() != next.runtimeStream().Active() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
+	if c.activeStream() != next.activeStream() || c.encryption != next.encryption || c.decryption != next.decryption || (c.decryption != "none" && c.decryptionSecret != next.decryptionSecret) {
 		return false
 	}
 	if c.address != next.address || c.uuidSecret != next.uuidSecret || c.runtimeFlow() != next.runtimeFlow() {
@@ -218,6 +218,14 @@ func (c config) runtimeFlow() string {
 		return visionFlow
 	}
 	return c.flow
+}
+
+func (c config) activeStream() streamtransport.Profile {
+	stream := c.runtimeStream()
+	if c.server {
+		return stream.ActiveListener()
+	}
+	return stream.Active()
 }
 
 func (c config) userSelectors() map[[4]string]int {

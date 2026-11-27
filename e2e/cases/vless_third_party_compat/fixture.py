@@ -367,7 +367,7 @@ node(signed_name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Pr
 signed_inbound = stream(True, "reality")
 signed_inbound["realitySettings"].update(dest="127.0.0.1:18096", serverNames=["vless.test", "other.test"],
                                         shortIds=[short_id, "ab"], mldsa65Seed=peer_signing_seed,
-                                        minClientVer="1.8.3", maxClientVer="1.8.3", maxTimeDiff=60000)
+                                        minClientVer="1.8.4", maxClientVer="1.8.4", maxTimeDiff=60000)
 inbounds.append({"tag": signed_name, "listen": "127.0.0.1", "port": 19201, "protocol": "vless",
                  "settings": {"decryption": "none", "clients": [{"id": identity},
                               {"id": signed_vision_id, "flow": "xtls-rprx-vision"}]}, "streamSettings": signed_inbound})
@@ -971,6 +971,20 @@ for label, service, base in (("empty", "", 20020), ("escaped", "graph/雪", 2003
                                        sni="routing.test", pcs=pin, vcn="missing.test,vless.test",
                                        authority="route.test", serviceName=service)
 
+for base, service, unknown in (
+    (20112, "graph", "/graph/Unknown"),
+    (20116, "/graph/rpc/Pipe|Batch", "/graph/rpc/Unknown"),
+):
+    name = f"Server dual-mode gRPC {service}"
+    allowed.append(name)
+    node(name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+         address=f"127.0.0.1:{base}", tlsEnabled=False, network="grpc", serviceName=service, host="route.test",
+         users=[{"id": "peer", "uuidSecret": "peer"}])
+    for offset, method, multi in ((1, service, False), (2, service, True), (3, unknown, False)):
+        routing_client(f"dual-mode gRPC {base + offset}", base + offset, base, {
+            "network": "grpc", "grpcSettings": {"authority": "route.test", "serviceName": method, "multiMode": multi},
+        })
+
 # Use the published gRPC/REALITY profile with local targets and generated keys.
 # The example leaves both the authority and service name unset.
 grpc_reality_server = "Server reality-grpc"
@@ -979,7 +993,7 @@ node(grpc_reality_server, "VlessServer", ["listen -> [Transport] Network", "prox
      serverNames="vless.test\nother.test", shortId=short_id, privateKeySecret="reality-key",
      realityTarget="handshake.graph.test:18095", users=[{"id": "peer", "uuidSecret": "peer"}])
 allowed.append(grpc_reality_server)
-for port, minimum in ((20101, "1.8.3"), (20105, "1.8.4")):
+for port, minimum in ((20101, "1.8.4"), (20105, "1.8.5")):
     versions = {"minClientVer": minimum}
     if port == 20101:
         versions["maxClientVer"] = minimum

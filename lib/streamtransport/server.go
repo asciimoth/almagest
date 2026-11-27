@@ -69,6 +69,14 @@ func (p Profile) tcpProtocols(tlsEnabled bool) *http.Protocols {
 
 func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, handle func(context.Context, net.Conn)) http.Handler {
 	path := endpoint.EscapedPath()
+	var alternatePath string
+	if p.Network == "grpc" {
+		gun, multi, _ := p.grpcPaths() // The endpoint has already validated both methods.
+		alternatePath = multi
+		if p.GRPCMode == "multi" {
+			alternatePath = gun
+		}
+	}
 	var split http.Handler
 	if p.Network == "xhttp" {
 		split = p.splitHandler(ctx, handle)
@@ -97,9 +105,13 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			p.serveWebSocket(ctx, w, r, path, handle)
 			return
 		}
-		if r.URL.EscapedPath() != path {
-			http.NotFound(w, r)
-			return
+		grpcMulti := p.GRPCMode == "multi"
+		if requestPath := r.URL.EscapedPath(); requestPath != path {
+			if p.Network != "grpc" || requestPath != alternatePath {
+				http.NotFound(w, r)
+				return
+			}
+			grpcMulti = !grpcMulti
 		}
 		if p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 {
 			p.serveHTTP1(ctx, w, r, handle)
@@ -125,8 +137,8 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		}
 		stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl, local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
 		if p.Network == "grpc" {
-			stream.reader = &hunkReader{source: r.Body, multi: p.GRPCMode == "multi"}
-			stream.writer = hunkWriter{w, p.GRPCMode == "multi"}
+			stream.reader = &hunkReader{source: r.Body, multi: grpcMulti}
+			stream.writer = hunkWriter{w, grpcMulti}
 		}
 		stream.serve(r.Context(), handle)
 		if p.Network == "grpc" {

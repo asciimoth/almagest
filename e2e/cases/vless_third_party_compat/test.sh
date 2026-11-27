@@ -495,9 +495,17 @@ for entry in 'upgrade 20012' 'empty 20022' 'escaped 20032' 'reality 20042' 'visi
    reverse_get "$((port+1))" http://127.0.0.1:18090/ 'Almagest target' || fail "Xray gRPC client with $profile service"
  fi
 done
+for entry in '20112 graph' '20116 /graph/rpc/Pipe|Batch'; do
+ read -r base service <<< "$entry"
+ for offset in 1 2 3; do wait_socks_listener "$((base+offset))"; done
+ wait_node_label "$(node_id_by_name "Server dual-mode gRPC $service")" "127.0.0.1:$base"
+ python3 -c 'import sys; from mux_streams import exchange_streams; exchange_streams(int(sys.argv[1]), second_socks_port=int(sys.argv[2]))' \
+   "$((base+1))" "$((base+2))"
+ expect_rejection "$((base+3))" http://127.0.0.1:18091/
+done
 wait_node_label "$(node_id_by_name 'Server reality-grpc')" 127.0.0.1:20100 || fail 'gRPC REALITY listener unavailable'
 wait_socks_listener 20111
-retry "$ALMAGEST_E2E_TIMEOUT" 'Xray client with REALITY minimum version 1.8.4' reverse_get 20111 http://127.0.0.1:18091/ 'Xray target'
+retry "$ALMAGEST_E2E_TIMEOUT" 'Xray client with REALITY minimum version 1.8.5' reverse_get 20111 http://127.0.0.1:18091/ 'Xray target'
 for entry in 'reality-grpc 20102' 'reality-grpc-key 20107' 'reality-grpc-route 20108' 'reality-grpc-version 20109' 'reality-grpc-key-share 20110'; do
  read -r profile port <<< "$entry"
  id="$(node_id_by_name "Import $profile")"
@@ -510,7 +518,7 @@ for entry in 'reality-grpc 20102' 'reality-grpc-key 20107' 'reality-grpc-route 2
  vless_share import "$id" "$link" >/dev/null
  wait_socks_listener "$port"
  if [[ $profile == reality-grpc ]]; then
-   retry "$ALMAGEST_E2E_TIMEOUT" 'Xray gRPC REALITY server with exact version 1.8.3' reverse_get "$port" http://127.0.0.1:18091/ 'Xray target'
+   retry "$ALMAGEST_E2E_TIMEOUT" 'Xray gRPC REALITY server with exact version 1.8.4' reverse_get "$port" http://127.0.0.1:18091/ 'Xray target'
    export_link="$(vless_share export "$id" | jq -r '.')"
    [[ $export_link == *'fp=hellochrome_133&'* && $export_link == *'authority=127.0.0.1%3A20101&'* ]] || fail 'gRPC REALITY fingerprint and authority round trip'
    vless_share import "$id" "$export_link" >/dev/null

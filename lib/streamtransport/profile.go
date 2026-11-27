@@ -214,33 +214,39 @@ func (p Profile) endpoint() (*url.URL, error) {
 }
 
 func (p Profile) grpcPath() (string, error) {
-	if !utf8.ValidString(p.ServiceName) || strings.ContainsFunc(p.ServiceName, unicode.IsControl) {
-		return "", errors.New("invalid gRPC service name or method")
-	}
-	method := "Tun"
+	gun, multi, err := p.grpcPaths()
 	if p.GRPCMode == "multi" {
-		method = "TunMulti"
+		return multi, err
+	}
+	return gun, err
+}
+
+func (p Profile) grpcPaths() (gunPath, multiPath string, err error) {
+	if !utf8.ValidString(p.ServiceName) || strings.ContainsFunc(p.ServiceName, unicode.IsControl) {
+		return "", "", errors.New("invalid gRPC service name or method")
 	}
 	if !strings.HasPrefix(p.ServiceName, "/") {
-		return "/" + url.PathEscape(p.ServiceName) + "/" + method, nil
+		prefix := "/" + url.PathEscape(p.ServiceName) + "/"
+		return prefix + "Tun", prefix + "TunMulti", nil
 	}
 	// Xray also accepts a custom method with an empty service name.
 	service, methods := "", p.ServiceName[1:]
 	if cut := strings.LastIndex(methods, "/"); cut >= 0 {
 		service, methods = methods[:cut], methods[cut+1:]
 	}
-	method, multi, paired := strings.Cut(methods, "|")
-	if method == "" || paired && (multi == "" || strings.Contains(multi, "|")) {
-		return "", errors.New("invalid gRPC method")
+	gunMethod, multiMethod, paired := strings.Cut(methods, "|")
+	if gunMethod == "" || paired && (multiMethod == "" || strings.Contains(multiMethod, "|")) {
+		return "", "", errors.New("invalid gRPC method")
 	}
-	if paired && p.GRPCMode == "multi" {
-		method = multi
+	if !paired {
+		multiMethod = gunMethod
 	}
 	parts := strings.Split(service, "/")
 	for i, part := range parts {
 		parts[i] = url.PathEscape(part)
 	}
-	return "/" + strings.Join(parts, "/") + "/" + url.PathEscape(method), nil
+	prefix := "/" + strings.Join(parts, "/") + "/"
+	return prefix + url.PathEscape(gunMethod), prefix + url.PathEscape(multiMethod), nil
 }
 
 func appendPath(u *url.URL, suffix string) {
@@ -255,6 +261,19 @@ func matchesQuery(route, request *url.URL) bool {
 		return true
 	}
 	return route.RawQuery == request.RawQuery && route.ForceQuery == request.ForceQuery
+}
+
+// ActiveListener returns the effective settings for comparing listeners.
+// A gRPC listener with distinct methods uses both routes regardless of GRPCMode.
+func (p Profile) ActiveListener() Profile {
+	active := p.Active()
+	if p.Network == "grpc" {
+		if gun, multi, err := p.grpcPaths(); err == nil && gun != multi {
+			active.ServiceName = gun + "|" + multi
+			active.GRPCMode = ""
+		}
+	}
+	return active
 }
 
 // Active omits settings that have no effect on the current stream.

@@ -946,6 +946,11 @@ func TestStreamProfileReplacement(t *testing.T) {
 				clientConfig["maxConcurrency"] = "4"
 				clientConfig["hMaxRequestTimes"] = "2-3"
 			}
+			if profile == "grpc" {
+				clientConfig["serviceName"] = "/graph/Many"
+				clientConfig["grpcMode"] = "multi"
+				serverConfig["serviceName"] = "/graph/One|Many"
+			}
 			attach := func(n uint64, port string) uint64 {
 				return e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", n, "right", port)
 			}
@@ -979,6 +984,9 @@ func TestStreamProfileReplacement(t *testing.T) {
 			a, b := connect(), connect()
 			if profile == "auto" {
 				applyConfig(e, client, map[string]any{"xhttpMode": "packet-up"})
+			}
+			if profile == "grpc" {
+				applyConfig(e, server, map[string]any{"grpcMode": "multi"})
 			}
 			// An application can time out while waiting for data, then
 			// extend the deadline and continue on the same connection.
@@ -1037,6 +1045,18 @@ func TestStreamProfileReplacement(t *testing.T) {
 				applyConfig(e, server, map[string]any{"headerType": "none"})
 				requireClosedConnection(t, a)
 				applyConfig(e, client, map[string]any{"headerType": "none"})
+				out = networktest.ReceivePayload(t, rc.receiver.Events)
+				connect()
+			}
+			if profile == "grpc" {
+				applyConfig(e, server, map[string]any{"serviceName": "/graph/One|Batch"})
+				requireClosedConnection(t, a)
+				e.WaitNodeLabel(server, addr)
+				if old, err := dial(); err == nil {
+					defer old.Close() //nolint:errcheck
+					requireClosedConnection(t, old)
+				}
+				applyConfig(e, client, map[string]any{"serviceName": "/graph/Batch"})
 				out = networktest.ReceivePayload(t, rc.receiver.Events)
 				connect()
 			}

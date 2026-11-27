@@ -404,9 +404,9 @@ func (p *realityProfile) verifyCertificate(cert *x509.Certificate, authKey, clie
 // Authenticate the REALITY certificate with the key derived from the actual
 // ClientHello key share. An ordinary certificate cannot authorize a UUID write.
 func (p *realityProfile) client(ctx context.Context, raw net.Conn) (net.Conn, error) {
-	// Xray 1.8.3 selects the session-ID cipher from the ClientHello.
-	// Every supported fingerprint prefers AES-GCM, which newer Xray also uses.
-	version := [3]byte{1, 8, 3}
+	// Xray 1.8.4 uses X25519 and a context-bound TLS handshake.
+	// Each supported ClientHello selects AES-GCM with its cipher suite order.
+	version := [3]byte{1, 8, 4}
 	return p.clientHello(ctx, raw, version, time.Now())
 }
 

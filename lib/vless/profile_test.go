@@ -376,7 +376,13 @@ func TestRealityAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := realityProfile{privateKey: key.Bytes(), realityPolicy: realityPolicy{names: map[string]bool{"relay.test": true}, ids: map[[8]byte]bool{{1}: true}}, serverName: "relay.test", target: "target.private:443"}
+	server := realityProfile{
+		privateKey: key.Bytes(), serverName: "relay.test", target: "target.private:443",
+		realityPolicy: realityPolicy{
+			names: map[string]bool{"relay.test": true}, ids: map[[8]byte]bool{{1}: true},
+			minVersion: []byte{1, 8, 4}, maxVersion: []byte{1, 8, 4},
+		},
+	}
 	for name, preset := range realityFingerprints {
 		for _, tc := range []struct {
 			name  string
