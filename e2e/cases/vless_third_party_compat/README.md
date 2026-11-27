@@ -84,6 +84,30 @@ transfer. These checks passed with Xray 26.11.9 on 2026-11-27.
 The Go tests also check the header bytes, checksum rejection, and route shutdown
 with a DTLS header and a seed in one stack.
 
+### Salamander and xdns
+
+`xray-mkcp-additional.json` defines separate Salamander and xdns profiles for
+Xray 26.11.9. The test runs each Xray reference pair, then puts Almagest in each
+role in turn. Each transfer checks the first request and reply and 8 KiB in each
+direction. A wrong Salamander password in either role prevents a connection to
+the TCP destination. The test checks the exported `fm.udp` settings, imports
+each link into a separate Almagest client, and repeats the transfer.
+
+The Salamander profile uses password obfuscation. The xdns profile uses TXT
+answers and one UDP resolver. Two dnsmasq listeners forward the delegated
+`xdns.carrier.test` zone to the Xray and Almagest servers, respectively. The
+clients set the nominal VLESS peer port to 1, so reaching the TCP destination
+requires completing the DNS exchange through the resolver. The fixture checks
+the resolver replies and sends an NS query through the resolver to check that
+Almagest answers for the delegated zone. Xray uses a 130-byte client MTU, a
+900-byte server MTU and a 200 ms transmission interval. Almagest chooses its
+packet sizes from the DNS limits and uses the graph network for the resolver
+socket.
+[Xray FinalMask settings](https://xtls.github.io/en/config/transports/finalmask.html).
+
+The reference pairs, Almagest substitutions and share-link round trips passed
+with Xray 26.11.9 on 2026-11-27.
+
 ## REALITY listener policy and ML-DSA-65
 
 The `Signed REALITY` fixtures use Xray 26.3.27 as both server and client with

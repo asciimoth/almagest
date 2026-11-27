@@ -276,9 +276,10 @@ func parseMKCPShareMasks(p *streamtransport.Profile, q url.Values) error {
 	switch {
 	case q.Has("fm"):
 		var fm mkcpShareFinalMask
-		dec := json.NewDecoder(strings.NewReader(q.Get("fm")))
+		value := q.Get("fm")
+		dec := json.NewDecoder(strings.NewReader(value))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&fm); err != nil || dec.Decode(new(any)) != io.EOF || len(fm.UDP) == 0 {
+		if !utf8.ValidString(value) || dec.Decode(&fm) != nil || dec.Decode(new(any)) != io.EOF || len(fm.UDP) == 0 {
 			return errors.New("fm: enter an object with a non-empty UDP mask array")
 		}
 		masks = fm.UDP
@@ -299,7 +300,8 @@ func parseMKCPShareMasks(p *streamtransport.Profile, q url.Values) error {
 		p.MKCPSeed = seed
 		return nil
 	}
-	if len(masks) == 1 && masks[0].Type == "mkcp-legacy" && masks[0].Settings.Header == "" {
+	if len(masks) == 1 && masks[0].Type == "mkcp-legacy" && masks[0].Settings.Header == "" &&
+		masks[0].Settings.Password == "" && masks[0].Settings.Domains == nil && masks[0].Settings.Resolvers == nil {
 		p.MKCPSeed = masks[0].Settings.Value
 	} else {
 		encoded, _ := json.Marshal(masks)
@@ -375,7 +377,13 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	if c.stream.Network == "kcp" {
 		masks, _ := c.stream.MKCPMaskList()
 		var formats []string
+		prefix := "mkcp-legacy UDP mask "
 		for _, mask := range masks {
+			if mask.Type != "mkcp-legacy" {
+				prefix = "UDP masks "
+				formats = append(formats, mask.Type)
+				continue
+			}
 			format := mask.Settings.Header
 			if format == "" {
 				format = "unseeded"
@@ -385,7 +393,7 @@ func (p shareProfile) preview(local string) (config, string, error) {
 			}
 			formats = append(formats, format)
 		}
-		q.Set("fm", "mkcp-legacy UDP mask "+strings.Join(formats, ", "))
+		q.Set("fm", prefix+strings.Join(formats, ", "))
 	}
 	for _, field := range slices.Sorted(maps.Keys(q)) {
 		summary += fmt.Sprintf("\n%s: %s", field, q.Get(field))

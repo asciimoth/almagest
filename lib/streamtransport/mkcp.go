@@ -40,6 +40,8 @@ type mkcpConn struct {
 	lifetime      context.Context
 	conv          uint16
 	send          func([]byte) error
+	poll          func() error
+	packetSize    int
 	readDeadline  pipe.Deadline
 	writeDeadline pipe.Deadline
 
@@ -69,7 +71,8 @@ func newMKCPConn(lifetime context.Context, local, remote net.Addr, conv uint16, 
 	now := time.Now()
 	return &mkcpConn{
 		local: local, remote: remote, lifetime: lifetime, conv: conv, send: send,
-		change: make(chan struct{}), incoming: make(map[uint32][]byte),
+		packetSize: mkcpMTU,
+		change:     make(chan struct{}), incoming: make(map[uint32][]byte),
 		outgoing: make(map[uint32]mkcpPending), sendLimit: mkcpWindow,
 		lastInput: now, started: now, readDeadline: pipe.MakeDeadline(), writeDeadline: pipe.MakeDeadline(),
 	}
@@ -141,7 +144,7 @@ func (c *mkcpConn) Write(b []byte) (int, error) {
 		}
 		change := c.change
 		if c.sendNext-c.sendBase < mkcpWindow && int32(c.sendLimit-c.sendNext) > 0 {
-			n := min(len(b), mkcpPayload)
+			n := min(len(b), c.packetSize-mkcpDataHeader)
 			c.outgoing[c.sendNext] = mkcpPending{data: append([]byte(nil), b[:n]...)}
 			c.sendNext++
 			c.mu.Unlock()
@@ -225,6 +228,9 @@ func (c *mkcpConn) run(ctx context.Context) {
 				}
 			}
 			if done {
+				return
+			}
+			if len(packets) == 0 && c.poll != nil && (ctx.Err() != nil || c.poll() != nil) {
 				return
 			}
 		}
@@ -319,6 +325,9 @@ func (p Profile) dialMKCP(ctx, lifetime context.Context, route gonnect.Network, 
 	defer cancel()
 	stopDial := context.AfterFunc(lifetime, cancel)
 	defer stopDial()
+	if masks.xdns != nil && masks.xdns.resolver != "" {
+		address = masks.xdns.resolver
+	}
 	socket, err := route.PacketDial(dial, "udp", address)
 	if err != nil {
 		return nil, nil, err
@@ -334,9 +343,19 @@ func (p Profile) dialMKCP(ctx, lifetime context.Context, route gonnect.Network, 
 		stop()
 		closeSocket()
 	}
-	c := newMKCPConn(lifetime, socket.LocalAddr(), socket.RemoteAddr(), uint16(atomic.AddUint32(&mkcpConversation, 1)), func(p []byte) error {
-		return writeMKCPPacket(socket, nil, masks.seal(p))
-	})
+	readPacket := socket.Read
+	sendPacket := func(p []byte) error { return writeMKCPPacket(socket, nil, p) }
+	var dnsClient *xdnsClient
+	if masks.xdns != nil {
+		dnsClient = newXDNSClient(socket, masks.xdns)
+		readPacket, sendPacket = dnsClient.read, dnsClient.send
+	}
+	c := newMKCPConn(lifetime, socket.LocalAddr(), socket.RemoteAddr(), uint16(atomic.AddUint32(&mkcpConversation, 1)),
+		func(p []byte) error { return sendPacket(masks.seal(p)) })
+	if dnsClient != nil {
+		c.packetSize = masks.xdns.clientMTU() - masks.overhead
+		c.poll = func() error { return dnsClient.send(nil) }
+	}
 	go func() {
 		defer stopClose()
 		// Release the socket after termination. The reader can still drain
@@ -348,7 +367,7 @@ func (p Profile) dialMKCP(ctx, lifetime context.Context, route gonnect.Network, 
 		defer cleanup()
 		packet := make([]byte, mkcpMaxDatagram)
 		for {
-			n, err := socket.Read(packet)
+			n, err := readPacket(packet)
 			if err != nil {
 				return
 			}
@@ -416,6 +435,12 @@ func (p Profile) ServeMKCP(ctx context.Context, route gonnect.Network, address s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	readPacket := socket.ReadFrom
+	sendPacket := func(peer net.Addr, p []byte) error { return writeMKCPPacket(socket, peer, p) }
+	if masks.xdns != nil {
+		server := newXDNSServer(socket, masks.xdns, limit)
+		readPacket, sendPacket = server.read, server.send
+	}
 
 	type sessionID struct {
 		peer, network string
@@ -428,7 +453,7 @@ func (p Profile) ServeMKCP(ctx context.Context, route gonnect.Network, address s
 	packet := make([]byte, mkcpMaxDatagram)
 	ready(socket.LocalAddr())
 	for {
-		n, peer, err := socket.ReadFrom(packet)
+		n, peer, err := readPacket(packet)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -457,8 +482,11 @@ func (p Profile) ServeMKCP(ctx context.Context, route gonnect.Network, address s
 				if err := session.Err(); err != nil {
 					return err
 				}
-				return writeMKCPPacket(socket, peer, masks.seal(p))
+				return sendPacket(peer, masks.seal(p))
 			})
+			if masks.xdns != nil {
+				c.packetSize = xdnsServerMTU - masks.overhead
+			}
 			sessions[id] = c
 			handled := make(chan struct{})
 			workers.Go(func() {

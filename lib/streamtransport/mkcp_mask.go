@@ -3,6 +3,7 @@ package streamtransport
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -11,24 +12,31 @@ import (
 	"hash/fnv"
 	"io"
 	"math/rand/v2"
+	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/crypto/blake2b"
 )
 
 const (
 	mkcpLegacy           = "mkcp-legacy"
 	mkcpDefaultDNSDomain = "www.baidu.com"
 	mkcpOriginalOverhead = 6
+	salamanderSaltSize   = 8
 )
 
 var errMKCPSeed = errors.New("mKCP requires a non-empty UTF-8 seed")
 
-// MKCPMask is one UDP FinalMask entry in an Xray legacy mKCP profile.
+// MKCPMask is one UDP FinalMask entry in an Xray mKCP profile.
 type MKCPMask struct {
 	Type     string `json:"type"`
 	Settings struct {
-		Header string `json:"header,omitempty"`
-		Value  string `json:"value,omitempty"`
+		Header    string            `json:"header,omitempty"`
+		Value     string            `json:"value,omitempty"`
+		Password  string            `json:"password,omitempty"`
+		Domains   []xdnsDomainGroup `json:"domains,omitempty"`
+		Resolvers []xdnsResolver    `json:"resolvers,omitempty"`
 	} `json:"settings"`
 }
 
@@ -55,15 +63,36 @@ func (p Profile) activeMKCPMasks() string {
 	}
 	for i := range masks {
 		settings := &masks[i].Settings
-		settings.Header = strings.ToLower(settings.Header)
-		switch settings.Header {
-		case "":
-		case "dns":
-			if settings.Value == "" {
-				settings.Value = mkcpDefaultDNSDomain
+		switch masks[i].Type {
+		case mkcpLegacy:
+			settings.Header = strings.ToLower(settings.Header)
+			switch settings.Header {
+			case "":
+			case "dns":
+				if settings.Value == "" {
+					settings.Value = mkcpDefaultDNSDomain
+				}
+			default:
+				settings.Value = ""
 			}
-		default:
-			settings.Value = ""
+		case "xdns":
+			profile, err := newXDNSProfile(masks[i])
+			if err != nil {
+				return p.MKCPMasks
+			}
+			// Compare the effective DNS settings. Share links use the
+			// original fields, with their grouping and spelling intact.
+			settings.Domains = make([]xdnsDomainGroup, 0, len(profile.domains))
+			for _, domain := range profile.domains {
+				settings.Domains = append(settings.Domains, xdnsDomainGroup{
+					Names: []string{domain.name}, LenLimit: domain.lenLimit,
+					LabelLimit: domain.labelLimit, EDNS0: domain.edns0,
+				})
+			}
+			if profile.resolver != "" {
+				endpoint := url.URL{Scheme: "udp", Host: profile.resolver}
+				settings.Resolvers = []xdnsResolver{{Addrs: []string{endpoint.String()}}}
+			}
 		}
 	}
 	encoded, _ := json.Marshal(masks)
@@ -71,37 +100,70 @@ func (p Profile) activeMKCPMasks() string {
 }
 
 type mkcpPacketMask struct {
-	aead   cipher.AEAD
-	header []byte
-	kind   string
-	seq    uint32
-	length uint16
+	aead     cipher.AEAD
+	header   []byte
+	kind     string
+	password string
+	seq      uint32
+	length   uint16
 }
 
 type mkcpPacketMasks []mkcpPacketMask
 
-func (p Profile) mkcpPacketMasks() (mkcpPacketMasks, error) {
+type mkcpMaskStack struct {
+	mkcpPacketMasks
+	xdns     *xdnsProfile
+	overhead int
+}
+
+func (p Profile) mkcpPacketMasks() (mkcpMaskStack, error) {
 	settings, err := p.MKCPMaskList()
 	if err != nil {
-		return nil, err
+		return mkcpMaskStack{}, err
 	}
-	var masks mkcpPacketMasks
-	size := mkcpMTU
-	for i, setting := range settings {
-		if setting.Type != mkcpLegacy {
-			return nil, fmt.Errorf("mKCP mask %d must have type %s", i+1, mkcpLegacy)
+	var stack mkcpMaskStack
+	for i, entry := range settings {
+		s := entry.Settings
+		var mask mkcpPacketMask
+		var overhead int
+		var err error
+		switch entry.Type {
+		case mkcpLegacy:
+			if s.Password != "" || s.Domains != nil || s.Resolvers != nil {
+				err = errors.New("invalid legacy mask settings")
+			} else {
+				mask, overhead, err = newMKCPPacketMask(strings.ToLower(s.Header), s.Value)
+			}
+		case "salamander":
+			switch {
+			case len(s.Password) < 4:
+				err = errors.New("salamander requires a password of at least 4 bytes")
+			case s.Header != "" || s.Value != "" || s.Domains != nil || s.Resolvers != nil:
+				err = errors.New("invalid Salamander settings")
+			}
+			mask.password, overhead = s.Password, salamanderSaltSize
+		case "xdns":
+			if i != len(settings)-1 {
+				err = errors.New("xdns must be the outermost UDP mask")
+			} else {
+				stack.xdns, err = newXDNSProfile(entry)
+			}
+		default:
+			err = errors.New("unsupported UDP mask type")
 		}
-		mask, overhead, err := newMKCPPacketMask(strings.ToLower(setting.Settings.Header), setting.Settings.Value)
 		if err != nil {
-			return nil, fmt.Errorf("mKCP mask %d: %w", i+1, err)
+			return mkcpMaskStack{}, fmt.Errorf("mKCP mask %d: %w", i+1, err)
 		}
-		size += overhead
-		if size > mkcpMaxDatagram {
-			return nil, errors.New("mKCP mask stack exceeds the UDP packet size limit")
+		if entry.Type != "xdns" {
+			stack.mkcpPacketMasks = append(stack.mkcpPacketMasks, mask)
+			stack.overhead += overhead
 		}
-		masks = append(masks, mask)
 	}
-	return masks, nil
+	if mkcpMTU+stack.overhead > mkcpMaxDatagram ||
+		stack.xdns != nil && stack.xdns.clientMTU()-stack.overhead < mkcpDataHeader+1 {
+		return mkcpMaskStack{}, errors.New("mKCP mask stack exceeds the UDP packet size limit")
+	}
+	return stack, nil
 }
 
 func newMKCPPacketMask(header, value string) (mkcpPacketMask, int, error) {
@@ -180,6 +242,12 @@ func (m mkcpPacketMasks) seal(packet []byte) []byte {
 		switch {
 		case mask.aead != nil:
 			packet = mask.aead.Seal(nil, nil, packet, nil)
+		case mask.password != "":
+			wire := make([]byte, salamanderSaltSize+len(packet))
+			_, _ = cryptorand.Read(wire[:salamanderSaltSize])
+			copy(wire[salamanderSaltSize:], packet)
+			salamanderXOR(mask.password, wire)
+			packet = wire
 		case mask.header != nil:
 			wire := make([]byte, len(mask.header)+len(packet))
 			header := wire[:len(mask.header)]
@@ -221,6 +289,12 @@ func (m mkcpPacketMasks) open(packet []byte) []byte {
 			if err != nil {
 				return nil
 			}
+		case mask.password != "":
+			if len(packet) <= salamanderSaltSize {
+				return nil
+			}
+			salamanderXOR(mask.password, packet)
+			packet = packet[salamanderSaltSize:]
 		case mask.header != nil:
 			// Legacy headers have no checksum. Xray strips their fixed length.
 			if len(packet) < len(mask.header) {
@@ -235,6 +309,13 @@ func (m mkcpPacketMasks) open(packet []byte) []byte {
 		}
 	}
 	return packet
+}
+
+func salamanderXOR(password string, packet []byte) {
+	key := blake2b.Sum256(append([]byte(password), packet[:salamanderSaltSize]...))
+	for i := range packet[salamanderSaltSize:] {
+		packet[salamanderSaltSize+i] ^= key[i%len(key)]
+	}
 }
 
 func sealMKCPOriginal(packet []byte) []byte {

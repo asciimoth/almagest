@@ -1252,7 +1252,11 @@ def legacy_mask(header="", value=""):
 
 
 def mkcp_stream(masks):
-    return {"network": "kcp", "finalmask": {"udp": masks}}
+    stream = {"network": "kcp", "finalmask": {"udp": masks}}
+    if masks[-1]["type"] == "xdns":
+        mtu = 130 if masks[-1]["settings"].get("resolvers") else 900
+        stream["kcpSettings"] = {"mtu": mtu, "tti": 200}
+    return stream
 
 
 mkcp_config = {
@@ -1337,6 +1341,59 @@ Path("mkcp-masks.json").write_text(json.dumps({
     "reimportSocks": reimport_socks,
 }))
 Path("xray-mkcp.json").write_text(json.dumps(mkcp_config))
+
+mkcp_config = {
+    "log": mkcp_config["log"],
+    "inbounds": [],
+    "outbounds": mkcp_config["outbounds"][:1],
+    "routing": {"rules": []},
+}
+additional_masks = {}
+for label, base in (("salamander", 21200), ("xdns", 21220)):
+    client_address, almagest_address = base + 1, base
+    if label == "salamander":
+        server_masks = [{"type": label, "settings": {"password": "stage 46 + 雪"}}]
+        client_masks = almagest_masks = server_masks
+    else:
+        server_masks = [{"type": label, "settings": {
+            "domains": [{"names": ["xdns.carrier.test"], "types": [16], "edns0": 1232}],
+        }}]
+        # The two resolver listeners delegate the test zone to different servers.
+        # The VLESS outbound's nominal address is unused by the DNS exchange.
+        def via(port):
+            settings = {**server_masks[0]["settings"], "resolvers": [{"addrs": [f"udp://127.0.0.1:{port}"]}]}
+            return [{"type": label, "settings": settings}]
+
+        client_masks = via(base + 8)
+        almagest_masks = via(base + 9)
+        client_address = almagest_address = 1
+
+    server = "Server mKCP masks " + label
+    allowed.append(server)
+    node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Transport] Network"],
+         address=f"127.0.0.1:{base}", network="kcp", tlsEnabled=False,
+         mkcpMasks=json.dumps(server_masks), users=[{"id": "mkcp", "uuidSecret": "peer"}])
+    mkcp_config["inbounds"].append(
+        {"protocol": "vless", "tag": "server-" + label, "listen": "127.0.0.1", "port": base + 1,
+         "settings": {"decryption": "none", "clients": [{"id": identity}]},
+         "streamSettings": mkcp_stream(server_masks)},
+    )
+    mkcp_xray_client("reference-" + label, base + 2, client_address, client_masks)
+    mkcp_xray_client("client-" + label, base + 3, almagest_address, almagest_masks)
+    mkcp_graph_client(label, base + 4, client_address, client_masks)
+    # The imported endpoint changes too, so the test can wait for the node
+    # to apply the profile before it opens a SOCKS stream.
+    mkcp_graph_client(label + " reimport", base + 5, 2, None)
+    additional_masks[label] = {
+        "reference": base + 2, "socks": [base + 3, base + 4],
+        "reimport": base + 5, "udp": client_masks,
+    }
+
+wrong_password = [{"type": "salamander", "settings": {"password": "wrong password"}}]
+mkcp_xray_client("wrong-salamander", 21206, 21200, wrong_password)
+mkcp_graph_client("wrong-salamander", 21207, 21201, wrong_password)
+Path("mkcp-additional-masks.json").write_text(json.dumps(additional_masks))
+Path("xray-mkcp-additional.json").write_text(json.dumps(mkcp_config))
 
 
 # The two portals use separate credentials for registration and service access.

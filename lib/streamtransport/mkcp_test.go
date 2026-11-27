@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -41,6 +42,57 @@ func TestMKCPGraphPacketLifetime(t *testing.T) {
 			Profile{MKCPMasks: "[" + dtls + "," + seed + "]"},
 			Profile{MKCPMasks: "[" + seed + "," + dtls + "]"})
 	})
+	t.Run("salamander", func(t *testing.T) {
+		const seed = `{"type":"mkcp-legacy","settings":{"value":"seed"}}`
+		const salamander = `{"type":"salamander","settings":{"password":"password"}}`
+		testMKCPGraphPacketLifetime(t,
+			Profile{MKCPMasks: "[" + seed + "," + salamander + "]"},
+			Profile{MKCPMasks: "[" + salamander + "," + seed + "]"})
+	})
+}
+
+func TestMKCPXDNSGraphPacketRoute(t *testing.T) {
+	const xdns = `{"type":"xdns","settings":{"domains":[{"names":["delegated.test"],"labelLimit":32}]%s}}`
+	const seed = `{"type":"mkcp-legacy","settings":{"value":"seed"}}`
+	server := Profile{MKCPMasks: "[" + seed + "," + fmt.Sprintf(xdns, "") + "]"}
+	route := &countedPacketRoute{Network: gonnect.NewLoopbackNetwork()}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ready := make(chan net.Addr, 1)
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- server.ServeMKCP(ctx, route, "127.0.0.1:0", 1, func(addr net.Addr) { ready <- addr },
+			func(_ context.Context, conn net.Conn) { _, _ = io.Copy(conn, conn) })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-stopped; !errors.Is(err, ctx.Err()) {
+			t.Errorf("xdns listener shutdown: %v", err)
+		}
+	})
+	var resolver net.Addr
+	select {
+	case resolver = <-ready:
+	case <-ctx.Done():
+		t.Fatal("xdns listener did not bind")
+	}
+	dial := fmt.Sprintf(`,"resolvers":[{"addrs":[%q]}]`, "udp://"+resolver.String())
+	client := Profile{MKCPMasks: "[" + seed + "," + fmt.Sprintf(xdns, dial) + "]"}
+	conn, abort, err := client.DialMKCP(ctx, ctx, route, "127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer abort()
+	payload := bytes.Repeat([]byte("xdns graph route"), 256)
+	if _, err := conn.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("xdns echo failed: %v", err)
+	}
+	if route.packets.Load() != 1 || conn.RemoteAddr().String() != resolver.String() {
+		t.Fatal("xdns did not dial the resolver through the graph packet route")
+	}
 }
 
 func testMKCPGraphPacketLifetime(t *testing.T, profile, mismatch Profile) {

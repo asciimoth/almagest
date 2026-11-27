@@ -206,6 +206,24 @@ def check_masks(reimported=False):
                     rejected(sockets, port, target)
 
 
+def check_additional_masks(phase):
+    profiles = json.loads(Path("mkcp-additional-masks.json").read_text())
+    with socket.create_server(("127.0.0.1", 20358)) as target:
+        target.settimeout(12)
+        for label, profile in profiles.items():
+            ports = profile["socks"] if phase == "additional" else [profile[phase]]
+            for port in ports:
+                with ExitStack() as sockets:
+                    try:
+                        exchange(sockets, port, target, 8 * 1024)
+                    except Exception as exc:
+                        raise AssertionError(f"mKCP {label} {phase} via SOCKS port {port} failed") from exc
+        if phase == "additional":
+            for port in (21206, 21207):
+                with ExitStack() as sockets:
+                    rejected(sockets, port, target)
+
+
 if __name__ == "__main__":
     match sys.argv[1:]:
         case []:
@@ -214,5 +232,7 @@ if __name__ == "__main__":
             check_masks()
         case ["reimported"]:
             check_masks(reimported=True)
+        case ["reference" | "additional" | "reimport" as phase]:
+            check_additional_masks(phase)
         case _:
-            raise SystemExit("usage: mkcp_transfer.py [masks|reimported]")
+            raise SystemExit("usage: mkcp_transfer.py [masks|reimported|reference|additional|reimport]")

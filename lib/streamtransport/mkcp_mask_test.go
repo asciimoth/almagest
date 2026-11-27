@@ -20,7 +20,7 @@ func TestMKCPMaskPacketOrder(t *testing.T) {
 	wire := stack.seal(packet)
 	// The DNS transaction ID varies. The rest of the question is fixed.
 	question := []byte("\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07carrier\x04test\x00\x00\x01\x00\x01")
-	inner, err := stack[1].aead.Open(nil, nil, wire, nil)
+	inner, err := stack.mkcpPacketMasks[1].aead.Open(nil, nil, wire, nil)
 	if err != nil || len(inner) < 2 || !bytes.HasPrefix(inner[2:], question) {
 		t.Fatal("the seeded mask must wrap the DNS header and its payload")
 	}

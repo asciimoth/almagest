@@ -2,8 +2,12 @@
 set -euo pipefail
 # shellcheck disable=SC1091
 source /e2e/lib/common.sh
+wait_socks_listener() {
+ retry "$ALMAGEST_E2E_TIMEOUT" "SOCKS listener on $1" nc -z 127.0.0.1 "$1" || fail "SOCKS listener unavailable on $1"
+}
 split_forwarders=()
 matrix_pids=()
+mkcp_peer_pids=()
 target_pid=''
 xray_pid=''
 reverse_pid=''
@@ -26,8 +30,15 @@ stop_matrix_peers() {
  for pid in "${matrix_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
  matrix_pids=()
 }
+stop_mkcp_peers() {
+ local pid
+ for pid in "${mkcp_peer_pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+ for pid in "${mkcp_peer_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+ mkcp_peer_pids=()
+}
 cleanup() {
  stop_matrix_peers
+ stop_mkcp_peers
  stop_udp_capture
  if [[ -n "$mkcp_worker_pid" ]]; then kill "$mkcp_worker_pid" 2>/dev/null || true; wait "$mkcp_worker_pid" 2>/dev/null || true; fi
  if [[ -n "$reverse_pid" ]]; then kill "$reverse_pid" 2>/dev/null || true; wait "$reverse_pid" 2>/dev/null || true; fi
@@ -136,9 +147,6 @@ python3 peer_matrix_probe.py reference
 # All TLS peers in this case use the built-in fixture CA or a local pin.
 mkdir -p fixture-ca-dir
 SSL_CERT_FILE="$PWD/system-ca.pem" SSL_CERT_DIR="$PWD/fixture-ca-dir" start_daemon
-wait_socks_listener() {
- retry "$ALMAGEST_E2E_TIMEOUT" "SOCKS listener on $1" nc -z 127.0.0.1 "$1" || fail "SOCKS listener unavailable on $1"
-}
 get_target() {
  local port=$1
  shift
@@ -878,4 +886,54 @@ retry "$ALMAGEST_E2E_TIMEOUT" 'QUIC with restored certificate name' reverse_get 
 wait_node_label "$(node_id_by_name 'Server fallback')" '127.0.0.1:14100' || fail 'fallback listener unavailable'
 wait_socks_listener 14103
 python3 fallback_probe.py
+
+log 'checking the Xray Salamander and xdns reference pairs'
+XRAY_CONE_DISABLED=false xray-routing run -config xray-mkcp-additional.json >"$E2E_RUNTIME/xray-mkcp-additional.log" 2>&1 &
+mkcp_peer_pids+=("$!")
+for port in 21228 21229; do
+ backend=$((21221 - (port - 21228)))
+ dnsmasq --keep-in-foreground --no-resolv --no-hosts --listen-address=127.0.0.1 --bind-interfaces \
+   --port="$port" --server="/xdns.carrier.test/127.0.0.1#$backend" --cache-size=0 \
+   --log-queries --log-facility=- >"$E2E_RUNTIME/xdns-resolver-$port.log" 2>&1 &
+ mkcp_peer_pids+=("$!")
+ retry "$ALMAGEST_E2E_TIMEOUT" "xdns resolver on $port" nc -z 127.0.0.1 "$port" || fail "xdns resolver unavailable on $port"
+done
+for port in 21202 21222; do
+ wait_socks_listener "$port"
+done
+python3 mkcp_transfer.py reference
+log 'checking Xray Salamander and xdns in both peer roles'
+wait_node_label "$(node_id_by_name 'Server mKCP masks xdns')" '127.0.0.1:21220'
+dig +time=2 +tries=1 +noall +comments @127.0.0.1 -p 21229 xdns.carrier.test NS |
+ grep -q 'status: NOERROR' || fail 'xdns resolver could not query the delegated zone'
+for port in 21203 21204 21205 21206 21207 21223 21224 21225; do
+ wait_socks_listener "$port"
+done
+python3 mkcp_transfer.py additional
+for mask in salamander xdns; do
+ client="$(node_id_by_name "Client mKCP masks $mask")"
+ uri="$(vless_share export "$client" '' none | jq -r '.')"
+ endpoint="$(python3 - "$mask" "$uri" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+label, uri = sys.argv[1:]
+fixture = json.loads(Path("mkcp-additional-masks.json").read_text())
+parsed = urlsplit(uri)
+assert json.loads(parse_qs(parsed.query)["fm"][0])["udp"] == fixture[label]["udp"]
+print(parsed.netloc.rsplit("@", 1)[1])
+PYTHON
+)"
+ imported="$(node_id_by_name "Client mKCP masks $mask reimport")"
+ vless_share import "$imported" "$uri" >/dev/null
+ wait_node_label "$imported" "$endpoint"
+done
+python3 mkcp_transfer.py reimport
+for port in 21228 21229; do
+ grep -aEq 'reply .*\.xdns\.carrier\.test is ' "$E2E_RUNTIME/xdns-resolver-$port.log" ||
+   fail "xdns resolver on $port did not return a reply"
+done
+stop_mkcp_peers
 log 'case passed'

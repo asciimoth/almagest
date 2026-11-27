@@ -476,7 +476,7 @@ func (n *settings) streamFields() []formular.Item {
 	seed.Help = "Set the seed for a single legacy mask. Leave both mKCP fields empty for the unseeded legacy format. Clear Built-in TLS and Enable UDP for mKCP."
 	masks := formular.MultilineTextField("mkcpMasks", "mKCP UDP masks (JSON)", c.stream.MKCPMasks,
 		formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
-	masks.Help = "Paste the UDP array from the peer's FinalMask settings. This array takes precedence over mKCP seed. Keep the peer's order. Legacy headers are dns, dtls, srtp, utp, wechat, and wireguard."
+	masks.Help = "Paste the UDP array from the peer's FinalMask settings. This array takes precedence over mKCP seed. Keep the peer's order. Legacy headers are dns, dtls, srtp, utp, wechat, and wireguard. Salamander uses a password. Put xdns last. Use TXT records and a delegated domain. The client dials one UDP resolver through the out network. The client uses Address if the mask gives no resolver."
 	quicOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "quic"))
 	quicSecurity := formular.TextField("quicSecurity", "QUIC packet security", c.stream.QUICPacket.Security,
 		formular.AllowedValues("", "none", "aes-128-gcm", "chacha20-poly1305"), quicOnly)

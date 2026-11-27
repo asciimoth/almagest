@@ -1000,6 +1000,56 @@ func TestMKCPMaskStackShareAndConfig(t *testing.T) {
 	}
 }
 
+func TestMKCPAdditionalMaskShares(t *testing.T) {
+	const salamander = `{"type":"salamander","settings":{"password":" with + 雪 "}}`
+	const xdns = `{"type":"xdns","settings":{"domains":[{"names":["delegated.test"],"lenLimit":200,"labelLimit":48,"types":[16],"edns0":1232}],"resolvers":[{"addrs":["udp://127.0.0.1:5353"]}]}}`
+	for _, stack := range []string{"[" + salamander + "]", "[" + xdns + "]", "[" + salamander + "," + xdns + "]"} {
+		p, err := parseShare("vless://example@example.com:53?security=none&type=kcp&fm=" + url.QueryEscape(`{"udp":`+stack+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, preview, err := p.preview("")
+		if err != nil || strings.Contains(preview, "with + 雪") {
+			t.Fatalf("mask preview did not conceal the password: %v", err)
+		}
+		link, err := p.export(ShareOptions{Security: "none"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := parseShare(link)
+		if err != nil || parsed.stream.MKCPMasks != stack || !p.sameRuntime(parsed.config) {
+			t.Fatalf("mask stack changed on export and import: %v", err)
+		}
+	}
+	for _, stack := range []string{
+		`[{"type":"salamander","settings":{"password":"bad"}}]`,
+		`[{"type":"salamander","settings":{"password":"valid","packetSize":"512-1200"}}]`,
+		`[{"type":"xdns","settings":{"domains":[{"names":["delegated.test"],"types":[1]}]}}]`,
+		"[" + xdns + "," + salamander + "]",
+		"[" + strings.ReplaceAll(xdns, "udp://", "https://") + "]",
+	} {
+		if _, err := parseShare("vless://example@example.com:53?security=none&type=kcp&fm=" + url.QueryEscape(`{"udp":`+stack+`}`)); err == nil {
+			t.Error("accepted an unsupported mKCP mask profile")
+		}
+	}
+}
+
+func TestMKCPXDNSEquivalentSettings(t *testing.T) {
+	const mask = `[{"type":"xdns","settings":{"domains":[{"names":["one.test","two.test"]}],"resolvers":[{"addrs":["Resolver.test"]}]}}]`
+	const equivalent = `[{"type":"xdns","settings":{"domains":[{"names":["One.TEST."],"lenLimit":255,"labelLimit":63,"types":[16]},{"names":["two.test."]}],"resolvers":[{"addrs":["udp://resolver.test:53"]}]}}]`
+	base, err := defaults(false).withValues(map[string]any{"network": "kcp", "tlsEnabled": false, "mkcpMasks": mask}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := base.withValues(map[string]any{"mkcpMasks": equivalent}, false)
+	if err != nil || !base.sameRuntime(next) {
+		t.Fatalf("equivalent xdns settings would restart the carrier: %v", err)
+	}
+	if next.values()["mkcpMasks"] != equivalent {
+		t.Fatal("the stored profile lost its original xdns settings")
+	}
+}
+
 func TestQUICPacketShareAndConfig(t *testing.T) {
 	key := " packet +%🔑 "
 	p, err := parseShare(shareBase + "type=quic&security=tls&quicSecurity=aes-128-gcm&headerType=srtp&key=" + url.QueryEscape(key))

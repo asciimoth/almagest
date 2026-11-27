@@ -97,15 +97,19 @@ func (c *mkcpConn) dataSegment(number, first, timestamp uint32, data []byte) []b
 
 func (c *mkcpConn) ackSegment() []byte {
 	// Xray accepts up to 128 selective ACKs per segment.
-	p := c.header(mkcpAck, 17+4*len(c.incoming))
+	count := min(len(c.incoming), (c.packetSize-17)/4)
+	p := c.header(mkcpAck, 17+4*count)
 	binary.BigEndian.PutUint32(p[4:], c.receiveNext+mkcpWindow)
 	binary.BigEndian.PutUint32(p[8:], c.receiveNext)
 	binary.BigEndian.PutUint32(p[12:], c.ackTimestamp)
-	p[16] = byte(len(c.incoming))
+	p[16] = byte(count)
 	n := 17
-	for number := range c.incoming {
-		binary.BigEndian.PutUint32(p[n:], number)
-		n += 4
+	for offset := uint32(0); offset < mkcpWindow && n < len(p); offset++ {
+		number := c.receiveNext + offset
+		if _, ok := c.incoming[number]; ok {
+			binary.BigEndian.PutUint32(p[n:], number)
+			n += 4
+		}
 	}
 	return p
 }
