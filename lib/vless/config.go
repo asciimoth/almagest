@@ -267,6 +267,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		{"rawHttpPaths", &c.stream.RawHTTPPaths},
 		{"earlyDataHeaderName", &c.stream.EarlyDataHeaderName}, {"grpcMode", &c.stream.GRPCMode},
 		{"network", &c.stream.Network}, {"headerType", &c.stream.HeaderType},
+		{"quicSecurity", &c.stream.QUICPacket.Security}, {"quicKey", &c.stream.QUICPacket.Key}, {"quicHeaderType", &c.stream.QUICPacket.HeaderType},
 		{"mkcpSeed", &c.stream.MKCPSeed}, {"mkcpMasks", &c.stream.MKCPMasks},
 		{"host", &c.stream.Host}, {"path", &c.stream.Path}, {"serviceName", &c.stream.ServiceName}, {"xhttpMode", &c.stream.Mode},
 		{"downloadSecurity", &c.downloadSecurity},
@@ -300,7 +301,7 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			if !ok {
 				return c, fmt.Errorf("invalid %s", field.id)
 			}
-			if field.id != "serviceName" && field.id != "mkcpSeed" {
+			if field.id != "serviceName" && field.id != "mkcpSeed" && field.id != "quicKey" {
 				value = strings.TrimSpace(value)
 			}
 			*field.ptr = value
@@ -486,6 +487,11 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 		c.fallbacks = rules
 	}
+	if raw, ok := values["quicSettings"]; ok {
+		if err := c.readQUICSettings(raw, values); err != nil {
+			return c, err
+		}
+	}
 	if err := validateExtensions(values); err != nil {
 		return c, err
 	}
@@ -508,11 +514,54 @@ func validateExtensions(values map[string]any) error {
 	if _, exists := values["xdriveSettings"]; exists {
 		return errXDriveUnsupported
 	}
-	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "httpSettings", "httpupgradeSettings", "xhttpSettings", "quicSettings", "kcpSettings", "mkcpSettings", "finalmask"} {
+	for _, key := range []string{"mldsa65Seed", "reality", "realitySettings", "privateKey", "wsSettings", "grpcSettings", "httpSettings", "httpupgradeSettings", "xhttpSettings", "kcpSettings", "mkcpSettings", "finalmask"} {
 		if _, exists := values[key]; exists {
 			return fmt.Errorf("unsupported VLESS %s for the selected TLS mode", key)
 		}
 	}
+	return nil
+}
+
+// readQUICSettings accepts the V2Fly transport object in graph profiles.
+func (c *config) readQUICSettings(raw any, values map[string]any) error {
+	fields, ok := raw.(map[string]any)
+	if !ok || c.stream.Network != "quic" {
+		return errors.New("quicSettings requires a QUIC transport object")
+	}
+	for _, name := range []string{"quicSecurity", "quicKey", "quicHeaderType"} {
+		if _, ok := values[name]; ok {
+			return errors.New("use either quicSettings or the individual QUIC packet fields")
+		}
+	}
+	var packet streamtransport.QUICPacketProfile
+	for name, raw := range fields {
+		switch name {
+		case "security", "key":
+			value, ok := raw.(string)
+			if !ok {
+				return fmt.Errorf("quicSettings.%s requires text", name)
+			}
+			if name == "security" {
+				packet.Security = strings.ToLower(value)
+			} else {
+				packet.Key = value
+			}
+		case "header":
+			header, ok := raw.(map[string]any)
+			if !ok || len(header) > 1 {
+				return errors.New("invalid quicSettings.header")
+			}
+			if len(header) == 1 {
+				packet.HeaderType, ok = header["type"].(string)
+				if !ok {
+					return errors.New("invalid quicSettings.header.type")
+				}
+			}
+		default:
+			return errors.New("unsupported quicSettings field")
+		}
+	}
+	c.stream.QUICPacket = packet
 	return nil
 }
 
@@ -620,6 +669,9 @@ func (c config) values() map[string]any {
 	v["muxProtocol"], v["muxMaxConnections"], v["muxMaxStreams"] = c.mux.Protocol, c.mux.Connections, c.mux.Streams
 	v["network"] = c.stream.Network
 	v["headerType"] = c.stream.HeaderType
+	if p := c.stream.QUICPacket; p != (streamtransport.QUICPacketProfile{}) {
+		v["quicSecurity"], v["quicKey"], v["quicHeaderType"] = p.Security, p.Key, p.HeaderType
+	}
 	if c.stream.MKCPSeed != "" {
 		v["mkcpSeed"] = c.stream.MKCPSeed
 	}

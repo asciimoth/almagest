@@ -412,6 +412,16 @@ repeats the request. It then checks rejection with an incorrect certificate
 name. The shared transport tests cover stream cancellation, carrier loss and
 redial, and rejection by an HTTP/3 endpoint.
 
+V2Fly 5.53.0 fixtures use `quicSettings` with AES-128-GCM, ChaCha20-Poly1305, or
+one of the `srtp`, `utp`, `wechat-video`, `dtls`, and `wireguard` packet
+headers. The peers use TLS with ALPN `h3` in each profile. The combined profile
+uses AES-128-GCM and `srtp`. The tests first exchange 128 KiB in each direction
+between V2Fly peers. They repeat the exchange with Almagest as the client and
+then as the server. The mismatch probes forward the first UDP packets to the
+listener and check that a wrong key or a different header of the same length
+cannot reach the target. The tests also export and reimport the combined profile
+and repeat the exchange.
+
 ## HTTP handshakes
 
 Each fixture runs Almagest as client and server and transfers concurrent TCP

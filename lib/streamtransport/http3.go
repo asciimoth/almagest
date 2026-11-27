@@ -56,7 +56,7 @@ func NewHTTP3Pool(p Profile, download bool, network gonnect.Network, address str
 		if period > 0 {
 			quicCfg.KeepAlivePeriod = time.Duration(period) * time.Second
 		}
-		carrier, err := dialQUIC(ctx, network, address, cfg, quicCfg)
+		carrier, err := dialQUIC(ctx, network, address, cfg, quicCfg, quicPacketCodec{})
 		if err != nil {
 			return nil, nil, err
 		}

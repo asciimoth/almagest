@@ -199,7 +199,7 @@ func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReal
 	}
 	if n.stream.Network == "quic" {
 		var err error
-		n.quic, err = streamtransport.NewV2RayQUICClient(n.upstream, n.address, n.tls)
+		n.quic, err = n.stream.NewV2RayQUICClient(n.upstream, n.address, n.tls)
 		return err
 	}
 	if n.stream.Network != "xhttp" {

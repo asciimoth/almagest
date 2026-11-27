@@ -170,6 +170,29 @@ vless_share() {
    "$(jq -nc --argjson node "$node" --arg uri "$uri" --arg security "$security" \
      --arg endpoint "$endpoint" --arg row "$row" '{node:$node,uri:$uri,security:$security,endpoint:$endpoint,row:$row}')"
 }
+log 'checking V2Fly QUIC packet ciphers and headers'
+for role in server client wrong-key wrong-header; do
+ v2ray run -c "v2fly-quic-$role.json" >"$E2E_RUNTIME/v2fly-quic-$role.log" 2>&1 &
+ matrix_pids+=("$!")
+done
+while read -r port; do
+ wait_socks_listener "$port"
+done < <(jq -r '.routes[] | .reference' quic-packets.json)
+python3 quic_packets.py reference
+while read -r port; do
+ wait_socks_listener "$port"
+done < <(jq -r '.routes[] | .client, .listener' quic-packets.json)
+while IFS='|' read -r name port; do
+ wait_node_label "$(node_id_by_name "Server QUIC packets $name")" "127.0.0.1:$port"
+done < <(jq -r '.routes | to_entries[] | "\(.key)|\(.value.server)"' quic-packets.json)
+for port in {20955..20959}; do wait_socks_listener "$port"; done
+python3 quic_packets.py graph
+quic_packets_client="$(node_id_by_name 'Client QUIC packets combined')"
+quic_packets_uri="$(vless_share export "$quic_packets_client" '' '' | jq -r '.')"
+[[ "$quic_packets_uri" == *'quicSecurity=aes-128-gcm'* && "$quic_packets_uri" == *'headerType=srtp'* ]] || fail 'QUIC packet settings export'
+vless_share import "$(node_id_by_name 'Client QUIC packets reimported')" "$quic_packets_uri" >/dev/null
+python3 quic_packets.py reimported
+log 'V2Fly QUIC packet compatibility checks passed'
 log 'checking Xray route values in VLESS UUIDs'
 for entry in 'UUID routes|20400' 'UUID routes Vision|20401' 'UUID exact|20402'; do
  IFS='|' read -r name port <<< "$entry"

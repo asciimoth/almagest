@@ -14,6 +14,7 @@ import (
 )
 
 type Profile struct {
+	QUICPacket                                        QUICPacketProfile
 	HTTP1, HTTP2, HTTP3                               bool
 	Headers, Method, EarlyDataHeaderName, GRPCMode    string
 	MaxEarlyData                                      int
@@ -87,7 +88,7 @@ func (p Profile) Validate() error {
 			return errors.New("select RAW header type none or http")
 		}
 	case "quic":
-		return nil
+		return p.QUICPacket.validate()
 	case "kcp":
 		_, err := p.mkcpPacketMasks()
 		return err
@@ -262,7 +263,7 @@ func (p Profile) Active() Profile {
 		return Profile{Network: "kcp", MKCPMasks: p.activeMKCPMasks()}
 	}
 	if p.Network == "quic" {
-		return Profile{Network: "quic"}
+		return Profile{Network: "quic", QUICPacket: p.QUICPacket.active()}
 	}
 	if p.RawHTTP() {
 		return p.activeRawHTTP()
@@ -274,6 +275,7 @@ func (p Profile) Active() Profile {
 	p.HeaderType = ""
 	p.RawHTTPPaths, p.RawHTTPResponseHeaders, p.RawHTTPStatus = "", "", 0
 	p.MKCPSeed, p.MKCPMasks = "", ""
+	p.QUICPacket = QUICPacketProfile{}
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
 		p.Path = u.RequestURI()

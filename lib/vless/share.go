@@ -107,7 +107,8 @@ func parseShare(raw string) (shareProfile, error) {
 			return p, fmt.Errorf("%s: repeated field", key)
 		}
 		v := vals[0]
-		if !utf8.ValidString(v) || key != "serviceName" && key != "seed" && strings.TrimSpace(v) != v {
+		keepWhitespace := key == "serviceName" || key == "seed" || key == "key" && p.stream.Network == "quic"
+		if !utf8.ValidString(v) || !keepWhitespace && strings.TrimSpace(v) != v {
 			return p, fmt.Errorf("%s: invalid text", key)
 		}
 		switch {
@@ -115,6 +116,12 @@ func parseShare(raw string) (shareProfile, error) {
 		case key == "headerType" && p.stream.Raw() && (v == "none" || v == "http"):
 		case p.stream.Network == "kcp" && (key == "seed" || key == "fm" || key == "headerType" && v != ""):
 			// Parse the mKCP fields together below.
+		case p.stream.Network == "quic" && key == "quicSecurity":
+			p.stream.QUICPacket.Security = v
+		case p.stream.Network == "quic" && key == "key":
+			p.stream.QUICPacket.Key = v
+		case p.stream.Network == "quic" && key == "headerType":
+			p.stream.QUICPacket.HeaderType = v
 		case key == "sni" && p.tlsEnabled:
 			if !validShareServerName(v) {
 				return p, errors.New("sni: enter a server name")
@@ -362,6 +369,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	summary := fmt.Sprintf("Endpoint: %s\nLabel: %s\nTransport: %s\nFlow: %s", c.address, c.shareLabel, c.stream.Network, flow)
 	q.Del("type")
 	q.Del("flow")
+	if q.Has("key") {
+		q.Set("key", "configured")
+	}
 	if c.stream.Network == "kcp" {
 		masks, _ := c.stream.MKCPMaskList()
 		var formats []string
@@ -468,6 +478,11 @@ func (c config) shareQuery() url.Values {
 			set("host", c.stream.Host)
 			set("path", c.stream.Path)
 		}
+	case "quic":
+		packet := c.stream.QUICPacket
+		set("quicSecurity", packet.Security)
+		set("key", packet.Key)
+		set("headerType", packet.HeaderType)
 	case "kcp":
 		masks, _ := c.stream.MKCPMaskList()
 		fm, _ := json.Marshal(mkcpShareFinalMask{UDP: masks})

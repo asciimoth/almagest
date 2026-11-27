@@ -38,6 +38,14 @@ func limitedQUICTransport(socket net.PacketConn, carriers chan struct{}) *quic.T
 	}
 }
 
+func (c quicPacketCodec) configure(options *quic.Config) {
+	if c.active() {
+		// Leave room for the outer header and AEAD on the UDP path.
+		options.InitialPacketSize = 1200
+		options.DisablePathMTUDiscovery = true
+	}
+}
+
 // Give QUIC time to send CONNECTION_CLOSE before interrupting a blocked graph write.
 const quicCloseGrace = time.Second
 
@@ -55,12 +63,12 @@ func (c *quicCarrier) close(code quic.ApplicationErrorCode) error {
 	return err
 }
 
-func dialQUIC(ctx context.Context, network gonnect.Network, address string, cfg *tls.Config, options *quic.Config) (*quicCarrier, error) {
+func dialQUIC(ctx context.Context, network gonnect.Network, address string, cfg *tls.Config, options *quic.Config, packet quicPacketCodec) (*quicCarrier, error) {
 	socket, err := network.PacketDial(ctx, "udp", address)
 	if err != nil {
 		return nil, err
 	}
-	transport := &quic.Transport{Conn: connectedPacket{socket}}
+	transport := &quic.Transport{Conn: packet.wrap(connectedPacket{socket})}
 	closeTransport := sync.OnceFunc(func() {
 		_ = socket.Close()
 		_ = transport.Close()
@@ -85,6 +93,7 @@ type V2RayQUICClient struct {
 	network  gonnect.Network
 	address  string
 	tls      *tls.Config
+	packet   quicPacketCodec
 	lifetime context.Context
 	cancel   context.CancelFunc
 	gate     chan struct{}
@@ -100,12 +109,20 @@ func quicTLS(cfg *tls.Config) *tls.Config {
 }
 
 func NewV2RayQUICClient(network gonnect.Network, address string, cfg *tls.Config) (*V2RayQUICClient, error) {
+	return (Profile{}).NewV2RayQUICClient(network, address, cfg)
+}
+
+func (p Profile) NewV2RayQUICClient(network gonnect.Network, address string, cfg *tls.Config) (*V2RayQUICClient, error) {
 	if network == nil || cfg == nil {
 		return nil, errors.New("V2Ray QUIC requires a graph network and TLS")
 	}
+	packet, err := p.QUICPacket.codec()
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &V2RayQUICClient{
-		network: network, address: address, tls: quicTLS(cfg),
+		network: network, address: address, tls: quicTLS(cfg), packet: packet,
 		lifetime: ctx, cancel: cancel, gate: make(chan struct{}, 1),
 	}, nil
 }
@@ -134,7 +151,8 @@ func (c *V2RayQUICClient) carrier(ctx context.Context, failed *quic.Conn) (*quic
 	defer stop()
 	// V2Ray uses only bidirectional streams opened by the client.
 	options := &quic.Config{MaxIncomingStreams: -1, MaxIncomingUniStreams: -1}
-	carrier, err := dialQUIC(dial, c.network, c.address, c.tls, options)
+	c.packet.configure(options)
+	carrier, err := dialQUIC(dial, c.network, c.address, c.tls, options, c.packet)
 	if err != nil {
 		return nil, err
 	}
@@ -217,20 +235,30 @@ func (s *quicStream) Close() error {
 
 // ServeV2RayQUIC passes each bidirectional stream directly to the protocol handler.
 func ServeV2RayQUIC(ctx context.Context, network gonnect.Network, address string, cfg *tls.Config, limit int, timeout time.Duration, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
+	return (Profile{}).ServeV2RayQUIC(ctx, network, address, cfg, limit, timeout, ready, handle)
+}
+
+func (p Profile) ServeV2RayQUIC(ctx context.Context, network gonnect.Network, address string, cfg *tls.Config, limit int, timeout time.Duration, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
 	if network == nil || cfg == nil || limit <= 0 {
 		return errors.New("V2Ray QUIC requires a graph network, TLS and a positive session limit")
+	}
+	packet, err := p.QUICPacket.codec()
+	if err != nil {
+		return err
 	}
 	socket, err := network.ListenPacket(ctx, "udp", address)
 	if err != nil {
 		return err
 	}
 	closeSocket := sync.OnceFunc(func() { _ = socket.Close() })
-	transport := limitedQUICTransport(socket, make(chan struct{}, limit))
+	transport := limitedQUICTransport(packet.wrap(socket), make(chan struct{}, limit))
 	defer func() {
 		closeSocket()
 		_ = transport.Close()
 	}()
-	listener, err := transport.Listen(quicTLS(cfg), &quic.Config{MaxIncomingStreams: int64(limit), MaxIncomingUniStreams: -1, HandshakeIdleTimeout: timeout})
+	options := &quic.Config{MaxIncomingStreams: int64(limit), MaxIncomingUniStreams: -1, HandshakeIdleTimeout: timeout}
+	packet.configure(options)
+	listener, err := transport.Listen(quicTLS(cfg), options)
 	if err != nil {
 		return err
 	}

@@ -477,10 +477,18 @@ func (n *settings) streamFields() []formular.Item {
 	masks := formular.MultilineTextField("mkcpMasks", "mKCP UDP masks (JSON)", c.stream.MKCPMasks,
 		formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
 	masks.Help = "Paste the UDP array from the peer's FinalMask settings. This array takes precedence over mKCP seed. Keep the peer's order. Legacy headers are dns, dtls, srtp, utp, wechat, and wireguard."
+	quicOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "quic"))
+	quicSecurity := formular.TextField("quicSecurity", "QUIC packet security", c.stream.QUICPacket.Security,
+		formular.AllowedValues("", "none", "aes-128-gcm", "chacha20-poly1305"), quicOnly)
+	quicSecurity.Help = "Select the peer's UDP packet cipher. Leave empty to disable packet encryption."
+	quicKey := formular.SecretTextField("quicKey", "QUIC packet key", c.stream.QUICPacket.Key, quicOnly)
+	quicKey.Help = "Enter the peer's key if QUIC packet security uses a cipher."
+	quicHeader := formular.TextField("quicHeaderType", "QUIC packet header", c.stream.QUICPacket.HeaderType,
+		formular.AllowedValues("", "none", "srtp", "utp", "wechat-video", "dtls", "wireguard"), quicOnly)
 	items := []formular.Item{
 		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic", "kcp")),
 		formular.TextField("headerType", "RAW header type", c.stream.HeaderType, formular.AllowedValues("none", "http"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "raw"))),
-		seed, masks,
+		quicSecurity, quicKey, quicHeader, seed, masks,
 		host, path, rawPaths, rawMethod, rawRequestHeaders, rawStatus, rawHeaders, service, mode,
 	}
 	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))

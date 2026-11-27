@@ -842,9 +842,9 @@ func TestV2RayQUICProfile(t *testing.T) {
 				t.Errorf("QUIC edit %v: want %q, got %v", tc.fields, tc.want, err)
 			}
 		}
-		// Legacy QUIC settings describe a different wire protocol.
-		fields := map[string]any{"network": "quic", "quicSettings": map[string]any{"security": "aes-128-gcm"}}
-		if _, err := readConfig(configer.NewMemory(fields), server); err == nil || !strings.Contains(err.Error(), "quicSettings") {
+		// Reject an unknown packet cipher in the V2Fly object.
+		fields := map[string]any{"network": "quic", "quicSettings": map[string]any{"security": "unsupported"}}
+		if _, err := readConfig(configer.NewMemory(fields), server); err == nil || !strings.Contains(err.Error(), "QUIC packet security") {
 			t.Errorf("restored unsupported QUIC settings: %v", err)
 		}
 	}

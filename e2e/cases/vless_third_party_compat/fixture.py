@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
 
 from peer_matrix import generate as generate_peer_matrix
+from quic_packets import generate as generate_quic_packets
 
 identity = str(uuid4())
 nodes = {}
@@ -1391,6 +1392,8 @@ custom_secrets.update(generate_peer_matrix(
                     "mlkem768x25519plus.native.0s." + peer_decryption)},
     (sing_client_tls, sing_server_tls),
 ))
+
+generate_quic_packets(node, allowed, identity, directory)
 
 protected = Path("protected_alm.hujson")
 config = json.loads(protected.read_text())

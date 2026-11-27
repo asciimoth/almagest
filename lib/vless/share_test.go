@@ -999,3 +999,63 @@ func TestMKCPMaskStackShareAndConfig(t *testing.T) {
 		t.Fatalf("saved seed-only profile retained the mask stack: %v", err)
 	}
 }
+
+func TestQUICPacketShareAndConfig(t *testing.T) {
+	key := " packet +%🔑 "
+	p, err := parseShare(shareBase + "type=quic&security=tls&quicSecurity=aes-128-gcm&headerType=srtp&key=" + url.QueryEscape(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := streamtransport.QUICPacketProfile{Security: "aes-128-gcm", Key: key, HeaderType: "srtp"}
+	if p.stream.QUICPacket != want || !p.tlsEnabled || p.encryption != "none" {
+		t.Fatal("QUIC packet settings changed the TLS or VLESS profile")
+	}
+	_, preview, err := p.preview("")
+	if err != nil || strings.Contains(preview, key) || !strings.Contains(preview, "key: configured") {
+		t.Fatal("QUIC packet key preview", err)
+	}
+	link, err := p.export(ShareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reimported, err := parseShare(link)
+	if err != nil || reimported.stream.QUICPacket != want || !p.sameRuntime(reimported.config) {
+		t.Fatal("QUIC packet settings changed during share round trip", err)
+	}
+	for _, server := range []bool{false, true} {
+		old, err := readConfig(configer.NewMemory(map[string]any{"network": "quic"}), server)
+		if err != nil || old.stream.QUICPacket != (streamtransport.QUICPacketProfile{}) {
+			t.Fatal("saved plain QUIC profile changed", err)
+		}
+		inactive, err := old.withValues(map[string]any{"quicSecurity": "none", "quicKey": key, "quicHeaderType": "none"}, false)
+		if err != nil || !old.sameRuntime(inactive) {
+			t.Fatal("inactive packet settings changed the plain QUIC runtime", err)
+		}
+		keyed, err := old.withValues(map[string]any{"quicSettings": map[string]any{
+			"security": strings.ToUpper(want.Security), "key": key, "header": map[string]any{"type": want.HeaderType},
+		}}, false)
+		if err != nil || keyed.stream.QUICPacket != want || old.sameRuntime(keyed) {
+			t.Fatal("QUIC packet object did not change the runtime", err)
+		}
+		saved, err := readConfig(configer.NewMemory(keyed.values()), server)
+		if err != nil || saved.stream.QUICPacket != want || !saved.sameRuntime(keyed) {
+			t.Fatal("saving QUIC packet settings changed the profile", err)
+		}
+		for _, field := range []map[string]any{{"quicKey": "another"}, {"quicHeaderType": "wireguard"}} {
+			edited, err := saved.withValues(field, false)
+			if err != nil || saved.sameRuntime(edited) {
+				t.Fatal("QUIC packet edit did not change the runtime", err)
+			}
+		}
+	}
+	for _, query := range []string{
+		"type=quic&security=tls&quicSecurity=unsupported",
+		"type=quic&security=tls&headerType=dns",
+		"type=quic&security=none&quicSecurity=aes-128-gcm",
+		"type=tcp&security=tls&key=unexpected",
+	} {
+		if _, err := parseShare(shareBase + query); err == nil {
+			t.Errorf("accepted invalid packet settings: %s", query)
+		}
+	}
+}
