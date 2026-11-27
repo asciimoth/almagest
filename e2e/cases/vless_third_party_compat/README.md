@@ -96,7 +96,7 @@ the test removes the old ID from the running listener and opens new connections
 with both IDs.
 
 Both listeners set equal minimum and maximum versions and a 60000 ms clock
-limit. The expected handshake versions are `1.8.2` for Almagest and `26.3.27`
+limit. The expected handshake versions are `1.8.3` for Almagest and `26.3.27`
 for Xray. `TestRealityHandshakeBoundaries` sets the handshake and server clocks
 to check inclusive boundaries and rejection one millisecond outside.
 `TestRealityKeyRotationAndProxyReplacement` checks seed revocation and recovery.
@@ -464,13 +464,24 @@ then exports and reimports it and repeats the request. Both roles reject a wrong
 REALITY key and a wrong RPC route. Almagest uses Chrome 133 with the hybrid
 X25519/ML-KEM key share. `reality-grpc-key-share` checks that Chrome 120 fails
 with the same key and version range. The `reality-grpc` Xray listener sets both
-version bounds to `1.8.2`. The `reality-grpc-version` Xray listener sets its
-minimum to `1.8.3`. Almagest advertises `1.8.2` and connects to the first
-listener. The Xray client connects to the second listener, which rejects
-Almagest.
+version bounds to `1.8.3`. The `reality-grpc-version` Xray listener sets its
+minimum to `1.8.4`. Almagest advertises `1.8.3` and connects to the first
+listener with the matching key. The Xray client connects to the second listener,
+which rejects Almagest.
+
+Xray 1.8.3 uses the ClientHello cipher order to select AES-GCM or
+ChaCha20-Poly1305 and sets the reserved session ID byte to zero. Almagest
+already sets that byte to zero. Its six supported fingerprints put AES-GCM
+first, which `TestRealityClientVersionCipherPreference` checks.
+[Xray 1.8.3 client handshake](https://github.com/XTLS/Xray-core/blob/v1.8.3/transport/internet/reality/reality.go#L118-L159).
+
+A local handshake check used the Xray 1.8.3 release with both version bounds set
+to `1.8.3`. All six fingerprints authenticated when the TLS 1.3 target used
+X25519 only. Chrome 133 failed with the same target's default curve list.
+[Xray 1.8.3 release](https://github.com/XTLS/Xray-core/releases/tag/v1.8.3).
 
 The compatibility case and the VLESS and stream transport race tests passed on
-2026-11-25.
+2026-11-27. The case repeated the signed and unsigned REALITY fixtures.
 
 ## XHTTP over HTTP/1.1
 
@@ -491,7 +502,11 @@ Each fixture checks the first reply with the upload still open, sends more data,
 and checks both payloads byte for byte. The probe cancels an active transfer,
 checks that the target connection closes, and opens another session. Almagest
 `packet-up` clients repeat the transfer after importing and reimporting a share
-link.
+link. The cleartext link omits ALPN and sets `scMaxEachPostBytes` to `768-1024`
+and `scMinPostsIntervalMs` to `5-15`. A relay checks HTTP/1.1, numbered POSTs,
+and POST sizes before and after reimport. The Go tests
+`TestXHTTPPacketPostIntervalRange` and `TestShareXHTTPVersionAndPostRanges`
+check interval selection, saved HTTP/2 profiles, and scalar settings.
 
 In `stream-one`, the streaming POST carries both tunnel directions. In
 `stream-up`, the client drains keepalive bytes from the POST response and reads
@@ -536,19 +551,30 @@ The isolated compatibility case and the selected Go tests passed on 2026-11-25.
 
 ## RAW TCP with an HTTP header
 
-The `raw-header` fixture uses Xray 26.11.9, empty flow, and encryption `none`.
-The Xray client sends `Host: route.test` and `/raw-header` over a cleartext
-loopback route. A relay splits the request header across writes and sends the
-last byte with the VLESS request. The Almagest server returns the HTTP target
-response through the relay.
+The RAW HTTP fixtures use Xray 26.11.9, empty flow, and encryption `none`. The
+Xray client selects between `/raw-header` and `/raw-alt` and sends `PUT`,
+`Host: route.test`, and `X-Raw-Request: xray` on a cleartext loopback route. The
+Almagest listener accepts both paths, rejects `/outside`, and sends status 202
+with `X-Raw-Response: almagest`. A relay splits the request header across writes
+and sends the last byte with the VLESS request.
+
+The `Client RAW HTTP configured status` fixture sends `PATCH /raw-peer` and
+`X-Raw-Request: almagest`. It accepts the Xray listener's 202 response with
+`X-Raw-Response: xray`. When the expected status changes to 200, the client
+rejects the response. The relay checks the VLESS bytes immediately after the
+HTTP header in each direction.
 
 The Almagest client imports a TLS link for an Xray frontend. Xray selects the
 RAW HTTP backend by `/raw-header`. The fixture transfers data, exports the link,
 rejects a different path, and transfers data again after reimport. The RAW
 regression fixtures exercise TCP without a header in both roles.
 
+Use `rawHttpMethod`, `rawHttpPaths`, `rawHttpRequestHeaders`,
+`rawHttpResponseHeaders`, and `rawHttpStatus` for custom node settings. A RAW
+HTTP share link carries one host and path.
+
 The isolated compatibility case and the VLESS and stream transport race tests
-passed on 2026-11-26.
+passed on 2026-11-27.
 
 ## Additional peer combinations
 

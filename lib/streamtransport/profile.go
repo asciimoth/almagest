@@ -25,6 +25,9 @@ type Profile struct {
 	Network, Host, Path, ServiceName, Mode            string
 	DownloadHost, DownloadPath                        string
 	MaxPostBytes, MinPostIntervalMS, MaxBufferedPosts int
+	PostBytesRange, PostIntervalMSRange               LimitRange
+	RawHTTPPaths, RawHTTPResponseHeaders              string
+	RawHTTPStatus                                     int
 }
 
 func (p Profile) Raw() bool     { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
@@ -78,7 +81,7 @@ func (p Profile) Validate() error {
 		case "", "none":
 			return nil
 		case "http":
-			_, err := p.rawHTTPHeader()
+			_, err := p.rawHTTPSettings()
 			return err
 		default:
 			return errors.New("select RAW header type none or http")
@@ -153,10 +156,12 @@ func (p Profile) Validate() error {
 		if p.MaxBufferedPosts < 0 || p.MaxBufferedPosts > 256 {
 			return errors.New("maximum buffered POST count must be between 1 and 256, or zero for the default")
 		}
-		if p.MinPostIntervalMS < 0 || p.MinPostIntervalMS > 60000 {
+		interval := p.postIntervals()
+		if interval.Min < 0 || interval.Min > interval.Max || interval.Max > 60000 {
 			return errors.New("POST interval must be between 0 and 60000 milliseconds")
 		}
-		if p.MaxPostBytes < 0 || p.MaxPostBytes > 1000000 {
+		size := p.postSizes()
+		if size.Min < 1 || size.Min > size.Max || size.Max > 1000000 {
 			return errors.New("maximum POST size must be between 1 and 1000000 bytes, or zero for the default")
 		}
 	}
@@ -260,17 +265,14 @@ func (p Profile) Active() Profile {
 		return Profile{Network: "quic"}
 	}
 	if p.RawHTTP() {
-		active := Profile{Network: "raw", HeaderType: "http", Host: p.Host, Path: p.Path}
-		if u, err := p.endpoint(); err == nil {
-			active.Host, active.Path = strings.ToLower(u.Host), u.RequestURI()
-		}
-		return active
+		return p.activeRawHTTP()
 	}
 	if !p.HTTP() {
 		return Profile{}
 	}
 	down := p.downloadProfile()
 	p.HeaderType = ""
+	p.RawHTTPPaths, p.RawHTTPResponseHeaders, p.RawHTTPStatus = "", "", 0
 	p.MKCPSeed, p.MKCPMasks = "", ""
 	if u, err := p.endpoint(); err == nil {
 		p.Host = strings.ToLower(u.Host)
@@ -321,11 +323,12 @@ func (p Profile) Active() Profile {
 		}
 	}
 	if p.Network == "xhttp" && (p.Mode == "packet-up" || p.Mode == "auto") {
-		p.MaxPostBytes = p.postSize()
+		p.MaxPostBytes, p.PostBytesRange = activePostLimit(p.postSizes())
+		p.MinPostIntervalMS, p.PostIntervalMSRange = activePostLimit(p.postIntervals())
 		p.MaxBufferedPosts = p.bufferedPosts()
-		p.MinPostIntervalMS = p.postIntervalMS()
 	} else {
-		p.MaxPostBytes, p.MinPostIntervalMS, p.MaxBufferedPosts = 0, 0, 0
+		p.MaxPostBytes, p.MinPostIntervalMS = 0, 0
+		p.PostBytesRange, p.PostIntervalMSRange, p.MaxBufferedPosts = LimitRange{}, LimitRange{}, 0
 	}
 	if p.Network == "grpc" {
 		p.ServiceName = p.Path
@@ -365,17 +368,36 @@ func (p Profile) downloadProfile() Profile {
 }
 
 func (p Profile) postSize() int {
-	if p.MaxPostBytes > 0 {
-		return p.MaxPostBytes
-	}
-	return 1000000
+	return p.postSizes().Max
 }
 
-func (p Profile) postIntervalMS() int {
-	if p.MinPostIntervalMS == 0 {
-		return 30
+func activePostLimit(r LimitRange) (int, LimitRange) {
+	if r.Min == r.Max {
+		return r.Min, LimitRange{}
 	}
-	return p.MinPostIntervalMS
+	return 0, r
+}
+
+func (p Profile) postSizes() LimitRange {
+	if p.PostBytesRange != (LimitRange{}) {
+		return p.PostBytesRange
+	}
+	size := p.MaxPostBytes
+	if size == 0 {
+		size = 1000000
+	}
+	return LimitRange{Min: size, Max: size}
+}
+
+func (p Profile) postIntervals() LimitRange {
+	if p.PostIntervalMSRange != (LimitRange{}) {
+		return p.PostIntervalMSRange
+	}
+	interval := p.MinPostIntervalMS
+	if interval == 0 {
+		interval = 30
+	}
+	return LimitRange{Min: interval, Max: interval}
 }
 
 func (p Profile) bufferedPosts() int {

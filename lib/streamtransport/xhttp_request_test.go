@@ -12,6 +12,26 @@ import (
 	"time"
 )
 
+func TestXHTTPPacketPostIntervalRange(t *testing.T) {
+	p := Profile{PostIntervalMSRange: LimitRange{Min: 7, Max: 11}}
+	for range 128 {
+		if interval := p.postInterval(); interval < 7*time.Millisecond || interval > 11*time.Millisecond {
+			t.Fatalf("selected interval %v outside 7–11 ms", interval)
+		}
+	}
+	p.PostIntervalMSRange = LimitRange{}
+	p.MinPostIntervalMS = 13
+	if interval := p.postInterval(); interval != 13*time.Millisecond {
+		t.Fatalf("selected interval %v for scalar 13 ms", interval)
+	}
+	p.Network, p.Mode, p.Host, p.Path = "xhttp", "packet-up", "peer.test", "/"
+	p.PostBytesRange = LimitRange{Min: 512, Max: 512}
+	active := p.Active()
+	if active.MaxPostBytes != 512 || active.MinPostIntervalMS != 13 || active.Active() != active {
+		t.Fatalf("unexpected active profile %+v", active)
+	}
+}
+
 func TestXHTTPIndependentRequestLayout(t *testing.T) {
 	p := Profile{Network: "xhttp", Mode: "packet-up", HTTP1: true, Host: "relay.test", Path: "/write?route=up",
 		MaxPostBytes: 256, DownloadPath: "/read?route=down", IndependentDownloadLayout: true,

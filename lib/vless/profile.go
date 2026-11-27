@@ -112,7 +112,8 @@ func (c config) validateProfile() error {
 	if err := c.configuredStream().Validate(); err != nil {
 		return err
 	}
-	if (c.stream.Mode == "packet-up" || c.stream.Mode == "auto") && c.stream.Split() && (c.server && c.stream.MinPostIntervalMS != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
+	if (c.stream.Mode == "packet-up" || c.stream.Mode == "auto") && c.stream.Split() &&
+		(c.server && postLimit(c.stream.MinPostIntervalMS, c.stream.PostIntervalMSRange).Max != 0 || !c.server && c.stream.MaxBufferedPosts != 0) {
 		return errors.New("XHTTP POST control belongs to the other endpoint")
 	}
 	if c.stream.Split() && c.downloadECHConfigList != "" && c.downloadSecurity != "tls" {
@@ -399,9 +400,9 @@ func (p *realityProfile) verifyCertificate(cert *x509.Certificate, authKey, clie
 // Authenticate the REALITY certificate with the key derived from the actual
 // ClientHello key share. An ordinary certificate cannot authorize a UUID write.
 func (p *realityProfile) client(ctx context.Context, raw net.Conn) (net.Conn, error) {
-	// The session ID uses the original X25519 REALITY handshake format.
-	// Keep its compatibility version independent of the peer's Xray release.
-	version := [3]byte{1, 8, 2}
+	// Xray 1.8.3 selects the session-ID cipher from the ClientHello.
+	// Every supported fingerprint prefers AES-GCM, which newer Xray also uses.
+	version := [3]byte{1, 8, 3}
 	return p.clientHello(ctx, raw, version, time.Now())
 }
 

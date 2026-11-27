@@ -1,17 +1,29 @@
-"""Fragment the Xray RAW request and send the final byte with VLESS data."""
+"""Inspect RAW HTTP and the first VLESS bytes in both directions."""
+import json
 import socket
 import socketserver
+import struct
 import threading
 import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
 
 
-def forward(src, dst):
-    try:
-        while data := src.recv(8192):
-            dst.sendall(data)
-        dst.shutdown(socket.SHUT_WR)
-    except OSError:
-        pass
+identity = UUID(urlsplit(json.loads(Path("routing-links.json").read_text())["raw-header"]).username).bytes
+
+
+def read_header(reader, start):
+    header = bytearray(start)
+    headers = {}
+    while True:
+        line = reader.readline(8192)
+        header.extend(line)
+        if line == b"\r\n":
+            return header, headers
+        name, _, value = line.partition(b":")
+        assert name and value, line
+        headers[name.lower()] = value.strip()
 
 
 class Relay(socketserver.StreamRequestHandler):
@@ -20,31 +32,57 @@ class Relay(socketserver.StreamRequestHandler):
         start = self.rfile.readline(8192)
         if not start:
             return
-        assert start == b"GET /raw-header HTTP/1.1\r\n", start
-        header = bytearray(start)
-        headers = {}
-        while True:
-            line = self.rfile.readline(8192)
-            header.extend(line)
-            if line == b"\r\n":
-                break
-            name, _, value = line.partition(b":")
-            assert name and value, line
-            headers[name.lower()] = value.strip()
+        graph = self.server.server_address[1] == 20324
+        method, path, version = start.rstrip(b"\r\n").split(b" ")
+        assert version == b"HTTP/1.1", start
+        if graph:
+            assert method == b"PUT" and path in (b"/raw-header", b"/raw-alt", b"/outside"), start
+        else:
+            assert method == b"PATCH" and path == b"/raw-peer", start
+        header, headers = read_header(self.rfile, start)
         assert headers[b"host"] == b"route.test", headers
+        assert headers[b"x-raw-request"] == (b"xray" if graph else b"almagest"), headers
         # Version, UUID, empty addons, TCP command, port, and IPv4 destination.
         request = self.rfile.read(26)
-        assert request[:1] == b"\x00" and request[-5:] == b"\x01\x7f\x00\x00\x01", request
-        with socket.create_connection(("127.0.0.1", 20320), timeout=5) as backend:
-            backend.sendall(header[:8])
-            time.sleep(0.05)
-            backend.sendall(header[8:-1])
-            time.sleep(0.05)
-            backend.sendall(header[-1:] + request)
+        assert request == b"\x00" + identity + b"\x00\x01" + struct.pack("!H", 18090 if graph else 18091) + b"\x01\x7f\x00\x00\x01", request
+        with socket.create_connection(("127.0.0.1", 20320 if graph else 20327), timeout=5) as backend, backend.makefile("rb") as reader:
+            if graph:
+                backend.sendall(header[:8])
+                time.sleep(0.05)
+                backend.sendall(header[8:-1])
+                time.sleep(0.05)
+                header = header[-1:]
+            backend.sendall(header + request)
             upload = threading.Thread(target=self.upload, args=(backend,), daemon=True)
             upload.start()
-            forward(backend, self.request)
+            try:
+                response = reader.readline(8192)
+            except ConnectionResetError:
+                if path != b"/outside":
+                    raise
+                response = b""
+            if path == b"/outside":
+                assert not response, response
+                print("rejected /outside", flush=True)
+                self.request.shutdown(socket.SHUT_WR)
+            else:
+                assert response == b"HTTP/1.1 202 Accepted\r\n", response
+                header, headers = read_header(reader, response)
+                assert headers[b"x-raw-response"] == (b"almagest" if graph else b"xray"), headers
+                reply = reader.read(2)
+                assert reply == b"\x00\x00", reply
+                print(f"exchanged {path.decode()} and 202", flush=True)
+                self.request.sendall(header + reply)
+                self.download(reader)
             upload.join()
+
+    def download(self, reader):
+        try:
+            while data := reader.read1(8192):
+                self.request.sendall(data)
+            self.request.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
 
     def upload(self, backend):
         try:
@@ -60,5 +98,7 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-with Server(("127.0.0.1", 20324), Relay) as server:
-    server.serve_forever()
+with Server(("127.0.0.1", 20324), Relay) as graph, Server(("127.0.0.1", 20328), Relay) as peer:
+    thread = threading.Thread(target=peer.serve_forever, daemon=True)
+    thread.start()
+    graph.serve_forever()

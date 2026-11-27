@@ -28,11 +28,11 @@ func ParseRange(s string) (LimitRange, error) {
 	}
 	a, err := strconv.ParseUint(left, 10, 31)
 	if err != nil {
-		return LimitRange{}, errors.New("invalid xmux range")
+		return LimitRange{}, errors.New("invalid XHTTP range")
 	}
 	b, err := strconv.ParseUint(right, 10, 31)
 	if err != nil {
-		return LimitRange{}, errors.New("invalid xmux range")
+		return LimitRange{}, errors.New("invalid XHTTP range")
 	}
 	return LimitRange{int(min(a, b)), int(max(a, b))}, nil
 }
@@ -53,6 +53,9 @@ func (r LimitRange) MarshalJSON() ([]byte, error) {
 
 func (r *LimitRange) UnmarshalJSON(b []byte) error {
 	s := string(b)
+	if s == "null" {
+		return nil
+	}
 	if strings.HasPrefix(s, "\"") {
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err

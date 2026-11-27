@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +20,30 @@ import (
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	utls "github.com/metacubex/utls"
 )
+
+func TestRealityClientVersionCipherPreference(t *testing.T) {
+	for name, fingerprint := range realityFingerprints {
+		t.Run(name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer func() {
+				_ = client.Close()
+				_ = server.Close()
+			}()
+			conn := utls.UClient(client, &utls.Config{ServerName: "reality.test"}, fingerprint.hello)
+			if err := conn.BuildHandshakeState(); err != nil {
+				t.Fatal(err)
+			}
+			suites := conn.HandshakeState.Hello.CipherSuites
+			// 1.8.3 skips GREASE and chooses the cipher family from the first known suite.
+			i := slices.IndexFunc(suites, func(id uint16) bool {
+				return id&0x0f0f != 0x0a0a || byte(id>>8) != byte(id)
+			})
+			if i < 0 || suites[i] != utls.TLS_AES_128_GCM_SHA256 {
+				t.Fatalf("REALITY 1.8.3 fingerprint must prefer AES-GCM, got suites %x", suites)
+			}
+		})
+	}
+}
 
 func TestRealityListenerPolicy(t *testing.T) {
 	c, err := defaults(true).withValues(map[string]any{"security": "reality", "realityTarget": "target.test:443", "serverName": "one.test", "shortId": "aa"}, true)

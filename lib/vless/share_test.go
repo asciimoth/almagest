@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
 )
@@ -84,6 +85,97 @@ func TestShareProfileRoundTrip(t *testing.T) {
 				t.Fatal("profile changed on export", err)
 			}
 		})
+	}
+}
+
+func TestShareRawHTTPSettings(t *testing.T) {
+	p, err := parseShare(shareBase + "type=tcp&headerType=http&host=peer.test&path=/old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := p.values()
+	values["httpMethod"], values["requestHeaders"] = "PATCH", "X-WebSocket: saved"
+	old, err := defaults(false).withValues(values, true)
+	if err != nil || !old.sameRuntime(p.config) {
+		t.Fatalf("saved RAW profile uses inactive HTTP fields: %v", err)
+	}
+	listed, err := old.withValues(map[string]any{"rawHttpPaths": "/new\n/new"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ShareOptions{Security: "none"}
+	link, err := (shareProfile{config: listed, id: p.id}).export(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := parseShare(link)
+	if err != nil || next.stream.Path != "/new" || !next.sameRuntime(listed) {
+		t.Fatalf("single RAW path from list changed on export: %v", err)
+	}
+	custom, err := listed.withValues(map[string]any{"rawHttpMethod": "PUT", "rawHttpRequestHeaders": "X-Raw: set"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := defaults(false).withValues(custom.values(), true)
+	if err != nil || !reloaded.sameRuntime(custom) || reloaded.sameRuntime(listed) {
+		t.Fatalf("saved RAW method or headers changed: %v", err)
+	}
+	if _, err := (shareProfile{config: reloaded, id: p.id}).export(o); err == nil {
+		t.Fatal("export accepted a RAW profile with custom method and headers")
+	}
+}
+
+func TestShareXHTTPVersionAndPostRanges(t *testing.T) {
+	base := shareBase + "type=xhttp&mode=packet-up&security=none"
+	p, err := parseShare(base + "&extra=" + url.QueryEscape(`{"scMaxEachPostBytes":"768-1024","scMinPostsIntervalMs":"5-15"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.effectiveALPN() != "http/1.1" || p.stream.PostBytesRange != (streamtransport.LimitRange{Min: 768, Max: 1024}) ||
+		p.stream.PostIntervalMSRange != (streamtransport.LimitRange{Min: 5, Max: 15}) {
+		t.Fatalf("unexpected imported transport %+v", p.stream)
+	}
+	saved, err := defaults(false).withValues(p.values(), true)
+	if err != nil || !saved.sameRuntime(p.config) {
+		t.Fatalf("saved profile changed: %v", err)
+	}
+	for _, extra := range []string{
+		`{"scMaxEachPostBytes":"0-768"}`, `{"scMaxEachPostBytes":"768-1000001"}`,
+		`{"scMinPostsIntervalMs":"5-60001"}`, `{"scMinPostsIntervalMs":"5-x"}`,
+	} {
+		if _, err := parseShare(base + "&extra=" + url.QueryEscape(extra)); err == nil {
+			t.Errorf("accepted %s", extra)
+		}
+	}
+	defaultLimits, err := parseShare(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nullLimits, err := parseShare(base + "&extra=" + url.QueryEscape(`{"scMaxEachPostBytes":null,"scMinPostsIntervalMs":null}`))
+	if err != nil || !nullLimits.sameRuntime(defaultLimits.config) {
+		t.Fatalf("null limits should use defaults: %v", err)
+	}
+	old, err := defaults(false).withValues(map[string]any{
+		"network": "xhttp", "xhttpMode": "packet-up", "tlsEnabled": false, "host": "peer.test",
+		"scMaxEachPostBytes": 768, "scMinPostsIntervalMs": 5,
+	}, true)
+	if err != nil || old.effectiveALPN() != "h2" {
+		t.Fatalf("saved cleartext profile should use HTTP/2: %v", err)
+	}
+	link, err := (shareProfile{config: old, id: p.id}).export(ShareOptions{Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := parseShare(link)
+	if err != nil || !next.sameRuntime(old) {
+		t.Fatalf("HTTP/2 and scalar limits changed on export: %v", err)
+	}
+	inactive, err := old.withValues(map[string]any{"xhttpMode": "stream-one", "scMaxEachPostBytes": -1}, true)
+	if err != nil || inactive.values()["scMaxEachPostBytes"] != -1 {
+		t.Fatalf("saved inactive POST limit was lost: %v", err)
+	}
+	if _, err := inactive.withValues(map[string]any{"xhttpMode": "packet-up"}, false); err == nil {
+		t.Fatal("accepted invalid POST limit in packet-up mode")
 	}
 }
 

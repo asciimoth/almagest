@@ -55,14 +55,19 @@ func (p Profile) requestHeaders() (http.Header, error) {
 		}
 		name, value, ok := strings.Cut(line, ":")
 		value = strings.Trim(value, " \t")
-		if !ok || !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) || reservedHeader(name) {
+		reserved := reservedHeader(name)
+		if p.RawHTTP() {
+			// RAW HTTP is a preface. Framing headers have no effect on VLESS.
+			reserved = strings.EqualFold(name, "Host")
+		}
+		if !ok || !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) || reserved {
 			return nil, errors.New("invalid or reserved HTTP request header")
 		}
 		if p.Network == "ws" && p.MaxEarlyData > 0 && strings.EqualFold(name, p.EarlyDataHeaderName) {
 			return nil, errors.New("the early data header cannot also be a request header")
 		}
 		name = http.CanonicalHeaderKey(name)
-		if name == "User-Agent" && h[name] != nil {
+		if name == "User-Agent" && h[name] != nil && !p.RawHTTP() {
 			return nil, errors.New("specify User-Agent only once")
 		}
 		if p.Network == "http" && p.HTTP2 && invalidMultiplexedHeader(name, value) {

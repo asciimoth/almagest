@@ -362,7 +362,7 @@ node(signed_name, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Pr
 signed_inbound = stream(True, "reality")
 signed_inbound["realitySettings"].update(dest="127.0.0.1:18096", serverNames=["vless.test", "other.test"],
                                         shortIds=[short_id, "ab"], mldsa65Seed=peer_signing_seed,
-                                        minClientVer="1.8.2", maxClientVer="1.8.2", maxTimeDiff=60000)
+                                        minClientVer="1.8.3", maxClientVer="1.8.3", maxTimeDiff=60000)
 inbounds.append({"tag": signed_name, "listen": "127.0.0.1", "port": 19201, "protocol": "vless",
                  "settings": {"decryption": "none", "clients": [{"id": identity},
                               {"id": signed_vision_id, "flow": "xtls-rprx-vision"}]}, "streamSettings": signed_inbound})
@@ -902,8 +902,18 @@ def raw_header(*paths):
 allowed.append("Server RAW HTTP")
 node("Server RAW HTTP", "VlessServer", ["listen -> [Transport] Network", "proxy -> [Backend] Network"],
      address="127.0.0.1:20320", tlsEnabled=False, network="raw", headerType="http",
-     host="route.test", path="/raw-header", users=[{"id": "peer", "uuidSecret": "peer"}])
-routing_client("RAW HTTP client", 20323, 20324, raw_header("/raw-header"))
+     host="route.test", rawHttpPaths="/raw-header\n/raw-alt", rawHttpMethod="PUT",
+     rawHttpRequestHeaders="X-Raw-Request: xray", rawHttpStatus=202, rawHttpResponseHeaders="X-Raw-Response: almagest",
+     users=[{"id": "peer", "uuidSecret": "peer"}])
+for name, socks, paths in (
+    ("RAW HTTP client", 20323, ("/raw-header", "/raw-alt")),
+    ("RAW HTTP wrong path", 20326, ("/outside",)),
+):
+    settings = raw_header(*paths)
+    request = settings["rawSettings"]["header"]["request"]
+    request["method"] = "PUT"
+    request["headers"]["X-Raw-Request"] = ["xray"]
+    routing_client(name, socks, 20324, settings)
 # Accept both paths at the backend so the wrong-path check tests the frontend.
 routing_server("RAW HTTP backend", 20322, raw_header("/raw-header", "/wrong"))
 routing_server("RAW HTTP fallback", 20321, {
@@ -917,6 +927,20 @@ routing_in[-1]["settings"].update(clients=[{"id": str(uuid4())}], fallbacks=[{"p
 share_links["raw-header"] = import_fixture("raw-header", 20325, 20321,
     type="tcp", headerType="http", host="route.test", path="/raw-header", security="tls",
     sni="vless.test", alpn="http/1.1", fp="unsafe", pcs=cert_pin)
+
+settings = raw_header("/raw-peer")
+settings["rawSettings"]["header"]["response"] = {
+    "status": "202", "reason": "Accepted", "headers": {"X-Raw-Response": ["xray"]},
+}
+routing_server("RAW HTTP configured status", 20327, settings)
+name = "Client RAW HTTP configured status"
+allowed.append(name)
+node(name, "VlessClient", ["out -> [Transport] Network"], address="127.0.0.1:20328",
+     network="raw", headerType="http", tlsEnabled=False, uuidSecret="peer", host="route.test",
+     rawHttpPaths="/raw-peer", rawHttpMethod="PATCH", rawHttpRequestHeaders="X-Raw-Request: almagest",
+     rawHttpStatus=202, rawHttpResponseHeaders="X-Raw-Response: xray")
+node("SOCKS RAW HTTP configured status", "LocalProxy", [f"proxy -> [{name}] Network"],
+     socksHost="127.0.0.1", socksPort=20329, wsHost="", wsPort=0)
 
 for label, service, base in (("empty", "", 20020), ("escaped", "graph/雪", 20030)):
     name = "Server routing " + label
@@ -950,7 +974,7 @@ node(grpc_reality_server, "VlessServer", ["listen -> [Transport] Network", "prox
      serverNames="vless.test\nother.test", shortId=short_id, privateKeySecret="reality-key",
      realityTarget="handshake.graph.test:18095", users=[{"id": "peer", "uuidSecret": "peer"}])
 allowed.append(grpc_reality_server)
-for port, minimum in ((20101, "1.8.2"), (20105, "1.8.3")):
+for port, minimum in ((20101, "1.8.3"), (20105, "1.8.4")):
     versions = {"minClientVer": minimum}
     if port == 20101:
         versions["maxClientVer"] = minimum
@@ -1019,11 +1043,13 @@ for base, mode, security, variant in (
         }]})
     routing_server(f"XHTTP HTTP/1.1 {name} server", base + 1, xhttp_server)
     if mode == "packet-up":
-        tls_fields = {"sni": "vless.test", "pcs": cert_pin} if tls else {}
+        link_fields = {"extra": json.dumps({"scMaxEachPostBytes": "768-1024", "scMinPostsIntervalMs": "5-15"})}
+        if tls:
+            link_fields = {"sni": "vless.test", "pcs": cert_pin, "alpn": "http/1.1",
+                           "extra": json.dumps({"scMaxEachPostBytes": 1024})}
         share_links[f"xhttp1-{security}"] = import_fixture(
-            f"xhttp1-{security}", base + 2, base + 1, type="xhttp", host="vless.test", path="/packet",
-            mode=mode, security="tls" if tls else "none", alpn="http/1.1",
-            extra=json.dumps({"scMaxEachPostBytes": 1024}), **tls_fields)
+            f"xhttp1-{security}", base + 2, base + (1 if tls else 4), type="xhttp", host="vless.test", path="/packet",
+            mode=mode, security="tls" if tls else "none", **link_fields)
         continue
     client = f"Client XHTTP HTTP/1.1 {name}"
     allowed.append(client)

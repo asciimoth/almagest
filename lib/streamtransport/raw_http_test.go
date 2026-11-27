@@ -18,6 +18,11 @@ func TestRawHTTPClientAndServer(t *testing.T) {
 		wrap                     func(net.Conn) (net.Conn, error)
 	}{
 		{"client", "GET /graph%2Fv1?q=%2f HTTP/1.1\r\nHost: route.test:8080\r\n", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", profile.RawHTTPClient},
+		{"client with configured response framing header",
+			"GET / HTTP/1.1\r\nHost: route.test\r\n",
+			"HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\n",
+			Profile{Network: "raw", HeaderType: "http", Host: "route.test", Path: "/", RawHTTPStatus: 202,
+				RawHTTPResponseHeaders: "Transfer-Encoding: chunked"}.RawHTTPClient},
 		{"server", "HTTP/1.1 200 OK\r\n", "POST /graph%2Fv1?q=%2f HTTP/1.1\r\nHost: ROUTE.TEST:8080\r\n\r\n", profile.RawHTTPServer},
 		{"server with empty Host port", "HTTP/1.1 200 OK\r\n", "GET /graph/v1?q=%2f HTTP/1.1\r\nHost: ROUTE.TEST:\r\n\r\n",
 			Profile{Network: "raw", HeaderType: "http", Host: "route.test", Path: profile.Path}.RawHTTPServer},
@@ -82,6 +87,9 @@ func TestRawHTTPClientAndServer(t *testing.T) {
 
 func TestRawHTTPRejectsInvalidHeaders(t *testing.T) {
 	profile := Profile{Network: "raw", HeaderType: "http", Host: "route.test", Path: "/graph?key=1"}
+	custom := Profile{Network: "raw", HeaderType: "http", Host: "route.test",
+		RawHTTPPaths: "/one\n/two", Method: "PUT", Headers: "X-Route: graph",
+		RawHTTPStatus: 202, RawHTTPResponseHeaders: "X-Reply: graph"}
 	for _, tc := range []struct {
 		name, header string
 		wrap         func(net.Conn) (net.Conn, error)
@@ -92,6 +100,10 @@ func TestRawHTTPRejectsInvalidHeaders(t *testing.T) {
 		{"port", "GET /graph?key=1 HTTP/1.1\r\nHost: route.test:8080\r\n\r\n", profile.RawHTTPServer},
 		{"limit", "GET /graph?key=1 HTTP/1.1\r\nHost: route.test\r\nX-Long: " + strings.Repeat("x", rawHTTPHeaderLimit) + "\r\n\r\n", profile.RawHTTPServer},
 		{"status", "HTTP/1.1 404 Not Found\r\n\r\n", profile.RawHTTPClient},
+		{"configured method", "GET /one HTTP/1.1\r\nHost: route.test\r\nX-Route: graph\r\n\r\n", custom.RawHTTPServer},
+		{"configured request header", "PUT /two HTTP/1.1\r\nHost: route.test\r\n\r\n", custom.RawHTTPServer},
+		{"configured response header", "HTTP/1.1 202 Accepted\r\nX-Reply: other\r\n\r\n", custom.RawHTTPClient},
+		{"configured status", "HTTP/1.1 200 OK\r\nX-Reply: graph\r\n\r\n", custom.RawHTTPClient},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local, peer := net.Pipe()

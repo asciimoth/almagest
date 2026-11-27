@@ -81,7 +81,8 @@ func (packetStream) CloseWrite() error { return errors.ErrUnsupported }
 // Wait for each acknowledgement before sending the next numbered upload.
 func (p Profile) sendPackets(ctx context.Context, cc requestConn, endpoint *url.URL, id string, body io.Reader) error {
 	x := p.XHTTP.defaults()
-	size := min(64<<10, p.postSize())
+	// Use one size per stream, as Xray does. Small writes can send less.
+	size := min(64<<10, p.postSizes().pick())
 	if x.Data == "header" || x.Data == "cookie" {
 		// Leave room for base64 expansion, padding and request fields in
 		// the 8 KiB header limit of an Xray listener.
@@ -106,10 +107,14 @@ func (p Profile) sendPackets(ctx context.Context, cc requestConn, endpoint *url.
 			case <-timer.C:
 			}
 		}
-		next = time.Now().Add(time.Duration(p.postIntervalMS()) * time.Millisecond)
+		next = time.Now().Add(p.postInterval())
 		req := p.xhttpRequest(ctx, x.Method, endpoint, id, strconv.FormatUint(seq, 10), nil, buf[:n])
 		if err := p.readResponse(cc, req, io.Discard); err != nil {
 			return err
 		}
 	}
+}
+
+func (p Profile) postInterval() time.Duration {
+	return time.Duration(p.postIntervals().pick()) * time.Millisecond
 }

@@ -17,10 +17,10 @@ import (
 // Xray's extra query parameter contains a JSON XHTTP settings object.
 type xhttpExtra struct {
 	xhttpLayoutJSON
-	Xmux      *streamtransport.Xmux `json:"xmux,omitempty"`
-	PostBytes int                   `json:"scMaxEachPostBytes,omitempty"`
-	Interval  int                   `json:"scMinPostsIntervalMs,omitempty"`
-	Download  *downloadSettings     `json:"downloadSettings,omitempty"`
+	Xmux      *streamtransport.Xmux      `json:"xmux,omitempty"`
+	PostBytes streamtransport.LimitRange `json:"scMaxEachPostBytes,omitzero"`
+	Interval  streamtransport.LimitRange `json:"scMinPostsIntervalMs,omitzero"`
+	Download  *downloadSettings          `json:"downloadSettings,omitempty"`
 }
 type downloadSettings struct {
 	Address  string                   `json:"address"`
@@ -131,10 +131,10 @@ func (c *config) parseXHTTPExtra(value string) error {
 	if !c.stream.Split() && x.Download != nil {
 		return errors.New("extra: download requires split mode")
 	}
-	if c.stream.Mode != "auto" && c.stream.Mode != "packet-up" && (x.PostBytes != 0 || x.Interval != 0) {
+	if c.stream.Mode != "auto" && c.stream.Mode != "packet-up" && (x.PostBytes.Max != 0 || x.Interval.Max != 0) {
 		return errors.New("extra: POST limits require packet-up mode")
 	}
-	c.stream.MaxPostBytes, c.stream.MinPostIntervalMS = x.PostBytes, x.Interval
+	c.stream.PostBytesRange, c.stream.PostIntervalMSRange = x.PostBytes, x.Interval
 	d := x.Download
 	if d == nil {
 		return nil
@@ -250,7 +250,8 @@ func (c config) shareXHTTPExtra() string {
 		x.Xmux = &c.stream.Xmux
 	}
 	if c.stream.Mode == "packet-up" || c.stream.Mode == "auto" {
-		x.PostBytes, x.Interval = c.stream.MaxPostBytes, c.stream.MinPostIntervalMS
+		x.PostBytes = postLimit(c.stream.MaxPostBytes, c.stream.PostBytesRange)
+		x.Interval = postLimit(c.stream.MinPostIntervalMS, c.stream.PostIntervalMSRange)
 	}
 	if c.hasShareDownload() {
 		address := c.downloadAddress
@@ -294,7 +295,7 @@ func (c config) shareXHTTPExtra() string {
 		}
 		x.Download = d
 	}
-	if c.stream.XHTTP == (streamtransport.XHTTPLayout{}) && x.Xmux == nil && x.PostBytes == 0 && x.Interval == 0 && x.Download == nil {
+	if c.stream.XHTTP == (streamtransport.XHTTPLayout{}) && x.Xmux == nil && x.PostBytes.Max == 0 && x.Interval.Max == 0 && x.Download == nil {
 		return ""
 	}
 	encoded, _ := json.Marshal(x)

@@ -400,7 +400,9 @@ func (n *settings) block() formular.Block {
 		for _, name := range slices.Sorted(maps.Keys(realityFingerprints)) {
 			fingerprints = append(fingerprints, name)
 		}
-		items = append(items, formular.TextField("publicKey", "REALITY public key", c.publicKey), formular.TextField("fingerprint", "REALITY client fingerprint", c.fingerprint, formular.AllowedValues(fingerprints...)))
+		fingerprint := formular.TextField("fingerprint", "REALITY client fingerprint", c.fingerprint, formular.AllowedValues(fingerprints...))
+		fingerprint.Help = "Almagest sends REALITY client version 1.8.3 with these fingerprints. The peer's version bounds must include 1.8.3."
+		items = append(items, formular.TextField("publicKey", "REALITY public key", c.publicKey), fingerprint)
 	}
 	for i := realityStart; i < len(items); i++ {
 		formular.ReadonlyWhen(formular.FieldNotEquals("security", "reality"))(&items[i])
@@ -453,10 +455,22 @@ func (n *settings) streamFields() []formular.Item {
 	formular.ReadonlyWhen(noHTTP)(&host)
 	path := formular.TextField("path", "HTTP path and query", c.stream.Path)
 	formular.ReadonlyWhen(formular.AnyStateConditions(noHTTP, formular.FieldEquals("network", "grpc")))(&path)
+	rawInactive := formular.AnyStateConditions(formular.FieldNotEquals("network", "raw"), formular.FieldNotEquals("headerType", "http"))
+	rawOnly := formular.ReadonlyWhen(rawInactive)
+	rawPaths := formular.MultilineTextField("rawHttpPaths", "RAW HTTP paths", c.stream.RawHTTPPaths, rawOnly)
+	rawPaths.Help = "Enter one path per line to replace the single HTTP path. The client picks one per connection. The listener accepts any listed path."
+	rawMethod := formular.TextField("rawHttpMethod", "RAW HTTP method", c.rawHTTPMethod, rawOnly)
+	rawMethod.Help = "Leave empty to send GET from the client or accept any method at the listener."
+	rawRequestHeaders := formular.MultilineTextField("rawHttpRequestHeaders", "RAW HTTP request headers", c.rawHTTPRequestHeaders, rawOnly)
+	rawRequestHeaders.Help = "Enter one name and value per line. The client sends these headers and the listener checks them."
+	rawStatus := formular.IntField("rawHttpStatus", "RAW HTTP response status", c.stream.RawHTTPStatus, rawOnly)
+	rawStatus.Help = "Enter 100–599. Zero selects 200. The client requires this status and the listener sends it."
+	rawHeaders := formular.MultilineTextField("rawHttpResponseHeaders", "RAW HTTP response headers", c.stream.RawHTTPResponseHeaders, rawOnly)
+	rawHeaders.Help = "Enter one name and value per line. The listener sends these headers and the client checks them."
 	service := formular.TextField("serviceName", "gRPC service name", c.stream.ServiceName)
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "grpc"))(&service)
 	mode := formular.TextField("xhttpMode", "XHTTP mode", c.stream.Mode, formular.AllowedValues("auto", "stream-one", "stream-up", "packet-up"))
-	mode.Help = "For cleartext or TLS HTTP/1.1, select http/1.1 in ALPN. Stream-one uses one streaming POST. Stream-up uses a streaming POST and a separate GET for replies."
+	mode.Help = "Cleartext links without ALPN import as HTTP/1.1. Set ALPN to select the version for a local profile. Stream-one uses one streaming POST. Stream-up uses a streaming POST and a separate GET for replies."
 	formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))(&mode)
 	seed := formular.TextField("mkcpSeed", "mKCP seed", c.stream.MKCPSeed, formular.ReadonlyWhen(formular.FieldNotEquals("network", "kcp")))
 	seed.Help = "Set the seed for a single legacy mask. Leave both mKCP fields empty for the unseeded legacy format. Clear Built-in TLS and Enable UDP for mKCP."
@@ -467,7 +481,7 @@ func (n *settings) streamFields() []formular.Item {
 		formular.TextField("network", "Stream transport", c.stream.Network, formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic", "kcp")),
 		formular.TextField("headerType", "RAW header type", c.stream.HeaderType, formular.AllowedValues("none", "http"), formular.ReadonlyWhen(formular.FieldNotEquals("network", "raw"))),
 		seed, masks,
-		host, path, service, mode,
+		host, path, rawPaths, rawMethod, rawRequestHeaders, rawStatus, rawHeaders, service, mode,
 	}
 	wsOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "ws"))
 	items = append(items,
@@ -487,12 +501,14 @@ func (n *settings) streamFields() []formular.Item {
 	downloadLayout := formular.MultilineTextField("downloadXhttpLayout", "XHTTP download request layout (JSON)", xhttpLayoutText(c.stream.DownloadXHTTP, c.stream.IndependentDownloadLayout), splitOnly)
 	downloadLayout.Help = "Leave empty to use the upload layout. Enter {} for independent Xray defaults, or set the headers, session placement, and padding for the download request."
 	packetOnly := formular.ReadonlyWhen(formular.AnyStateConditions(formular.FieldNotEquals("network", "xhttp"), formular.AllStateConditions(formular.FieldNotEquals("xhttpMode", "auto"), formular.FieldNotEquals("xhttpMode", "packet-up"))))
+	postSize := formular.TextField("scMaxEachPostBytes", "Maximum bytes per POST", postLimit(c.stream.MaxPostBytes, c.stream.PostBytesRange).String(), packetOnly)
+	postSize.Help = "Enter a size or a range, such as 512-1024. Bounds are 1–1000000 bytes. Zero selects the default."
 	items = append(items,
 		uploadLayout, downloadLayout,
 		formular.TextField("downloadALPN", "Download ALPN", c.stream.DownloadALPN, splitOnly, formular.AllowedValues("", "http/1.1", "h2", "h3")),
 		formular.TextField("downloadHost", "Download HTTP host", c.stream.DownloadHost, splitOnly),
 		formular.TextField("downloadPath", "Download HTTP path", c.stream.DownloadPath, splitOnly),
-		formular.IntField("scMaxEachPostBytes", "Maximum bytes per POST", c.stream.MaxPostBytes, packetOnly))
+		postSize)
 	if !c.server {
 		xhttpOnly := formular.ReadonlyWhen(formular.FieldNotEquals("network", "xhttp"))
 		tlsOnly := formular.ReadonlyWhen(formular.AnyStateConditions(splitInactive, formular.FieldNotEquals("downloadSecurity", "tls")))
@@ -503,6 +519,8 @@ func (n *settings) streamFields() []formular.Item {
 		tlsOnly(&policy)
 		ech := formular.TextField("downloadECHConfigList", "Download ECH config list", c.downloadECHConfigList, tlsOnly)
 		ech.Help = "Leave empty to use the upload ECH config list. Enter a public base64 ECHConfigList for a separate TLS endpoint."
+		interval := formular.TextField("scMinPostsIntervalMs", "Minimum POST interval (ms)", postLimit(c.stream.MinPostIntervalMS, c.stream.PostIntervalMSRange).String(), packetOnly)
+		interval.Help = "Enter a time or a range, such as 5-15. Bounds are 0–60000 ms. A single zero selects the 30 ms default."
 		items = append(items,
 			formular.TextField("downloadAddress", "Download address", c.downloadAddress, splitOnly),
 			formular.TextField("downloadSecurity", "Download security (empty inherits upload)", c.downloadSecurity, splitOnly, formular.AllowedValues("", "none", "tls", "reality")),
@@ -516,7 +534,7 @@ func (n *settings) streamFields() []formular.Item {
 			formular.TextField("downloadMldsa65Verify", "Download ML-DSA-65 verification key", c.downloadVerifyKey, realityOnly),
 			formular.TextField("downloadShortID", "Download REALITY short ID", c.downloadShortID, realityOnly),
 			formular.TextField("downloadFingerprint", "Download REALITY fingerprint", c.downloadFingerprint, realityOnly),
-			formular.IntField("scMinPostsIntervalMs", "Minimum POST interval (ms)", c.stream.MinPostIntervalMS, packetOnly),
+			interval,
 			formular.TextField("maxConcurrency", "Concurrent XHTTP sessions per connection", c.stream.Xmux.Concurrency.String(), xhttpOnly),
 			formular.TextField("maxConnections", "XHTTP connection count", c.stream.Xmux.Connections.String(), xhttpOnly),
 			formular.TextField("cMaxReuseTimes", "Total sessions per connection", c.stream.Xmux.Reuse.String(), xhttpOnly),

@@ -134,6 +134,38 @@ class LayoutProxy(ReverseProxy):
     do_PUT = inspect
 
 
+class PacketProxy(ReverseProxy):
+    def do_POST(self):
+        self.inspect(int(self.headers["Content-Length"]))
+        super().do_POST()
+
+    def do_GET(self):
+        self.inspect(0)
+        super().do_GET()
+
+    def inspect(self, size):
+        print(f"packet {self.command} {urlsplit(self.path).path} {self.request_version} {size}", flush=True)
+
+
+def verify_packet_ranges(log, count):
+    downloads = set()
+    uploads = {}
+    for line in log.read_text().splitlines():
+        if not line.startswith("packet "):
+            continue
+        _, method, path, version, size = line.split()
+        assert version == "HTTP/1.1", line
+        session, *sequence = path.removeprefix("/packet/").split("/")
+        if method == "GET":
+            downloads.add(session)
+            continue
+        assert len(sequence) == 1 and 0 < int(size) <= 1024, line
+        uploads.setdefault(session, {})[int(sequence[0])] = int(size)
+    assert len(downloads) == count and downloads == uploads.keys(), log
+    for sizes in uploads.values():
+        assert {0, 1, 2} <= sizes.keys() and 768 <= max(sizes.values()) <= 1024, sizes
+
+
 def verify_layout(log):
     downloads = []
     uploads = {}
@@ -208,6 +240,18 @@ if __name__ == "__main__":
             proxy.layout = json.loads(Path(f"xhttp-layout-{port}.json").read_text())
             proxy.backend_port = proxy.layout["backend"]
             proxy.serve_forever()
+    elif sys.argv[1] == "packet-proxy":
+        with ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), PacketProxy) as proxy:
+            proxy.backend_port = int(sys.argv[3])
+            proxy.serve_forever()
+    elif sys.argv[1] == "verify-packet-ranges":
+        verify_packet_ranges(Path(sys.argv[2]), int(sys.argv[3]))
+    elif sys.argv[1] == "verify-packet-links":
+        imported, exported = (parse_qs(urlsplit(link).query) for link in sys.argv[2:])
+        assert "alpn" not in imported and exported["alpn"] == ["http/1.1"]
+        extra = json.loads(exported["extra"][0])
+        assert extra["scMaxEachPostBytes"] == "768-1024", extra
+        assert extra["scMinPostsIntervalMs"] == "5-15", extra
     elif sys.argv[1] == "reject-layout":
         reject_layout(int(sys.argv[2]))
     elif sys.argv[1] == "verify-layout":

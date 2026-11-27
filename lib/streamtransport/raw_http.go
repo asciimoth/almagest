@@ -4,9 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/textproto"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -18,62 +24,210 @@ const rawHTTPHeaderLimit = 8192
 
 var errRawHTTPHeaderTooLong = errors.New("RAW HTTP header exceeds 8192 bytes")
 
-func (p Profile) rawHTTPHeader() (string, error) {
-	u, err := p.endpoint()
+type rawHTTPSettings struct {
+	routes          []*url.URL
+	request         http.Header
+	response        http.Header
+	requestFields   string
+	responsePreface string
+	status          int
+}
+
+func (p Profile) rawHTTPSettings() (rawHTTPSettings, error) {
+	var settings rawHTTPSettings
+	var paths []string
+	for path := range strings.SplitSeq(p.RawHTTPPaths, "\n") {
+		if path = strings.TrimSpace(path); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		paths = []string{p.Path}
+	}
+	var err error
+	settings.request, err = p.requestHeaders()
 	if err != nil {
-		return "", err
+		return settings, err
 	}
-	if !httpguts.ValidHostHeader(u.Host) {
-		return "", errors.New("enter a valid RAW HTTP host")
+	responseProfile := Profile{Network: "raw", HeaderType: "http", Headers: p.RawHTTPResponseHeaders}
+	settings.response, err = responseProfile.requestHeaders()
+	if err != nil {
+		return settings, fmt.Errorf("RAW HTTP response: %w", err)
 	}
-	header := "GET " + u.RequestURI() + " HTTP/1.1\r\nHost: " + u.Host + "\r\nConnection: keep-alive\r\n\r\n"
-	if len(header) > rawHTTPHeaderLimit {
-		return "", errors.New("RAW HTTP request header exceeds 8192 bytes")
+	settings.status = p.RawHTTPStatus
+	if settings.status == 0 {
+		settings.status = http.StatusOK
 	}
-	return header, nil
+	if settings.status < 100 || settings.status > 599 {
+		return settings, errors.New("RAW HTTP response status must be between 100 and 599, or zero for 200")
+	}
+	if !httpguts.ValidHeaderFieldName(p.rawHTTPMethod()) {
+		return settings, errors.New("invalid RAW HTTP request method")
+	}
+	var fields strings.Builder
+	writeRawHTTPFields(&fields, settings.request)
+	settings.requestFields = fields.String()
+	fields.Reset()
+	_, _ = fmt.Fprintf(&fields, "HTTP/1.1 %d %s\r\n", settings.status, http.StatusText(settings.status))
+	response := settings.response.Clone()
+	if len(response.Values("Content-Type")) == 0 {
+		response.Set("Content-Type", "application/octet-stream")
+	}
+	writeRawHTTPFields(&fields, response)
+	settings.responsePreface = fields.String()
+	if len(settings.responsePreface) > rawHTTPHeaderLimit {
+		return settings, errors.New("RAW HTTP response header exceeds 8192 bytes")
+	}
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		p.Path = path
+		route, err := p.endpoint()
+		if err != nil {
+			return settings, err
+		}
+		if !httpguts.ValidHostHeader(route.Host) {
+			return settings, errors.New("enter a valid RAW HTTP host")
+		}
+		if len(settings.requestPreface(p.rawHTTPMethod(), route)) > rawHTTPHeaderLimit {
+			return settings, errors.New("RAW HTTP request header exceeds 8192 bytes")
+		}
+		if uri := route.RequestURI(); !seen[uri] {
+			seen[uri] = true
+			settings.routes = append(settings.routes, route)
+		}
+	}
+	return settings, nil
+}
+
+func writeRawHTTPFields(dst *strings.Builder, headers http.Header) {
+	_ = headers.Write(dst)
+	if len(headers.Values("Connection")) == 0 {
+		dst.WriteString("Connection: keep-alive\r\n")
+	}
+	dst.WriteString("\r\n")
+}
+
+func (p Profile) rawHTTPMethod() string {
+	if p.Method == "" {
+		return http.MethodGet
+	}
+	return p.Method
+}
+
+func (s rawHTTPSettings) requestPreface(method string, route *url.URL) string {
+	return method + " " + route.RequestURI() + " HTTP/1.1\r\nHost: " + route.Host + "\r\n" + s.requestFields
+}
+
+func (p Profile) activeRawHTTP() Profile {
+	settings, err := p.rawHTTPSettings()
+	active := Profile{Network: "raw", HeaderType: "http", Host: p.Host, Path: p.Path,
+		Method: p.Method, RawHTTPPaths: p.RawHTTPPaths, Headers: p.Headers,
+		RawHTTPResponseHeaders: p.RawHTTPResponseHeaders, RawHTTPStatus: p.RawHTTPStatus}
+	if err != nil {
+		return active
+	}
+	var fields strings.Builder
+	_ = settings.request.Write(&fields)
+	active.Headers = fields.String()
+	fields.Reset()
+	_ = settings.response.Write(&fields)
+	active.RawHTTPResponseHeaders = fields.String()
+	active.RawHTTPStatus = settings.status
+	active.Host = strings.ToLower(settings.routes[0].Host)
+	paths := make([]string, 0, len(settings.routes))
+	for _, route := range settings.routes {
+		paths = append(paths, route.RequestURI())
+	}
+	slices.Sort(paths)
+	active.Path, active.RawHTTPPaths = paths[0], ""
+	if len(paths) > 1 {
+		active.RawHTTPPaths = strings.Join(paths, "\n")
+	}
+	return active
 }
 
 // RawHTTPClient adds the Xray RAW header to the first write. Xray sends its
 // response header with its first VLESS reply.
 func (p Profile) RawHTTPClient(conn net.Conn) (net.Conn, error) {
-	header, err := p.rawHTTPHeader()
+	settings, err := p.rawHTTPSettings()
 	if err != nil {
 		return nil, err
 	}
-	return &rawHTTPConn{Conn: conn, reader: bufio.NewReaderSize(conn, rawHTTPHeaderLimit), writeHeader: header, checkHeader: checkRawHTTPResponse}, nil
+	route := settings.routes[rand.IntN(len(settings.routes))]
+	check := func(r *bufio.Reader) error {
+		line, headers, err := readRawHTTPFields(r)
+		version, rest, _ := strings.Cut(line, " ")
+		status, _, _ := strings.Cut(strings.TrimLeft(rest, " "), " ")
+		if err != nil || !isRawHTTPVersion(version) || status != strconv.Itoa(settings.status) {
+			return errors.New("invalid RAW HTTP response header")
+		}
+		if !rawHTTPHeadersMatch(headers, settings.response) {
+			return errors.New("RAW HTTP response headers do not match")
+		}
+		return nil
+	}
+	return &rawHTTPConn{Conn: conn, reader: bufio.NewReaderSize(conn, rawHTTPHeaderLimit),
+		writeHeader: settings.requestPreface(p.rawHTTPMethod(), route), checkHeader: check}, nil
 }
 
 // RawHTTPServer checks the route before the caller can read the VLESS request.
 // The response header goes out with the first VLESS reply.
 func (p Profile) RawHTTPServer(conn net.Conn) (net.Conn, error) {
-	route, err := p.endpoint()
+	settings, err := p.rawHTTPSettings()
 	if err != nil {
 		return nil, err
 	}
 	check := func(r *bufio.Reader) error {
-		request, err := http.ReadRequest(r)
-		if err != nil || request.ProtoMajor != 1 || !strings.HasPrefix(request.RequestURI, "/") {
+		line, headers, err := readRawHTTPFields(r)
+		method, rest, _ := strings.Cut(line, " ")
+		target, version, _ := strings.Cut(rest, " ")
+		if err != nil || !httpguts.ValidHeaderFieldName(method) || !isRawHTTPVersion(version) || !strings.HasPrefix(target, "/") {
 			return errors.New("invalid RAW HTTP request header")
 		}
-		host := request.Host
-		if route.Port() == "" {
-			host = strings.TrimSuffix(host, ":")
+		request, err := url.ParseRequestURI(target)
+		if err != nil || len(headers.Values("Host")) != 1 {
+			return errors.New("invalid RAW HTTP request header")
 		}
-		if !strings.EqualFold(host, route.Host) || request.URL.Path != route.Path || !matchesQuery(route, request.URL) {
-			return errors.New("RAW HTTP route mismatch")
+		if p.Method != "" && method != p.Method || !rawHTTPHeadersMatch(headers, settings.request) {
+			return errors.New("RAW HTTP request method or headers do not match")
 		}
-		return nil
+		for _, route := range settings.routes {
+			host := headers.Get("Host")
+			if route.Port() == "" {
+				host = strings.TrimSuffix(host, ":")
+			}
+			if strings.EqualFold(host, route.Host) && request.Path == route.Path && matchesQuery(route, request) {
+				return nil
+			}
+		}
+		return errors.New("RAW HTTP route mismatch")
 	}
-	const header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: keep-alive\r\n\r\n"
-	return &rawHTTPConn{Conn: conn, reader: bufio.NewReaderSize(conn, rawHTTPHeaderLimit), writeHeader: header, checkHeader: check}, nil
+	return &rawHTTPConn{Conn: conn, reader: bufio.NewReaderSize(conn, rawHTTPHeaderLimit),
+		writeHeader: settings.responsePreface, checkHeader: check}, nil
 }
 
-func checkRawHTTPResponse(r *bufio.Reader) error {
-	response, err := http.ReadResponse(r, nil)
-	if err != nil || response.ProtoMajor != 1 || response.StatusCode != http.StatusOK {
-		return errors.New("invalid RAW HTTP response header")
+func readRawHTTPFields(r *bufio.Reader) (string, http.Header, error) {
+	reader := textproto.NewReader(r)
+	line, err := reader.ReadLine()
+	if err != nil {
+		return "", nil, err
 	}
-	return nil
+	headers, err := reader.ReadMIMEHeader()
+	return line, http.Header(headers), err
+}
+
+func isRawHTTPVersion(version string) bool {
+	major, _, ok := http.ParseHTTPVersion(version)
+	return ok && major == 1
+}
+
+func rawHTTPHeadersMatch(received, configured http.Header) bool {
+	for name, values := range configured {
+		if !slices.Equal(received.Values(name), values) {
+			return false
+		}
+	}
+	return true
 }
 
 type rawHTTPConn struct {
@@ -112,8 +266,8 @@ func (c *rawHTTPConn) readHeader() error {
 		start := max(scanned-len(end)+1, 0)
 		if offset := bytes.Index(data[start:], []byte(end)); offset >= 0 {
 			size := start + offset + len(end)
-			// Parse only the header. An HTTP body reader would interpret raw
-			// VLESS bytes as chunk lengths when the peer advertises chunked.
+			// VLESS begins immediately after the header, even when the peer
+			// advertises HTTP body framing.
 			c.readErr = c.checkHeader(bufio.NewReader(bytes.NewReader(data[:size])))
 			if c.readErr == nil {
 				_, _ = c.reader.Discard(size)

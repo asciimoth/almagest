@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -227,8 +228,13 @@ func parseShare(raw string) (shareProfile, error) {
 			}
 		}
 	}
-	if p.stream.Network == "xhttp" && !q.Has("mode") {
-		p.stream.Mode = "auto"
+	if p.stream.Network == "xhttp" {
+		if !q.Has("mode") {
+			p.stream.Mode = "auto"
+		}
+		if !p.tlsEnabled && p.alpn == "" {
+			p.alpn = "http/1.1"
+		}
 	}
 	if (p.stream.HTTP() || p.stream.RawHTTP()) && p.stream.Host == "" {
 		p.stream.Host = p.defaultHTTPHost(u)
@@ -492,8 +498,8 @@ func (c config) shareQuery() url.Values {
 			}
 		}
 		if network == "xhttp" {
-			if !c.tlsEnabled && c.alpn == "http/1.1" {
-				set("alpn", c.alpn)
+			if !c.tlsEnabled {
+				set("alpn", c.effectiveALPN())
 			}
 			set("mode", c.stream.Mode)
 			set("extra", c.shareXHTTPExtra())
@@ -511,7 +517,15 @@ func (c *config) replaceShareEndpoint(address string) {
 }
 
 func (p shareProfile) export(o ShareOptions) (string, error) {
-	if p.stream.Active().Headers != "" {
+	stream := p.configuredStream().Active()
+	if stream.RawHTTP() {
+		if stream.Method != "" || stream.RawHTTPPaths != "" || stream.Headers != "" ||
+			stream.RawHTTPResponseHeaders != "" || stream.RawHTTPStatus != http.StatusOK {
+			return "", errors.New("custom RAW HTTP settings cannot be represented in a share link")
+		}
+		p.stream.Path, p.stream.RawHTTPPaths = stream.Path, ""
+	}
+	if stream.Headers != "" {
 		return "", errors.New("requestHeaders: custom headers cannot be represented in a share link")
 	}
 	if p.stream.Network == "ws" {

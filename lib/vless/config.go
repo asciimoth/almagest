@@ -50,6 +50,7 @@ type config struct {
 	address, uuidSecret, tlsConfig, serverName, alpn, shareLabel string
 	tlsFingerprint, certPins, verifyNames, realitySpiderX        string
 	echConfigList, echKeySecret                                  string
+	rawHTTPMethod, rawHTTPRequestHeaders                         string
 	tlsEnabled                                                   bool
 	users                                                        []user
 }
@@ -182,7 +183,9 @@ func (c config) effectiveDownloadAddress() string {
 func (c config) configuredStream() streamtransport.Profile {
 	stream := c.stream
 	stream.HTTP2 = stream.Network == "http" && (c.alpn == "h2" || c.tlsEnabled && c.alpn == "")
-	if c.server {
+	if stream.RawHTTP() {
+		stream.Method, stream.Headers = c.rawHTTPMethod, c.rawHTTPRequestHeaders
+	} else if c.server {
 		stream.Headers = ""
 	}
 	stream.HTTP1 = stream.Network == "xhttp" && c.alpn == "http/1.1"
@@ -260,6 +263,8 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 	}{
 		{"address", &c.address}, {"muxProtocol", &c.mux.Protocol},
 		{"httpMethod", &c.stream.Method},
+		{"rawHttpMethod", &c.rawHTTPMethod},
+		{"rawHttpPaths", &c.stream.RawHTTPPaths},
 		{"earlyDataHeaderName", &c.stream.EarlyDataHeaderName}, {"grpcMode", &c.stream.GRPCMode},
 		{"network", &c.stream.Network}, {"headerType", &c.stream.HeaderType},
 		{"mkcpSeed", &c.stream.MKCPSeed}, {"mkcpMasks", &c.stream.MKCPMasks},
@@ -302,12 +307,17 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 		}
 	}
 	// Header values can contain significant non-ASCII whitespace.
-	if raw, ok := values["requestHeaders"]; ok {
-		headers, ok := formular.StringValue(raw)
-		if !ok {
-			return c, errors.New("invalid requestHeaders")
+	for key, field := range map[string]*string{
+		"requestHeaders": &c.stream.Headers, "rawHttpRequestHeaders": &c.rawHTTPRequestHeaders,
+		"rawHttpResponseHeaders": &c.stream.RawHTTPResponseHeaders,
+	} {
+		if raw, ok := values[key]; ok {
+			headers, ok := formular.StringValue(raw)
+			if !ok {
+				return c, fmt.Errorf("invalid %s", key)
+			}
+			*field = headers
 		}
-		c.stream.Headers = headers
 	}
 	for key, field := range map[string]*streamtransport.XHTTPLayout{
 		"xhttpLayout": &c.stream.XHTTP, "downloadXhttpLayout": &c.stream.DownloadXHTTP,
@@ -336,7 +346,11 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			*field = list
 		}
 	}
-	for key, field := range map[string]*streamtransport.LimitRange{"maxConcurrency": &c.stream.Xmux.Concurrency, "maxConnections": &c.stream.Xmux.Connections, "cMaxReuseTimes": &c.stream.Xmux.Reuse, "hMaxRequestTimes": &c.stream.Xmux.Requests, "hMaxReusableSecs": &c.stream.Xmux.Lifetime} {
+	for key, field := range map[string]*streamtransport.LimitRange{
+		"maxConcurrency": &c.stream.Xmux.Concurrency, "maxConnections": &c.stream.Xmux.Connections,
+		"cMaxReuseTimes": &c.stream.Xmux.Reuse, "hMaxRequestTimes": &c.stream.Xmux.Requests,
+		"hMaxReusableSecs": &c.stream.Xmux.Lifetime,
+	} {
 		if raw, ok := values[key]; ok {
 			text, ok := formular.StringValue(raw)
 			if !ok {
@@ -353,15 +367,25 @@ func (c config) withValues(values map[string]any, stored bool) (config, error) {
 			*field = r
 		}
 	}
+	for key, field := range map[string]*streamtransport.LimitRange{
+		"scMaxEachPostBytes": &c.stream.PostBytesRange, "scMinPostsIntervalMs": &c.stream.PostIntervalMSRange,
+	} {
+		if raw, ok := values[key]; ok {
+			r, err := parsePostLimit(raw)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", key, err)
+			}
+			*field = r
+		}
+	}
 	for key, field := range map[string]*int{
-		"maxEarlyData":         &c.stream.MaxEarlyData,
-		"maxTimeDiff":          &c.maxTimeDiff,
-		"muxMaxConnections":    &c.mux.Connections,
-		"hKeepAlivePeriod":     &c.stream.Xmux.KeepAlive,
-		"muxMaxStreams":        &c.mux.Streams,
-		"scMaxEachPostBytes":   &c.stream.MaxPostBytes,
-		"scMinPostsIntervalMs": &c.stream.MinPostIntervalMS,
-		"scMaxBufferedPosts":   &c.stream.MaxBufferedPosts,
+		"maxEarlyData":       &c.stream.MaxEarlyData,
+		"maxTimeDiff":        &c.maxTimeDiff,
+		"muxMaxConnections":  &c.mux.Connections,
+		"hKeepAlivePeriod":   &c.stream.Xmux.KeepAlive,
+		"muxMaxStreams":      &c.mux.Streams,
+		"scMaxBufferedPosts": &c.stream.MaxBufferedPosts,
+		"rawHttpStatus":      &c.stream.RawHTTPStatus,
 	} {
 		if raw, ok := values[key]; ok {
 			value, ok := formular.IntValue(raw)
@@ -560,6 +584,36 @@ func parseUsers(raw any, stored bool) ([]user, error) {
 	return users, nil
 }
 
+func parsePostLimit(raw any) (streamtransport.LimitRange, error) {
+	// Earlier profiles could store any integer in an inactive POST field.
+	// The stream validates its bounds when packet-up uses the field.
+	if n, ok := formular.IntValue(raw); ok {
+		return streamtransport.LimitRange{Min: n, Max: n}, nil
+	}
+	text, ok := formular.StringValue(raw)
+	if !ok {
+		return streamtransport.LimitRange{}, errors.New("enter a number or a range")
+	}
+	if n, err := strconv.Atoi(text); err == nil {
+		return streamtransport.LimitRange{Min: n, Max: n}, nil
+	}
+	return streamtransport.ParseRange(text)
+}
+
+func postLimit(scalar int, r streamtransport.LimitRange) streamtransport.LimitRange {
+	if r == (streamtransport.LimitRange{}) {
+		return streamtransport.LimitRange{Min: scalar, Max: scalar}
+	}
+	return r
+}
+
+func postLimitValue(r streamtransport.LimitRange) any {
+	if r.Min == r.Max {
+		return r.Min
+	}
+	return r.String()
+}
+
 func (c config) values() map[string]any {
 	v := map[string]any{"address": c.address, "udpEnabled": c.udpEnabled, "tlsEnabled": c.tlsEnabled, "serverName": c.serverName, "alpn": c.alpn}
 	v["muxPadding"] = c.mux.Padding
@@ -576,6 +630,11 @@ func (c config) values() map[string]any {
 	v["path"] = c.stream.Path
 	v["httpMethod"] = c.stream.Method
 	v["requestHeaders"] = c.stream.Headers
+	v["rawHttpMethod"] = c.rawHTTPMethod
+	v["rawHttpRequestHeaders"] = c.rawHTTPRequestHeaders
+	v["rawHttpPaths"] = c.stream.RawHTTPPaths
+	v["rawHttpStatus"] = c.stream.RawHTTPStatus
+	v["rawHttpResponseHeaders"] = c.stream.RawHTTPResponseHeaders
 	v["earlyDataHeaderName"] = c.stream.EarlyDataHeaderName
 	v["grpcMode"] = c.stream.GRPCMode
 	v["maxEarlyData"] = c.stream.MaxEarlyData
@@ -585,7 +644,7 @@ func (c config) values() map[string]any {
 	v["xhttpLayout"] = xhttpLayoutText(c.stream.XHTTP, false)
 	v["downloadXhttpLayout"] = xhttpLayoutText(c.stream.DownloadXHTTP, c.stream.IndependentDownloadLayout)
 	v["downloadHost"], v["downloadPath"] = c.stream.DownloadHost, c.stream.DownloadPath
-	v["scMaxEachPostBytes"] = c.stream.MaxPostBytes
+	v["scMaxEachPostBytes"] = postLimitValue(postLimit(c.stream.MaxPostBytes, c.stream.PostBytesRange))
 	if !c.server {
 		v["packetEncoding"] = c.packetEncoding
 		v["downloadCertPins"], v["downloadVerifyNames"] = c.downloadCertPins, c.downloadVerifyNames
@@ -604,7 +663,7 @@ func (c config) values() map[string]any {
 		v["hMaxReusableSecs"] = c.stream.Xmux.Lifetime.String()
 		v["hKeepAlivePeriod"] = c.stream.Xmux.KeepAlive
 		v["downloadAddress"] = c.downloadAddress
-		v["scMinPostsIntervalMs"] = c.stream.MinPostIntervalMS
+		v["scMinPostsIntervalMs"] = postLimitValue(postLimit(c.stream.MinPostIntervalMS, c.stream.PostIntervalMSRange))
 	} else {
 		v["scMaxBufferedPosts"] = c.stream.MaxBufferedPosts
 	}

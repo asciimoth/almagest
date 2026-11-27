@@ -68,6 +68,8 @@ python3 xhttp_transfer.py serve 20190 >"$E2E_RUNTIME/xhttp-target.log" 2>&1 &
 split_forwarders+=("$!")
 python3 xhttp_transfer.py proxy 20224 20220 >"$E2E_RUNTIME/xhttp-proxy.log" 2>&1 &
 split_forwarders+=("$!")
+python3 xhttp_transfer.py packet-proxy 20204 20201 >"$E2E_RUNTIME/xhttp-ranges.log" 2>&1 &
+split_forwarders+=("$!")
 mihomo -d "$PWD/mihomo" -f "$PWD/mihomo-layout.json" >"$E2E_RUNTIME/mihomo-layout.log" 2>&1 &
 split_forwarders+=("$!")
 for port in 20254 20255 20274 20275 20277; do
@@ -326,7 +328,22 @@ split_forwarders+=("$!")
 retry "$ALMAGEST_E2E_TIMEOUT" 'RAW HTTP relay' nc -z 127.0.0.1 20324 || fail 'RAW HTTP relay did not bind'
 wait_node_label "$(node_id_by_name 'Server RAW HTTP')" '127.0.0.1:20320' || fail 'RAW HTTP listener unavailable'
 wait_socks_listener 20323
-reverse_get 20323 http://127.0.0.1:18090/ 'Almagest target' || fail 'fragmented Xray RAW HTTP request'
+both_raw_paths() {
+ reverse_get 20323 http://127.0.0.1:18090/ 'Almagest target' &&
+   grep -Fxq 'exchanged /raw-header and 202' "$E2E_RUNTIME/raw-http-relay.log" &&
+   grep -Fxq 'exchanged /raw-alt and 202' "$E2E_RUNTIME/raw-http-relay.log"
+}
+retry "$ALMAGEST_E2E_TIMEOUT" 'both Xray RAW HTTP request paths' both_raw_paths || fail 'fragmented Xray RAW HTTP request'
+wait_socks_listener 20326
+expect_rejection 20326 http://127.0.0.1:18090/
+grep -Fxq 'rejected /outside' "$E2E_RUNTIME/raw-http-relay.log" || fail 'RAW HTTP listener route check'
+wait_socks_listener 20329
+retry "$ALMAGEST_E2E_TIMEOUT" 'Xray RAW HTTP 202 response' reverse_get 20329 http://127.0.0.1:18091/ 'Xray target'
+raw_responses="$(grep -Fxc 'exchanged /raw-peer and 202' "$E2E_RUNTIME/raw-http-relay.log")" || fail 'RAW HTTP response bytes'
+raw_status_node="$(node_id_by_name 'Client RAW HTTP configured status')"
+cli graph apply-menu --node "$raw_status_node" --json '{"config":{"rawHttpStatus":200}}' >/dev/null
+expect_rejection 20329 http://127.0.0.1:18091/
+[[ "$(grep -Fxc 'exchanged /raw-peer and 202' "$E2E_RUNTIME/raw-http-relay.log")" -gt "$raw_responses" ]] || fail 'RAW HTTP status rejection did not receive the peer response'
 raw_http_node="$(node_id_by_name 'Import raw-header')"
 raw_http_link="$(jq -r '."raw-header"' routing-links.json)"
 preview="$(vless_share preview "$raw_http_node" "$raw_http_link" | jq -r '.')"
@@ -405,7 +422,7 @@ for entry in 'upgrade 20012' 'empty 20022' 'escaped 20032' 'reality 20042' 'visi
 done
 wait_node_label "$(node_id_by_name 'Server reality-grpc')" 127.0.0.1:20100 || fail 'gRPC REALITY listener unavailable'
 wait_socks_listener 20111
-retry "$ALMAGEST_E2E_TIMEOUT" 'Xray client with REALITY minimum version 1.8.3' reverse_get 20111 http://127.0.0.1:18091/ 'Xray target'
+retry "$ALMAGEST_E2E_TIMEOUT" 'Xray client with REALITY minimum version 1.8.4' reverse_get 20111 http://127.0.0.1:18091/ 'Xray target'
 for entry in 'reality-grpc 20102' 'reality-grpc-key 20107' 'reality-grpc-route 20108' 'reality-grpc-version 20109' 'reality-grpc-key-share 20110'; do
  read -r profile port <<< "$entry"
  id="$(node_id_by_name "Import $profile")"
@@ -418,7 +435,7 @@ for entry in 'reality-grpc 20102' 'reality-grpc-key 20107' 'reality-grpc-route 2
  vless_share import "$id" "$link" >/dev/null
  wait_socks_listener "$port"
  if [[ $profile == reality-grpc ]]; then
-   retry "$ALMAGEST_E2E_TIMEOUT" 'Xray gRPC REALITY server with exact version 1.8.2' reverse_get "$port" http://127.0.0.1:18091/ 'Xray target'
+   retry "$ALMAGEST_E2E_TIMEOUT" 'Xray gRPC REALITY server with exact version 1.8.3' reverse_get "$port" http://127.0.0.1:18091/ 'Xray target'
    export_link="$(vless_share export "$id" | jq -r '.')"
    [[ $export_link == *'fp=hellochrome_133&'* && $export_link == *'authority=127.0.0.1%3A20101&'* ]] || fail 'gRPC REALITY fingerprint and authority round trip'
    vless_share import "$id" "$export_link" >/dev/null
@@ -466,13 +483,22 @@ for entry in '20200 packet-up cleartext' '20210 packet-up tls' '20220 packet-up 
    fi
    wait_socks_listener "$((base+2))"
    check_xhttp_transfer "$((base+2))" "Almagest $label client"
+   if [[ $base == 20200 ]]; then
+     python3 xhttp_transfer.py verify-packet-ranges "$E2E_RUNTIME/xhttp-ranges.log" 2
+   fi
    if [[ $mode == packet-up ]]; then
      export_security=''
      if [[ $security == cleartext ]]; then export_security=none; fi
      export_link="$(vless_share export "$id" '' "$export_security" | jq -r '.')"
      [[ $export_link == *'alpn=http%2F1.1&'* ]] || fail "XHTTP HTTP/1.1 ALPN missing from $security export"
+     if [[ $base == 20200 ]]; then
+       python3 xhttp_transfer.py verify-packet-links "$link" "$export_link"
+     fi
      vless_share import "$id" "$export_link" >/dev/null
      check_xhttp_transfer "$((base+2))" "Almagest $label reimport"
+     if [[ $base == 20200 ]]; then
+       python3 xhttp_transfer.py verify-packet-ranges "$E2E_RUNTIME/xhttp-ranges.log" 4
+     fi
    fi
  fi
  check_xhttp_transfer "$((base+3))" "Xray $label client"
