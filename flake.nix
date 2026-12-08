@@ -323,13 +323,13 @@
       gofmtHook = pkgs.writeShellScript "gofmt-hook" ''
         if printf '%s\n' "$@" | ${pkgs.gnugrep}/bin/grep -q '^flake\.'; then
           ${pkgs.git}/bin/git ls-files -z -- '*.go' \
-            | ${pkgs.findutils}/bin/xargs -0 -r ${pkgs.go}/bin/gofmt -w
+            | ${pkgs.findutils}/bin/xargs -0 -r ${go12611}/bin/gofmt -w
           exit
         fi
 
         for file in "$@"; do
           if [[ "$file" == *.go ]]; then
-            ${pkgs.go}/bin/gofmt -w "$file"
+            ${go12611}/bin/gofmt -w "$file"
           fi
         done
       '';
@@ -349,7 +349,7 @@
       '';
 
       golangciLintHook = goDirectoryHook "golangci-lint-hook" "${pkgs.golangci-lint}/bin/golangci-lint run ./...";
-      govetHook = goDirectoryHook "govet-hook" "${pkgs.go}/bin/go vet ./...";
+      govetHook = goDirectoryHook "govet-hook" "${go12611}/bin/go vet ./...";
 
       checks = {
         pre-commit-check = pre-commit-hooks.lib.${system}.run {
@@ -506,7 +506,7 @@
         WINVM_OVMF_VARS = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd";
         buildInputs = with pkgs; [
           actionlint
-          go
+          go12611
           golangci-lint
           govulncheck
           gopls
