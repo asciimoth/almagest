@@ -1,4 +1,3 @@
-import { openVlessShare } from "./vless_share.js";
 import { drawGraphNodeLabel, installGraphLabelHover } from "./graph_node_label.js";
 import { computeGraphNodeSize } from "./graph_node_size.js";
 import {
@@ -3018,24 +3017,32 @@ function mountMenu(nodeID: number): void {
   destroyMenu();
   const menuRoot = document.getElementById("node-menu");
   if (!menuRoot) return;
+  const menu = new FormularMenu("node-menu", nodeMenuID(nodeID), (message: unknown) => {
+    void tryBackend("formular", { id: nodeID, message }).then((reply) => {
+      if (selectedMenu?.menu !== menu) return;
+      // Direct replies are scoped to this panel and may contain private dialog results.
+      if (reply && typeof reply === "object" && "type" in reply) {
+        feedSelectedMenu(reply);
+      } else if (reply === null) {
+        const action = message as { type: string; menuId: string; menuGeneration: number; dialogId: string; invocationId: string };
+        if (action.type === "dialog.action") {
+          menu.feed({
+            type: "dialog.action.result", status: "error",
+            menuId: action.menuId, menuGeneration: action.menuGeneration,
+            dialogId: action.dialogId, invocationId: action.invocationId,
+            text: localizedText("node.dialog.action_failed", "The dialog request failed."),
+          });
+        }
+      }
+    });
+  }, {
+    defaultTheme: false,
+    selectors: (selector: string) => formularSelectorValues(nodeID, selector),
+    renderMultilineTextInput: createFormularMultilineHighlightRenderer(),
+  });
   selectedMenu = {
     node: nodeID,
-    menu: new FormularMenu("node-menu", nodeMenuID(nodeID), (message: unknown) => {
-      const action = message as { type?: string; blockId?: string; buttonId?: string; elementPath?: { elementId: string }[] };
-      const cls = snapshot.nodes[String(nodeID)]?.class;
-      if ((cls === "almagest/VlessClient" || cls === "almagest/VlessServer") &&
-          action.type === "button.press" && action.blockId === "config" &&
-          (action.buttonId === "importShare" || action.buttonId === "exportShare")) {
-        openVlessShare(nodeID, action.buttonId === "importShare", action.elementPath?.[0]?.elementId ?? "",
-          (method, payload) => request("secrets", method, payload));
-        return;
-      }
-      tryBackend("formular", { id: nodeID, message });
-    }, {
-      defaultTheme: false,
-      selectors: (selector: string) => formularSelectorValues(nodeID, selector),
-      renderMultilineTextInput: createFormularMultilineHighlightRenderer(),
-    }),
+    menu,
     stopCodeHighlighting: observeFormularCodeLabels(menuRoot),
     receivedSnapshot: false,
   };
@@ -3064,7 +3071,12 @@ function destroyMenu(): void {
 
 function feedMenu(notification: WorkspaceNotification): void {
   if (!selectedMenu || notification.id !== selectedMenu.node || !notification.formular) return;
-  const message = notification.formular as {
+  feedSelectedMenu(notification.formular);
+}
+
+function feedSelectedMenu(input: unknown): void {
+  if (!selectedMenu) return;
+  const message = input as {
     type?: unknown;
     blocks?: unknown;
     dialog?: { kind?: unknown };
@@ -3080,7 +3092,7 @@ function feedMenu(notification: WorkspaceNotification): void {
       log("frontend", "error", text);
       notifyError(text);
     } else if (message.type === "dialog.create" && message.dialog?.kind === "captcha") {
-      log("frontend", "debug", `Captcha dialog opened for node ${notification.id}.`);
+      log("frontend", "debug", `Captcha dialog opened for node ${selectedMenu.node}.`);
     }
   } catch (error) {
     if (message.type !== "dialog.create") throw error;

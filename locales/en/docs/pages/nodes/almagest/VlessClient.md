@@ -56,9 +56,9 @@ wrapper or forwarder handles TLS, enter its dial address and check that it
 provides the settings in the preview.
 
 Share-link import accepts either ID form. Export uses the mapped UUID, as
-specified by the Xray share-link standard. Select **Export share link** to show
-the URI with its UUID. For external TLS, enter the public endpoint, its server
-name, and any required ALPN.
+specified by the Xray share-link standard. Turn on **Show advanced options** and
+select **Export share link** to show the URI with its UUID. For external TLS,
+enter the public endpoint, its server name, and any required ALPN.
 
 Use the following query fields to share additional Almagest client settings.
 
@@ -123,7 +123,7 @@ For Vision, set **VLESS flow** to `xtls-rprx-vision` and select the same flow on
 the server user. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
 Encryption. On an HTTP transport, Vision requires VLESS Encryption.
 
-For REALITY, select `reality` in **Built-in security**. Enter the server's DNS
+For REALITY, select `reality` in **Transport security**. Enter the server's DNS
 name, X25519 public key (unpadded base64url), and short ID. Select a client
 fingerprint: `chrome120` (default), `chrome133`, `edge85`, `firefox120`,
 `ios14`, or `safari16`. The public key verifies the server. The UUID secret
@@ -149,21 +149,20 @@ VLESS credential. A share link carries this public key in `pqv`. For an
 independent REALITY download connection, use **Download ML-DSA-65 verification
 key**.
 
-Keep **Built-in TLS** enabled for REALITY. For UDP destinations, select **Enable
-UDP**. On a raw REALITY stream with empty flow, select `native` for one
-destination per stream or `xudp` for addressed datagrams. In the tested Xray
-profile, ports 53 and 443 use native UDP and port 20660 uses XUDP. Select `xudp`
-for Vision or for UDP over other REALITY transports. The client flow
-`xtls-rprx-vision` blocks datagrams to destination port 443. Select
-`xtls-rprx-vision-udp443` to allow them. Both client flows use
+For UDP destinations, select **Enable UDP**. On a raw REALITY stream with empty
+flow, select `native` for one destination per stream or `xudp` for addressed
+datagrams. In the tested Xray profile, ports 53 and 443 use native UDP and port
+20660 uses XUDP. Select `xudp` for Vision or for UDP over other REALITY
+transports. The client flow `xtls-rprx-vision` blocks datagrams to destination
+port 443. Select `xtls-rprx-vision-udp443` to allow them. Both client flows use
 `xtls-rprx-vision` on the server user.
 
-To use external TLS, disable **Built-in TLS** and connect **out** to a
-[TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. With VLESS
-encryption set to `none`, this link carries the UUID and payload in cleartext.
-Use a bare stream only on an explicitly trusted path. External TLS cannot
-support features that need direct access to the TLS connection, such as REALITY
-and Vision with encryption set to `none`.
+To use external TLS, set **Transport security** to `none` and connect **out** to
+a [TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. With
+VLESS encryption set to `none`, this link carries the UUID and payload in
+cleartext. Use a bare stream only on an explicitly trusted path. External TLS
+cannot support features that need direct access to the TLS connection, such as
+REALITY and Vision with encryption set to `none`.
 
 Restore either VLESS example from **Snapshots → Examples**, then send a request
 from **HTTP Client**. Each example includes a demo UUID in its database. Only
@@ -173,12 +172,12 @@ from **HTTP Client**. Each example includes a demo UUID in its database. Only
 
 Select `kcp` and connect **out** to a Network that supports UDP. Set **mKCP
 seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
-the transport defaults. Disable **Built-in TLS**, leave the VLESS flow empty,
-and set VLESS encryption and **Mux protocol** to `none`. For UDP destinations,
-select **Enable UDP** and choose `native` or `xudp`. Each TCP connection or UDP
-association uses its own mKCP stream. mKCP shutdown closes both directions of
-the stream. Use this profile on a trusted route. Anyone who knows the seed can
-decode the mKCP traffic.
+the transport defaults. Set **Transport security** to `none`, leave the VLESS
+flow empty, and set VLESS encryption and **Mux protocol** to `none`. For UDP
+destinations, select **Enable UDP** and choose `native` or `xudp`. Each TCP
+connection or UDP association uses its own mKCP stream. mKCP shutdown closes
+both directions of the stream. Use this profile on a trusted route. Anyone who
+knows the seed can decode the mKCP traffic.
 
 Import a link with `type=kcp` and a seeded `mkcp-legacy` mask in `fm`, or with
 the legacy `seed` parameter and optional `headerType`. Links may explicitly

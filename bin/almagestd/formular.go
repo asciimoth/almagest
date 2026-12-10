@@ -30,6 +30,10 @@ func decodeFormularMessage(data json.RawMessage) (any, error) {
 		return decodeFormularMessageAs[formular.AutocompleteRequestMessage](data)
 	case formular.MessageDialogResponse:
 		return decodeFormularMessageAs[formular.DialogResponseMessage](data)
+	case formular.MessageDialogAction:
+		return decodeFormularMessageAs[formular.DialogActionMessage](data)
+	case formular.MessageDialogCancel:
+		return decodeFormularMessageAs[formular.DialogCancelMessage](data)
 	default:
 		return nil, fmt.Errorf("unsupported formular message type %q", base.Type)
 	}

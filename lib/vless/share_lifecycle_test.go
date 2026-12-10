@@ -224,7 +224,7 @@ func TestShareImportRollbackAndPrivateExport(t *testing.T) {
 	node := testkit.NodeIDByName(t, e.Engine, "main", "client")
 	e.SubscribeMenus(node)
 	const id = "00112233-4455-4677-8899-aabbccddeeff"
-	req := vless.ShareAction{Node: node, URI: "vless://" + id + "@[2001:db8::1]:443?security=none#Office%20VPN"}
+	req := vless.ShareAction{Node: node, URI: "vless://" + id + "@[2001:db8::1]:443?security=none&type=ws&path=%2Frelay#Office%20VPN"}
 	preview, err := vless.RunShareAction(e.Engine, "vless_preview", req)
 	if err != nil || strings.Contains(preview, id) || !strings.Contains(preview, "Office VPN") || e.Secrets.SecretCount() != 0 {
 		t.Fatal("invalid preview", err)
@@ -249,6 +249,19 @@ func TestShareImportRollbackAndPrivateExport(t *testing.T) {
 			t.Fatal("failed import changed existing node")
 		}
 	}
+	e2etest.Eventually(t, func() bool {
+		menu := e.Menu(node)
+		block, ok := e2etest.FindBlock(menu, "config")
+		if !ok || !menu.Force {
+			return false
+		}
+		for _, item := range block.Items {
+			if item.ID == "network" {
+				return item.Value == "ws"
+			}
+		}
+		return false
+	}, "import replaces the visible menu draft with the saved transport")
 	export := vless.ShareAction{Node: node, ShareOptions: vless.ShareOptions{Security: "none"}}
 	link, err := vless.RunShareAction(e.Engine, "vless_export", export)
 	if err != nil || !strings.Contains(link, id+"@[2001:db8::1]:443") || !strings.HasSuffix(link, "#Office%20VPN") || e.Secrets.SecretCount() != 1 {

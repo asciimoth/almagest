@@ -1819,7 +1819,7 @@
           },
           "mkcpSeed": {
             "label": "mKCP seed",
-            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Disable Built-in TLS for mKCP."
+            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Set Transport security to none for mKCP."
           },
           "host": {
             "label": "HTTP host"
@@ -1965,10 +1965,6 @@
           "packetEncoding": {
             "label": "Packet encoding"
           },
-          "tlsEnabled": {
-            "label": "Built-in TLS",
-            "help": "Disable for mKCP or when a TLS wrapper or external endpoint provides TLS. Features that need direct TLS access require built-in TLS."
-          },
           "alpn": {
             "label": "ALPN",
             "help": "Enter one application protocol per line."
@@ -1980,7 +1976,7 @@
             "label": "UUID secret"
           },
           "tlsConfig": {
-            "label": "TLS config"
+            "label": "TLS verification policy"
           },
           "tlsFingerprint": {
             "label": "TLS client fingerprint",
@@ -1994,9 +1990,9 @@
             "label": "TLS certificate verification names",
             "help": "Separate names with commas. The certificate must match at least one name. This field does not change SNI."
           },
-          "security": {
-            "label": "Built-in security",
-            "help": "Leave empty for ordinary TLS or select reality."
+          "transportSecurity": {
+            "label": "Transport security",
+            "help": "Select none for mKCP or when a separate TLS wrapper handles transport security."
           },
           "shortId": {
             "label": "REALITY short ID",
@@ -2029,7 +2025,7 @@
           },
           "mkcpSeed": {
             "label": "mKCP seed",
-            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Disable Built-in TLS for mKCP."
+            "help": "Enter the value from the peer's mkcp-legacy UDP mask. Set Transport security to none for mKCP."
           },
           "host": {
             "label": "HTTP host"
@@ -2110,10 +2106,6 @@
             "label": "Enable UDP",
             "help": "Use WebSocket or raw TCP without an HTTP header for UDP with VLESS Encryption. Accept native UDP, XUDP, and packetaddr for forward and reverse access users. Vision users use XUDP. Forward XUDP recovery requires a nonzero global ID, the same user and route, and a new carrier within one minute."
           },
-          "tlsEnabled": {
-            "label": "Built-in TLS",
-            "help": "Disable for mKCP or when a TLS wrapper or external endpoint provides TLS. Features that need direct TLS access require built-in TLS."
-          },
           "alpn": {
             "label": "ALPN",
             "help": "Enter one application protocol per line."
@@ -2123,7 +2115,7 @@
           },
           "users": {
             "label": "Users",
-            "help": "Select a UUID secret, or apply an empty row to generate one.",
+            "help": "Select a UUID secret, or apply an empty row and then select Generate UUID.",
             "templates": {
               "user": {
                 "label": "User",
@@ -2155,9 +2147,9 @@
               }
             }
           },
-          "security": {
-            "label": "Built-in security",
-            "help": "Leave empty for ordinary TLS or select reality."
+          "transportSecurity": {
+            "label": "Transport security",
+            "help": "Select none for mKCP or when a separate TLS wrapper handles transport security."
           },
           "serverNames": {
             "label": "REALITY server names",

@@ -244,6 +244,7 @@ type apiSession struct {
 
 	engineSubscriptions []uint64
 	logSubscriptions    []uint64
+	vlessDialog         *vlessShareDialog
 
 	dnsMu                   sync.Mutex
 	dnsNextSubscriptionID   uint64
@@ -277,6 +278,7 @@ func (a *AdminAPI) newAPISession(engine almagest.Engine, logf *LogFactory, send 
 }
 
 func (s *apiSession) close() {
+	s.vlessDialog = nil
 	for _, id := range s.engineSubscriptions {
 		s.engine.UnsubscribeNotifications(id)
 	}
@@ -515,6 +517,9 @@ func (s *apiSession) handleEngineMessage(msg api.Message) (api.Message, error) {
 			return newRequestError(msg.ID, api.ErrorInvalidPayload, err.Error())
 		}
 		s.engine.UnsubscribeNodeMenu(req.Workspace, req.Node, req.SubscriptionID)
+		if req.Workspace == almagest.MainWorkspace && s.vlessDialog != nil && s.vlessDialog.node == req.Node {
+			s.vlessDialog = nil
+		}
 		return api.NewResponse(msg.ID, struct{}{})
 
 	case api.MethodEngineWorkspaceSnapshot:
@@ -792,6 +797,9 @@ func (s *apiSession) handleEngineMessage(msg api.Message) (api.Message, error) {
 		message, err := decodeFormularMessage(req.Message)
 		if err != nil {
 			return newRequestError(msg.ID, api.ErrorInvalidPayload, err.Error())
+		}
+		if reply, handled := s.handlePrivateFormular(req.Workspace, req.Node, message); handled {
+			return api.NewResponse(msg.ID, reply)
 		}
 		// Preserve the send API's no-op success response for an unavailable
 		// workspace, but do not acknowledge a valid send before node delivery.

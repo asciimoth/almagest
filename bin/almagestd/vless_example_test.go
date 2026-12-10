@@ -19,6 +19,7 @@ import (
 	"github.com/asciimoth/almagest/lib/testkit/httpe2etest"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
+	"github.com/asciimoth/pasta/pasta"
 )
 
 func TestVlessExamples(t *testing.T) {
@@ -286,4 +287,90 @@ func TestVlessShareAdminAPI(t *testing.T) {
 	if !strings.HasPrefix(uri, "vless://"+id+"@vpn.example:8443?") || !strings.HasSuffix(uri, "#Work") {
 		t.Fatal("invalid private export response")
 	}
+
+	t.Run("form dialog", func(t *testing.T) {
+		other := session.admin.newAPISession(engine, nil, nil)
+		defer other.close()
+		formularCall := func(from *apiSession, m any) json.RawMessage {
+			t.Helper()
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := from.handleMessage(mustRequest(t, "formular", api.SurfaceEngine,
+				string(api.MethodEngineSendNodeFormularMessage), api.SendNodeFormularMessageRequest{
+					Workspace: almagest.MainWorkspace, Node: node, Message: raw,
+				}))
+			if err != nil || response.Error != nil {
+				t.Fatalf("Formular request failed: %v %v", err, response.Error)
+			}
+			return response.Result
+		}
+		base := formular.MessageBase{Type: formular.MessageButtonPress, MenuID: pasta.NodeMenuID(node), MenuGeneration: 1, BlockGeneration: 1}
+		open := func(from *apiSession, button string) formular.Dialog {
+			t.Helper()
+			raw := formularCall(from, formular.ButtonPressMessage{MessageBase: base, BlockID: "config", ButtonID: button})
+			var created formular.DialogCreateMessage
+			if err := json.Unmarshal(raw, &created); err != nil {
+				t.Fatal(err)
+			}
+			if err := created.Validate(); err != nil || created.Dialog.Kind != formular.DialogKindForm {
+				t.Fatal("expected a valid native form dialog", err)
+			}
+			return created.Dialog
+		}
+		action := func(from *apiSession, dialog formular.Dialog, id, invocation string, values map[string]any) formular.DialogActionResultMessage {
+			t.Helper()
+			raw := formularCall(from, formular.DialogActionMessage{
+				MessageBase: formular.MessageBase{Type: formular.MessageDialogAction, MenuID: base.MenuID, MenuGeneration: 1},
+				DialogID:    dialog.ID, ActionID: id, InvocationID: invocation, Values: values,
+			})
+			var result formular.DialogActionResultMessage
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+			if err := result.Validate(); err != nil || result.DialogID != dialog.ID || result.InvocationID != invocation {
+				t.Fatal("expected a correlated dialog result", err)
+			}
+			return result
+		}
+		importDialog := open(session, "importShare")
+		values := map[string]any{"uri": link}
+		if got := action(session, importDialog, "apply", "early", values); got.Status != formular.StatusError {
+			t.Fatal("applied without a preview")
+		}
+		bad := map[string]any{"uri": link, "localEndpoint": "forwarder/path:443"}
+		if got := action(session, importDialog, "preview", "invalid", bad); got.Status != formular.StatusError || got.Close {
+			t.Fatal("invalid preview should leave the dialog open")
+		}
+		if got := action(session, importDialog, "preview", "preview", values); got.Status != formular.StatusOK || got.Close ||
+			strings.Contains(got.Text, id) || !strings.Contains(got.Text, "name.example") {
+			t.Fatal("expected a redacted preview")
+		}
+		edited := map[string]any{"uri": link, "localEndpoint": "127.0.0.1:9999"}
+		if got := action(session, importDialog, "apply", "edited", edited); got.Status != formular.StatusError {
+			t.Fatal("applied unpreviewed values")
+		}
+		if got := action(other, importDialog, "apply", "other", values); got.Status != formular.StatusError {
+			t.Fatal("another API session could apply the dialog")
+		}
+		if got := action(session, importDialog, "apply", "approved", values); got.Status != formular.StatusOK || !got.Close {
+			t.Fatalf("could not apply a matching preview: %s", got.Text)
+		}
+		exportDialog := open(session, "exportShare")
+		exportValues := map[string]any{"security": vlessBuiltInSecurity}
+		if got := action(other, exportDialog, "export", "other", exportValues); got.Status != formular.StatusError || strings.Contains(got.Text, id) {
+			t.Fatal("another API session could read the share link")
+		}
+		if got := action(session, exportDialog, "export", "export", exportValues); got.Status != formular.StatusOK || got.Text != uri || got.Close {
+			t.Fatal("the initiating session did not receive the link")
+		}
+		formularCall(session, formular.DialogCancelMessage{
+			MessageBase: formular.MessageBase{Type: formular.MessageDialogCancel, MenuID: base.MenuID, MenuGeneration: 1},
+			DialogID:    exportDialog.ID,
+		})
+		if got := action(session, exportDialog, "export", "canceled", exportValues); got.Status != formular.StatusError {
+			t.Fatal("canceled dialog still accepts actions")
+		}
+	})
 }

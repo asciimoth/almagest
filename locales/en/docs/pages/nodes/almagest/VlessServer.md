@@ -70,15 +70,15 @@ each reply.
 The server ignores **Packet encoding** in older server profiles and removes it
 when it saves the profile.
 
-Add one row per user. Enter a display name and select a secret containing a
-canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's
-UUIDv5 mapping with the zero namespace. Case, spaces, and UTF-8 bytes must match
-exactly. Grant this node access to each secret. Unavailable, invalid, or
-duplicate IDs disable the affected rows. Duplicate checks use the mapped UUID: a
-custom ID and its mapped UUID cannot occupy separate rows. The listener stops
-when no valid users remain. Forward credential changes close current sessions
-before the new user table takes effect. Reverse credential changes close the
-affected reverse sessions.
+Add one row per user under **Users**. Enter a display name and select a secret
+containing a canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID
+uses Xray's UUIDv5 mapping with the zero namespace. Case, spaces, and UTF-8
+bytes must match exactly. Grant this node access to each secret. Unavailable,
+invalid, or duplicate IDs disable the affected rows. Duplicate checks use the
+mapped UUID: a custom ID and its mapped UUID cannot occupy separate rows. The
+listener stops when no valid users remain. Forward credential changes close
+current sessions before the new user table takes effect. Reverse credential
+changes close the affected reverse sessions.
 
 Enable **Xray UUID routing** (`vlessRoute`) to use the third UUID group as a
 route value. In this mode, the server authenticates the other 14 bytes and
@@ -117,13 +117,13 @@ external clients the CA's public certificate. Set ALPN to match the client.
 Listener TLS applies only to the connection from the client.
 
 A TLS endpoint can terminate ECH and forward the decrypted stream to this node.
-Turn off **Built-in TLS** and use a private link to that endpoint.
+Set **Transport security** to `none` and use a private link to that endpoint.
 
 For Vision, select `xtls-rprx-vision` in the user row. Each client must send the
 flow from its own row. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
 Encryption. On an HTTP transport, Vision requires VLESS Encryption.
 
-For REALITY, select `reality` in **Built-in security**. Enter one DNS name per
+For REALITY, select `reality` in **Transport security**. Enter one DNS name per
 line in **REALITY server names** and one short ID per line in **REALITY short
 IDs**. A client can use any listed name with any listed ID. Enter up to eight
 hexadecimal bytes per ID. Enter `""` to allow the empty ID. Saved profiles with
@@ -160,29 +160,29 @@ the export dialog and enter the name and short ID for that client. Enter `""` to
 select the empty ID. Leave a field blank to use its only configured value. The
 link includes the verification key when signing is enabled.
 
-Keep **Built-in TLS** enabled for REALITY. Enable UDP to accept native UDP and
-XUDP on a raw REALITY stream with empty flow. Vision users use XUDP. Use the
-server user flow `xtls-rprx-vision` for both Vision client flows. The client
-controls whether it sends datagrams to UDP port 443.
+Enable UDP to accept native UDP and XUDP on a raw REALITY stream with empty
+flow. Vision users use XUDP. Use the server user flow `xtls-rprx-vision` for
+both Vision client flows. The client controls whether it sends datagrams to UDP
+port 443.
 
-To terminate TLS elsewhere, disable **Built-in TLS** and connect **listen** to a
-[TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted private link
-from an external TLS endpoint. With VLESS decryption set to `none`, this link
-carries the UUID and payload in cleartext. External termination cannot support
-features that need direct TLS access, such as REALITY and Vision with decryption
-set to `none`. See the
+To terminate TLS elsewhere, set **Transport security** to `none` and connect
+**listen** to a [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted
+private link from an external TLS endpoint. With VLESS decryption set to `none`,
+this link carries the UUID and payload in cleartext. External termination cannot
+support features that need direct TLS access, such as REALITY and Vision with
+decryption set to `none`. See the
 [VLESS client example setup](@docs/node/almagest/VlessClient).
 
 ## Xray mKCP
 
 Select `kcp` and connect **listen** to a Network that supports UDP. Set **mKCP
 seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
-the transport defaults. Disable **Built-in TLS**, leave each user's VLESS flow
-empty, and set VLESS decryption and **Mux protocol** to `none`. Select **Enable
-UDP** to accept native UDP and XUDP. Each TCP connection or UDP association uses
-its own mKCP stream. mKCP shutdown closes both directions of the stream. Use
-this profile on a trusted route. Anyone who knows the seed can decode the mKCP
-traffic.
+the transport defaults. Set **Transport security** to `none`, leave each user's
+VLESS flow empty, and set VLESS decryption and **Mux protocol** to `none`.
+Select **Enable UDP** to accept native UDP and XUDP. Each TCP connection or UDP
+association uses its own mKCP stream. mKCP shutdown closes both directions of
+the stream. Use this profile on a trusted route. Anyone who knows the seed can
+decode the mKCP traffic.
 
 To export a user's share link, select **Plain stream** for endpoint security.
 The node config stores the seed and the exported link includes it in `fm`.
@@ -245,11 +245,11 @@ enter `{}` for independent Xray defaults.
 
 For XHTTP over HTTP/1.1, set **ALPN** to `http/1.1`. Use this setting for a
 direct cleartext connection, built-in TLS, or an HTTP/1.1 connection from a
-reverse proxy. With a proxy that terminates TLS, turn off **Built-in TLS** on
-the node and enable streaming of responses on the proxy. Use `packet-up` or
-`stream-up` with Xray 26.11.9. With HTTP/1.1, `auto` accepts both of these
-modes. A packet-up proxy must forward the numbered uploads and the chunked
-download to the same node.
+reverse proxy. With a proxy that terminates TLS, set **Transport security** to
+`none` on the node and enable streaming of responses on the proxy. Use
+`packet-up` or `stream-up` with Xray 26.11.9. With HTTP/1.1, `auto` accepts both
+of these modes. A packet-up proxy must forward the numbered uploads and the
+chunked download to the same node.
 
 For XHTTP over HTTP/3, use built-in TLS and set **ALPN** to `h3`. The **listen**
 network must support UDP. To use different HTTP versions in a split profile, set

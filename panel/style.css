@@ -3858,28 +3858,12 @@ h1 {
   white-space: normal;
 }
 
-.desktop-relogin,
-.vless-share {
+.desktop-relogin {
   max-width: min(32rem, calc(100vw - 3rem));
   padding: 1.5rem;
   border-radius: 0.75rem;
 }
 
-.desktop-relogin::backdrop,
-.vless-share::backdrop {
+.desktop-relogin::backdrop {
   background: rgb(0 0 0 / 50%);
-}
-
-.vless-share label {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.vless-share [hidden] {
-  display: none;
-}
-
-.vless-share pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }

@@ -172,10 +172,16 @@ func (n *settings) finishSave(m credentialSaved, rebuild func()) {
 	if err := errors.Join(applyErr, storeErr, cleanupErr); err != nil {
 		n.formError = err.Error()
 	}
+	if applyErr == nil && p.done != nil {
+		// Import replaces the entire profile, including any menu draft
+		// built from the old transport and credential selector.
+		nodekit.SendNodeMenuSnapshot(n.W, n.ID, true, n.block())
+	} else {
+		n.sendConfig()
+	}
 	if p.done != nil {
 		p.done <- applyErr
 	}
-	n.sendConfig()
 }
 
 func (n *settings) stopSave() {
