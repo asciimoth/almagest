@@ -47,9 +47,8 @@ func (c config) hasRoute(route uint16) bool {
 const routePortPrefix = "route "
 
 type routePort struct {
-	value   uint16
-	link    uint64
-	network links.NetworkCloser
+	value uint16
+	input networkInput
 }
 
 func (n *serverNode) restoreRoutePorts(ports []uint64) {
@@ -75,7 +74,6 @@ func (n *serverNode) reviewRoutePorts(restoring bool) error {
 	for port, route := range n.routePorts {
 		// During restore, links can arrive after the port.
 		if !restoring && !n.config.hasRoute(route.value) && !n.PortHasLinks(port) {
-			delete(n.routePorts, port)
 			n.W.RemovePortLocked(port)
 			continue
 		}
@@ -108,7 +106,7 @@ func (n *serverNode) routeNetworks() map[uint16]links.NetworkCloser {
 	}
 	for _, route := range n.routePorts {
 		if _, ok := networks[route.value]; ok {
-			networks[route.value] = route.network
+			networks[route.value] = route.input.network()
 		}
 	}
 	return networks

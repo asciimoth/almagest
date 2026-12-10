@@ -17,17 +17,17 @@ import (
 
 type clientNode struct {
 	settings
-	in, out, upstreamLink uint64
-	bootstrapPort         uint64
-	bootstrapLink         uint64
-	bootstrap             dns.Interface
-	reversePort           uint64
-	listeners             *reverseNetwork
-	reverseOutputs        links.NetworkOutputCache
-	cancelReverse         context.CancelFunc
-	upstream              links.NetworkCloser
-	network               *clientNetwork
-	outputs               links.NetworkOutputCache
+	in, out, bootstrapPort uint64
+	bootstrapLink          uint64
+	bootstrap              dns.Interface
+	bootstrapGuard         *dnsnodes.DetachedDNS
+	reversePort            uint64
+	listeners              *reverseNetwork
+	reverseOutputs         links.NetworkOutputCache
+	cancelReverse          context.CancelFunc
+	upstream               networkInput
+	network                *clientNetwork
+	outputs                links.NetworkOutputCache
 }
 
 func (n *clientNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, _ string, restored *pasta.NodeInitData, _, _, _, _ bool) error {
@@ -70,10 +70,10 @@ func (n *clientNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, 
 }
 
 func (n *clientNode) OnReady() error {
-	if !links.NetworkIsReady(n.upstream) {
+	if !n.upstream.ready() {
 		n.RequestPort(n.out)
 	}
-	if !dnsnodes.DNSIsReady(n.bootstrap) {
+	if !n.bootstrapReady() {
 		n.RequestPort(n.bootstrapPort)
 	}
 	if n.listeners != nil {
@@ -86,8 +86,8 @@ func (n *clientNode) OnReady() error {
 func (n *clientNode) OnStop() {
 	n.stopSave()
 	n.closeNetwork()
-	_ = links.CloseNetwork(n.upstream)
-	n.upstream = nil
+	n.upstream.close()
+	n.closeBootstrapGuard()
 	dnsnodes.CloseDNS(n.bootstrap)
 	n.bootstrap = nil
 	n.withdrawReverse()
@@ -128,7 +128,7 @@ func (n *clientNode) OnLinkAdd(link, port uint64, _, _ string) error {
 			n.reverseOutputs.SendLocked(n.W, n.ID, link, n.listeners)
 		}
 	case n.out:
-		n.upstreamLink = link
+		n.upstream.link = link
 		n.checkInputLink(link)
 	case n.bootstrapPort:
 		n.bootstrapLink = link
@@ -144,12 +144,10 @@ func (n *clientNode) OnLinkRemoved(link, port uint64, _, _ string) error {
 	case n.reversePort:
 		n.reverseOutputs.Close(link)
 	case n.out:
-		if link != n.upstreamLink {
+		if link != n.upstream.link {
 			return nil
 		}
-		n.upstreamLink = 0
-		_ = links.CloseNetwork(n.upstream)
-		n.upstream = nil
+		n.upstream.close()
 		n.rebuild()
 	case n.bootstrapPort:
 		if link != n.bootstrapLink {
@@ -157,6 +155,7 @@ func (n *clientNode) OnLinkRemoved(link, port uint64, _, _ string) error {
 		}
 		n.bootstrapLink = 0
 		if n.bootstrap != nil {
+			n.closeBootstrapGuard()
 			dnsnodes.CloseDNS(n.bootstrap)
 			n.setBootstrapDNS(nil)
 		}
@@ -165,7 +164,7 @@ func (n *clientNode) OnLinkRemoved(link, port uint64, _, _ string) error {
 }
 
 func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, direction string) error {
-	if linkType == dnsnodes.TypeDNS && event.ReceiverPort == n.bootstrapPort && event.Link == n.bootstrapLink && direction == "right" {
+	if linkType == dnsnodes.TypeDNS && event.ReceiverPort == n.bootstrapPort && n.bootstrapLink != 0 && event.Link == n.bootstrapLink && direction == "right" {
 		if next, changed := dnsnodes.AcceptDNSPayload(n.W, n.ID, event, n.bootstrap); changed {
 			n.setBootstrapDNS(next)
 		}
@@ -182,11 +181,10 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 		n.reverseOutputs.RefreshLocked(n.W, n.ID, event.Link, n.listeners)
 		return nil
 	}
-	if event.ReceiverPort == n.out && event.Link == n.upstreamLink && direction == "right" {
-		next, changed := links.AcceptNetworkPayload(n.W, n.ID, event, n.upstream)
-		ready := links.NetworkIsReady(next) && (!n.config.usesBootstrapDNS() || dnsnodes.DNSIsReady(n.bootstrap))
-		if changed || ready != (n.network != nil) {
-			n.upstream = next
+	if event.ReceiverPort == n.out && event.Link == n.upstream.link && direction == "right" {
+		change := n.upstream.update(n.W, n.ID, event)
+		ready := n.upstream.ready() && (!n.config.usesBootstrapDNS() || n.bootstrapReady())
+		if change == links.NetworkReplaced || ready != (n.network != nil) {
 			n.rebuild()
 			n.sendConfig()
 		}
@@ -195,13 +193,28 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 }
 
 func (n *clientNode) setBootstrapDNS(next dns.Interface) {
+	n.closeBootstrapGuard()
 	n.bootstrap = next
+	if _, detached := next.(*dnsnodes.DetachedDNS); next != nil && !detached {
+		n.bootstrapGuard = dnsnodes.NewDetachedDNS(next)
+	}
 	if n.config.usesBootstrapDNS() {
 		// Pools and discovery caches belong to the runtime that selected this
 		// resolver. Rebuild on link changes so none carry results across routes.
 		n.rebuild()
 		n.sendConfig()
 	}
+}
+
+func (n *clientNode) closeBootstrapGuard() {
+	if n.bootstrapGuard != nil {
+		dnsnodes.CloseDNS(n.bootstrapGuard)
+		n.bootstrapGuard = nil
+	}
+}
+
+func (n *clientNode) bootstrapReady() bool {
+	return n.bootstrapLink != 0 && dnsnodes.DNSIsReady(n.bootstrap)
 }
 
 func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
@@ -212,8 +225,8 @@ func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
 		return nil
 	}
 	if msg, ok := m.Payload.(inputLinkAdded); ok {
-		if (msg.link == n.upstreamLink && !links.NetworkIsReady(n.upstream)) ||
-			(msg.link == n.bootstrapLink && !dnsnodes.DNSIsReady(n.bootstrap)) {
+		if (msg.link == n.upstream.link && !n.upstream.ready()) ||
+			(msg.link == n.bootstrapLink && !n.bootstrapReady()) {
 			std.RequestLocked(n.W, n.ID, msg.link)
 		}
 		return nil
@@ -307,11 +320,11 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("invalid TLS config")
 		return
 	}
-	if !links.NetworkIsReady(n.upstream) {
+	if !n.upstream.ready() {
 		_ = n.SetLabel("waiting for out")
 		return
 	}
-	if n.config.usesBootstrapDNS() && !dnsnodes.DNSIsReady(n.bootstrap) {
+	if n.config.usesBootstrapDNS() && !n.bootstrapReady() {
 		_ = n.SetLabel("waiting for Bootstrap DNS")
 		return
 	}
@@ -340,11 +353,15 @@ func (n *clientNode) rebuild() {
 			return
 		}
 	}
-	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
+	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream.network(), address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	n.network.hello, n.network.downloadHello = n.config.clientHello(), down.clientHello()
-	n.network.ech, err = newECHDiscovery(&n.Base, n.config.echConfigList, n.config.tlsServerName(), n.bootstrap)
+	bootstrap := n.bootstrap
+	if n.bootstrapGuard != nil {
+		bootstrap = n.bootstrapGuard
+	}
+	n.network.ech, err = newECHDiscovery(&n.Base, n.config.echConfigList, n.config.tlsServerName(), bootstrap)
 	if err == nil && n.network.downloadAddress != "" {
-		n.network.downloadECH, err = newECHDiscovery(&n.Base, down.echConfigList, down.tlsServerName(), n.bootstrap)
+		n.network.downloadECH, err = newECHDiscovery(&n.Base, down.echConfigList, down.tlsServerName(), bootstrap)
 		if n.network.downloadECH != nil && n.network.ech != nil && n.network.downloadECH.resolver == n.network.ech.resolver {
 			n.network.downloadECH = n.network.ech
 		}

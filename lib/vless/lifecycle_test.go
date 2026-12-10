@@ -122,12 +122,15 @@ func TestServerStartsWithRestoredProxyRouter(t *testing.T) {
 }
 
 func TestVLESSWildcardListenerFollowsNetworkHints(t *testing.T) {
-	for _, tt := range []struct{ transport, address string }{
-		{"raw", ":0"},
-		{"kcp", ":00"},
+	for _, tt := range []struct{ name, transport, address, preferred, alternate string }{
+		{"omitted_host", "raw", ":0", "127.0.0.1", "::1"},
+		{"ipv4", "kcp", "0.0.0.0:00", "127.0.0.1", "::1"},
+		{"ipv6_expanded", "raw", "[0:0:0:0:0:0:0:0]:0", "::1", "127.0.0.1"},
+		{"ipv4_mapped", "kcp", "[::ffff:0.0.0.0]:0", "127.0.0.1", "::1"},
 	} {
-		t.Run(tt.transport, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			sys := e2etest.NewDebugSystem()
+			sys.OutNetwork = gonnect.NewLoopbackNetwork()
 			secrets := e2etest.NewSecretsStorage()
 			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "server")
 			logs := logging.NewDebugLogFactory(128)
@@ -152,14 +155,21 @@ func TestVLESSWildcardListenerFollowsNetworkHints(t *testing.T) {
 				testkit.Eventually(t, func() bool {
 					node, ok := e.NodeSnapshot("main", server)
 					host, port, err := net.SplitHostPort(node.Label)
-					return ok && err == nil && host == want && port != "0"
+					return ok && err == nil && host == want && port != "" && port != "0"
 				}, "%s listener to report a bound port on %s", tt.transport, want)
 			}
-			waitHost("127.0.0.1")
-			rc.receiver.workspace.EmitEvent(source, link, links.NetworkMetadata{AddrHints: []string{"::1"}})
-			waitHost("::1")
-			rc.receiver.workspace.EmitEvent(source, link, links.NetworkMetadata{AddrHints: []string{"::1", "127.0.0.1"}})
-			waitHost("127.0.0.1")
+			setHints := func(hints ...string) {
+				rc.receiver.workspace.EmitEvent(source, link, links.NetworkMetadata{AddrHints: hints})
+			}
+			waitHost(tt.preferred)
+			setHints(tt.alternate)
+			waitHost(tt.alternate)
+			setHints()
+			waitHost(tt.preferred)
+			setHints(tt.alternate)
+			waitHost(tt.alternate)
+			setHints(tt.alternate, tt.preferred)
+			waitHost(tt.preferred)
 		})
 	}
 }

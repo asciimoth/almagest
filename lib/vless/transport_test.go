@@ -581,6 +581,22 @@ func TestUnsupportedUserFlow(t *testing.T) {
 	}
 }
 
+func TestServerListenHostWithoutHints(t *testing.T) {
+	for _, tc := range []struct{ address, want string }{
+		{":8443", "0.0.0.0"},
+		{"[::ffff:0.0.0.0]:8443", "0.0.0.0"},
+		{"[0:0:0:0:0:0:0:0]:8443", "::"},
+		{"[::ffff:192.0.2.1]:8443", "::ffff:192.0.2.1"},
+		{"[fe80::1%eth0]:8443", "fe80::1%eth0"},
+		{"server.test:8443", "server.test"},
+	} {
+		n := serverNode{settings: settings{config: config{address: tc.address}}}
+		if got := n.selectListenHost(""); got != tc.want {
+			t.Errorf("listen host for %q = %q, want %q", tc.address, got, tc.want)
+		}
+	}
+}
+
 func TestLateServerStatusCannotPublishOldListener(t *testing.T) {
 	n := serverNode{generation: 2}
 	if err := n.OnInbox(pasta.InboxMessage{Payload: serverStatus{generation: 1, ready: true, label: "stale"}}); err != nil || n.ready || n.boundLabel != "" {
