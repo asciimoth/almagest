@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,19 +18,22 @@ import (
 // Xray's extra query parameter contains a JSON XHTTP settings object.
 type xhttpExtra struct {
 	xhttpLayoutJSON
+	Mode      string                     `json:"mode,omitempty"`
 	Xmux      *streamtransport.Xmux      `json:"xmux,omitempty"`
 	PostBytes streamtransport.LimitRange `json:"scMaxEachPostBytes,omitzero"`
 	Interval  streamtransport.LimitRange `json:"scMinPostsIntervalMs,omitzero"`
 	Download  *downloadSettings          `json:"downloadSettings,omitempty"`
 }
 type downloadSettings struct {
-	Address  string                   `json:"address"`
-	Port     int                      `json:"port"`
-	Network  string                   `json:"network"`
-	Security string                   `json:"security"`
-	Reality  *downloadRealitySettings `json:"realitySettings,omitempty"`
-	TLS      *downloadTLS             `json:"tlsSettings,omitempty"`
-	HTTP     downloadHTTPSettings     `json:"xhttpSettings"`
+	Address   string                   `json:"address"`
+	Port      int                      `json:"port"`
+	Network   string                   `json:"network"`
+	Security  string                   `json:"security"`
+	ALPN      string                   `json:"alpn,omitempty"`
+	Reality   *downloadRealitySettings `json:"realitySettings,omitempty"`
+	TLS       *downloadTLS             `json:"tlsSettings,omitempty"`
+	HTTP      *downloadHTTPSettings    `json:"xhttpSettings,omitempty"`
+	SplitHTTP *downloadHTTPSettings    `json:"splithttpSettings,omitempty"`
 }
 type downloadHTTPSettings struct {
 	xhttpLayoutJSON
@@ -41,11 +45,28 @@ type downloadHTTPSettings struct {
 
 type xhttpLayoutJSON struct {
 	streamtransport.XHTTPLayout
-	Headers map[string]string `json:"headers,omitempty"`
+	Headers          map[string]string `json:"headers,omitempty"`
+	SessionPlacement string            `json:"sessionPlacement,omitempty"`
+	SessionKey       string            `json:"sessionKey,omitempty"`
 }
 
 func (x xhttpLayoutJSON) layout() (streamtransport.XHTTPLayout, error) {
 	layout := x.XHTTPLayout
+	for _, field := range []struct {
+		name, alias string
+		value       *string
+	}{
+		{"sessionIDPlacement", x.SessionPlacement, &layout.Session},
+		{"sessionIDKey", x.SessionKey, &layout.SessionKey},
+	} {
+		if field.alias == "" {
+			continue
+		}
+		if *field.value != "" && *field.value != field.alias {
+			return layout, errors.New("extra: conflicting " + field.name)
+		}
+		*field.value = field.alias
+	}
 	var lines []string
 	for name, value := range x.Headers {
 		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) {
@@ -103,6 +124,7 @@ type downloadRealitySettings struct {
 	VerifyKey   string `json:"mldsa65Verify,omitempty"`
 	ServerName  string `json:"serverName"`
 	PublicKey   string `json:"publicKey"`
+	Password    string `json:"password,omitempty"`
 	ShortID     string `json:"shortId"`
 	Fingerprint string `json:"fingerprint"`
 }
@@ -115,14 +137,36 @@ type downloadTLS struct {
 	ALPN          []string `json:"alpn"`
 }
 
-func (c *config) parseXHTTPExtra(value string) error {
-	var x *xhttpExtra
-	if err := decodeXHTTPJSON(value, &x); err != nil || x == nil {
-		return errors.New("extra: unsupported XHTTP settings")
+func (c *config) parseXHTTPQuery(q url.Values) error {
+	x := &xhttpExtra{}
+	if q.Has("extra") {
+		if err := decodeXHTTPJSON(q.Get("extra"), &x); err != nil || x == nil {
+			return errors.New("extra: unsupported XHTTP settings")
+		}
+	}
+	if x.Mode != "" {
+		if q.Has("mode") && x.Mode != c.stream.Mode {
+			return errors.New("extra: conflicting XHTTP mode")
+		}
+		c.stream.Mode = x.Mode
 	}
 	layout, err := x.layout()
 	if err != nil {
 		return err
+	}
+	paddingSet := layout.Padding != (streamtransport.LimitRange{})
+	for _, key := range []string{"xPaddingBytes", "x_padding_bytes"} {
+		if !q.Has(key) {
+			continue
+		}
+		padding, err := streamtransport.ParseRange(q.Get(key))
+		if err != nil || q.Get(key) == "" {
+			return errors.New("xPaddingBytes: invalid XHTTP padding range")
+		}
+		if paddingSet && layout.Padding != padding {
+			return errors.New("xPaddingBytes: conflicting XHTTP padding ranges")
+		}
+		layout.Padding, paddingSet = padding, true
 	}
 	c.stream.XHTTP = layout
 	if x.Xmux != nil {
@@ -139,17 +183,27 @@ func (c *config) parseXHTTPExtra(value string) error {
 	if d == nil {
 		return nil
 	}
-	if d.Network != "xhttp" || d.Port < 1 || d.Port > 65535 || d.Address == "" {
+	if (d.Network != "xhttp" && d.Network != "splithttp") || d.Port < 1 || d.Port > 65535 || d.Address == "" {
 		return errors.New("extra: specify an XHTTP download endpoint")
 	}
-	switch d.HTTP.Mode {
+	httpSettings := d.HTTP
+	if d.SplitHTTP != nil {
+		if httpSettings != nil {
+			return errors.New("extra: specify either xhttpSettings or splithttpSettings for the download")
+		}
+		httpSettings = d.SplitHTTP
+	}
+	if httpSettings == nil {
+		httpSettings = &downloadHTTPSettings{}
+	}
+	switch httpSettings.Mode {
 	case "", "auto", "stream-one", "stream-up", "packet-up":
 	default:
 		return errors.New("extra: invalid XHTTP download mode")
 	}
-	downloadLayout := d.HTTP.xhttpLayoutJSON
-	if d.HTTP.Extra != nil {
-		downloadLayout = *d.HTTP.Extra
+	downloadLayout := httpSettings.xhttpLayoutJSON
+	if httpSettings.Extra != nil {
+		downloadLayout = *httpSettings.Extra
 	}
 	c.stream.DownloadXHTTP, err = downloadLayout.layout()
 	if err != nil {
@@ -194,6 +248,12 @@ func (c *config) parseXHTTPExtra(value string) error {
 			return errors.New("missing download REALITY settings")
 		}
 		c.downloadServerName, c.downloadPublicKey, c.downloadShortID = r.ServerName, r.PublicKey, r.ShortID
+		if r.Password != "" {
+			if r.PublicKey != "" && r.PublicKey != r.Password {
+				return errors.New("extra: conflicting download REALITY public keys")
+			}
+			c.downloadPublicKey = r.Password
+		}
 		fp, err := parseRealityFingerprint(r.Fingerprint)
 		if err != nil {
 			return err
@@ -211,7 +271,15 @@ func (c *config) parseXHTTPExtra(value string) error {
 		c.downloadSecurity = "none"
 	}
 	if c.downloadSecurity == "none" {
-		c.stream.DownloadALPN = "http/1.1"
+		if d.ALPN != "" && d.ALPN != "h2" && d.ALPN != "http/1.1" {
+			return errors.New("extra: select http/1.1 or h2 for cleartext download ALPN")
+		}
+		c.stream.DownloadALPN = d.ALPN
+		if c.stream.DownloadALPN == "" {
+			c.stream.DownloadALPN = "http/1.1"
+		}
+	} else if d.ALPN != "" {
+		return errors.New("extra: direct download ALPN requires a cleartext download")
 	}
 	if inheritsIdentity {
 		c.downloadSecurity, c.downloadServerName, c.downloadTLSFingerprint, c.downloadCertPins, c.downloadVerifyNames = "", "", "", "", ""
@@ -221,18 +289,18 @@ func (c *config) parseXHTTPExtra(value string) error {
 			c.stream.DownloadALPN = "h2"
 		}
 	}
-	if strings.TrimSpace(d.HTTP.Path) != d.HTTP.Path {
+	if strings.TrimSpace(httpSettings.Path) != httpSettings.Path {
 		return errors.New("extra: download path has leading or trailing whitespace")
 	}
 	c.downloadAddress = net.JoinHostPort(d.Address, strconv.Itoa(d.Port))
-	c.stream.DownloadHost = d.HTTP.Host
+	c.stream.DownloadHost = httpSettings.Host
 	if c.stream.DownloadHost == "" {
 		if strings.Contains(host, ":") {
 			host = "[" + host + "]"
 		}
 		c.stream.DownloadHost = host
 	}
-	c.stream.DownloadPath = d.HTTP.Path
+	c.stream.DownloadPath = httpSettings.Path
 	if c.stream.DownloadPath == "" {
 		c.stream.DownloadPath = "/"
 	}
@@ -260,7 +328,7 @@ func (c config) shareXHTTPExtra() string {
 		}
 		host, port, _ := net.SplitHostPort(address)
 		n, _ := strconv.Atoi(port)
-		d := &downloadSettings{Address: host, Port: n, Network: "xhttp", Security: "none"}
+		d := &downloadSettings{Address: host, Port: n, Network: "xhttp", Security: "none", HTTP: &downloadHTTPSettings{}}
 		leg := c.downloadProfile()
 		if leg.security == "reality" {
 			d.Security = "reality"
@@ -276,6 +344,8 @@ func (c config) shareXHTTPExtra() string {
 			} else {
 				d.TLS.Pins, d.TLS.VerifyNames = c.certPins, c.verifyNames
 			}
+		} else if leg.effectiveALPN() == "h2" {
+			d.ALPN = "h2"
 		}
 		downLayout := c.stream.XHTTP
 		if c.stream.IndependentDownloadLayout {

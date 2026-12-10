@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -62,9 +61,14 @@ func TestTCPMuxConfig(t *testing.T) {
 				if next.sameRuntime(changed) != next.mux.Sing() {
 					t.Fatalf("incorrect runtime comparison for %s packet encoding", protocol)
 				}
-			}
-			if uri, err := (shareProfile{config: next}).export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "muxProtocol") || uri != "" {
-				t.Fatalf("exported %s without its mux settings: %v", protocol, err)
+				uri, err := (shareProfile{config: next}).export(ShareOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				imported, err := parseShare(uri)
+				if err != nil || !imported.sameRuntime(next) {
+					t.Fatalf("share link changed the %s profile: %v", protocol, err)
+				}
 			}
 			stored, err := defaults(server).withValues(next.values(), true)
 			if err != nil || stored.mux != next.mux {

@@ -97,21 +97,30 @@ func TestECHBootstrapSetting(t *testing.T) {
 
 	for _, leg := range []string{"upload", "download"} {
 		t.Run(leg+" share", func(t *testing.T) {
-			raw := shareBase + "security=tls&sni=inner.test&ech=" + echBootstrapDNS
-			p := shareProfile{config: defaults(false)}
-			p.echConfigList = echBootstrapDNS
+			const setting = "lookup.test+bootstrap-dns"
+			raw := shareBase + "security=tls&sni=inner.test&ech=" + url.QueryEscape(setting)
 			if leg == "download" {
-				p.echConfigList, p.downloadECHConfigList = "", echBootstrapDNS
-				p.address, p.downloadAddress = "inner.test:443", "download.test:443"
-				p.stream.Network, p.stream.Mode, p.downloadSecurity = "xhttp", "stream-up", "tls"
-				raw = shareBase + "type=xhttp&security=tls&sni=inner.test&mode=stream-up&alpn=h2&extra=" +
-					url.QueryEscape(p.shareXHTTPExtra())
+				raw = shareBase + "type=xhttp&security=tls&sni=inner.test&mode=stream-up&extra=" + url.QueryEscape(
+					`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"echConfigList":"`+setting+`"}}}`)
 			}
-			if _, err := parseShare(raw); !errors.Is(err, errShareECHBootstrap) {
-				t.Fatalf("import error = %v", err)
+			p, err := parseShare(raw)
+			if err != nil || !p.usesBootstrapDNS() {
+				t.Fatalf("import did not select Bootstrap DNS: %v", err)
 			}
-			if _, err := p.export(ShareOptions{}); !errors.Is(err, errShareECHBootstrap) {
-				t.Fatalf("export error = %v", err)
+			_, preview, err := p.preview("")
+			if err != nil || !strings.Contains(preview, "ECH uses the Bootstrap DNS port") {
+				t.Fatalf("preview omitted Bootstrap DNS: %v", err)
+			}
+			if _, _, err := p.preview("127.0.0.1:8443"); err == nil {
+				t.Fatal("accepted external TLS for Bootstrap DNS ECH")
+			}
+			link, err := p.export(ShareOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := parseShare(link)
+			if err != nil || next.echConfigList != p.echConfigList || next.downloadECHConfigList != p.downloadECHConfigList || !next.sameRuntime(p.config) {
+				t.Fatalf("Bootstrap DNS changed on reimport: %v", err)
 			}
 		})
 	}

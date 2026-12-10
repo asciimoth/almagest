@@ -115,11 +115,13 @@ func TestReverseRoleShareExport(t *testing.T) {
 	const accessID = "00112233-4455-4677-8899-aabbccddeeff"
 	secrets.SetSecret("access-key", storage.Secret{Value: accessID}, "portal")
 	secrets.SetSecret("bridge-key", storage.Secret{Value: "11223344-5566-4788-99aa-bbccddeeff00"}, "portal")
+	secrets.SetSecret("forward-key", storage.Secret{Value: "22334455-6677-4899-aabb-ccddeeff0011"}, "portal")
 	e, _ := shareEngine(t, map[string]any{"portal": map[string]any{
 		"Class": vless.NodeTypeVlessServer, "muxProtocol": "xray", "udpEnabled": true,
 		"users": []any{
 			map[string]any{"id": "access", "reverseRole": "access", "uuidSecret": "access-key"},
 			map[string]any{"id": "bridge", "reverseRole": "bridge", "uuidSecret": "bridge-key"},
+			map[string]any{"id": "forward", "uuidSecret": "forward-key"},
 		},
 	}}, secrets)
 	node := testkit.NodeIDByName(t, e.Engine, "main", "portal")
@@ -133,8 +135,23 @@ func TestReverseRoleShareExport(t *testing.T) {
 		t.Fatal("access link did not preserve the endpoint, identity, and TLS")
 	}
 	req.Row = "bridge"
-	if link, err = vless.RunShareAction(e.Engine, "vless_export", req); link != "" || err == nil {
-		t.Fatal("exported a bridge credential")
+	link, err = vless.RunShareAction(e.Engine, "vless_export", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err = url.Parse(link)
+	if err != nil || u.User.Username() != "11223344-5566-4788-99aa-bbccddeeff00" ||
+		u.Query().Get("reverseEnabled") != "true" || u.Query().Has("muxProtocol") || u.Query().Has("udpEnabled") {
+		t.Fatal("bridge link did not preserve the bridge role and credential")
+	}
+	req.Row = "forward"
+	link, err = vless.RunShareAction(e.Engine, "vless_export", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err = url.Parse(link)
+	if err != nil || u.Query().Has("reverseEnabled") || u.Query().Get("muxProtocol") != "xray" || u.Query().Get("udpEnabled") != "true" {
+		t.Fatal("forward link omitted the server's mux and UDP settings")
 	}
 }
 
@@ -644,6 +661,11 @@ func TestHTTPTransportShareActions(t *testing.T) {
 		{"type=grpc&serviceName=%2Fgraph%2Frpc%2FBatch&mode=multi", "mode: multi", map[string]string{"serviceName": "/graph/rpc/Batch", "grpcMode": "multi"}},
 		{"type=httpupgrade&path=%2Fupgrade&host=route.test", "Transport: httpupgrade", map[string]string{"network": "httpupgrade", "host": "route.test", "path": "/upgrade"}},
 		{"type=http&method=PATCH&path=%2Fchannel", "method: PATCH", map[string]string{"network": "http", "httpMethod": "PATCH", "path": "/channel"}},
+		{"type=ws&ed=12&eh=&requestHeaders=X-Example%3A%20private-value", "requestHeaders: configured", map[string]string{"requestHeaders": "X-Example: private-value", "maxEarlyData": "12"}},
+		{"type=ws&muxProtocol=yamux&muxPadding=true&muxMaxConnections=2&muxMaxStreams=3&udpEnabled=true", "muxProtocol: yamux", map[string]string{"muxProtocol": "yamux", "muxPadding": "true", "muxMaxConnections": "2", "muxMaxStreams": "3", "udpEnabled": "true"}},
+		{"type=tcp&packetEncoding=xudp", "packetEncoding: xudp", map[string]string{"udpEnabled": "true", "packetEncoding": "xudp"}},
+		{"type=tcp&reverseEnabled=true", "reverseEnabled: true", map[string]string{"reverseEnabled": "true"}},
+		{"type=tcp&sni=peer.test&ech=bootstrap-dns", "ECH uses the Bootstrap DNS port", map[string]string{"echConfigList": "bootstrap-dns"}},
 	} {
 		req := vless.ShareAction{Node: node, URI: "vless://00112233-4455-4677-8899-aabbccddeeff@relay.test:443?security=tls&" + tc.query}
 		preview, err := vless.RunShareAction(e.Engine, "vless_preview", req)

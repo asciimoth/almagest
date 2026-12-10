@@ -34,6 +34,14 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=ws&path=%2Fgraph%3Fed%3D128%26",
 		"type=ws&path=%2Fgraph&ed=128&eh=X-Early",
 		"type=httpupgrade&host=relay.test&path=%2Fgraph",
+		"type=h2&host=relay.test&path=%2Fgraph",
+		"type=http&alpn=h2&method=PATCH",
+		"type=websocket&ed=12&eh=",
+		"type=tcp&udpEnabled=false&packetEncoding=xudp",
+		"type=tcp&udpEnabled=true&packetEncoding=packetaddr",
+		"type=tcp&security=tls&flow=xtls-rprx-vision-udp443&packetEncoding=xudp",
+		"type=tcp&muxProtocol=xray&udpEnabled=true&packetEncoding=xudp",
+		"type=tcp&reverseEnabled=true",
 		"type=httpupgrade&host=relay.test&path=%2Fgraph%252Fpart%3Fa%3D%252f%26b%3Dplus%2Bsign",
 		"type=ws&path=%2Fgraph%252Fsocket%3Fa%3D%252b%26ed%3D26%26b%3Dyes",
 		"type=grpc&serviceName=",
@@ -52,6 +60,8 @@ func TestShareProfileRoundTrip(t *testing.T) {
 		"type=xhttp&mode=packet-up&security=none&alpn=http%2F1.1&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":80,"security":"none","xhttpSettings":{"path":"/read"}}}`),
 		"type=xhttp&mode=stream-up&security=tls&alpn=http%2F1.1",
 		"type=xhttp&mode=stream-up&security=tls&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"tls","tlsSettings":{"alpn":["http/1.1"]}}}`),
+		"type=splithttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"splithttp","address":"down.test","port":80,"alpn":"h2","splithttpSettings":{"path":"/read"}}}`),
+		"type=xhttp&mode=stream-up&extra=" + url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443,"security":"reality","realitySettings":{"serverName":"r.test","password":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","fingerprint":"chrome"}}}`),
 		"type=xhttp&security=tls&sni=up.test&extra=" + url.QueryEscape(`{"xmux":{"maxConcurrency":"2-4","hMaxRequestTimes":10},"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"reality","realitySettings":{"serverName":"r.test","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","fingerprint":"chrome","shortId":"01"}}}`),
 		"type=xhttp&mode=auto&security=reality&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sni=r.test&extra=" + url.QueryEscape(`{"downloadSettings":{"address":"down.test","port":443,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"tls.test","verifyPeerCertByName":"down.test","pinnedPeerCertSha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`),
 		"type=xhttp&mode=packet-up&security=tls&sni=peer.example&extra=" + url.QueryEscape(`{"scMaxEachPostBytes":8192,"scMinPostsIntervalMs":5,"downloadSettings":{"network":"xhttp","address":"download.example","port":8443,"security":"tls","tlsSettings":{"serverName":"peer.example","alpn":["h2"]},"xhttpSettings":{"host":"down.example","path":"/read"}}}`),
@@ -112,7 +122,10 @@ func TestShareRawHTTPSettings(t *testing.T) {
 	if err != nil || next.stream.Path != "/new" || !next.sameRuntime(listed) {
 		t.Fatalf("single RAW path from list changed on export: %v", err)
 	}
-	custom, err := listed.withValues(map[string]any{"rawHttpMethod": "PUT", "rawHttpRequestHeaders": "X-Raw: set"}, false)
+	custom, err := listed.withValues(map[string]any{
+		"rawHttpMethod": "PUT", "rawHttpRequestHeaders": "X-Raw: private-value", "rawHttpPaths": "/one\n/two",
+		"rawHttpResponseHeaders": "X-Raw-Reply: private-value", "rawHttpStatus": 201,
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +133,17 @@ func TestShareRawHTTPSettings(t *testing.T) {
 	if err != nil || !reloaded.sameRuntime(custom) || reloaded.sameRuntime(listed) {
 		t.Fatalf("saved RAW method or headers changed: %v", err)
 	}
-	if _, err := (shareProfile{config: reloaded, id: p.id}).export(o); err == nil {
-		t.Fatal("export accepted a RAW profile with custom method and headers")
+	link, err = (shareProfile{config: reloaded, id: p.id}).export(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err = parseShare(link)
+	if err != nil || !next.sameRuntime(custom) {
+		t.Fatalf("custom RAW settings changed on reimport: %v", err)
+	}
+	_, preview, err := next.preview("")
+	if err != nil || !strings.Contains(preview, "rawHttpStatus: 201") || strings.Contains(preview, "private-value") {
+		t.Fatalf("preview did not show the RAW settings without the header values: %v", err)
 	}
 }
 
@@ -265,6 +287,11 @@ func TestShareProfileRejectsUnsupportedFields(t *testing.T) {
 		{"type=ws&security=tls&flow=xtls-rprx-vision", "flow"},
 		{"type=ws&ed=26&path=%2Fgraph%3Fed%3D25", "ed"}, {"type=ws&eh=X-Early", "ed"},
 		{"type=ws&ed=26&eh=Connection", "header"}, {"type=ws&ed=16385", "16384"},
+		{"type=ws&requestHeaders=Connection%3A%20close", "header"}, {"type=grpc&requestHeaders=X-Test%3A%20test", "requestHeaders"},
+		{"type=tcp&rawHttpStatus=201", "rawHttpStatus"}, {"type=tcp&headerType=http&rawHttpStatus=999", "status"},
+		{"type=h2&alpn=http%2F1.1", "alpn"}, {"udpEnabled=maybe", "udpEnabled"}, {"packetEncoding=bad", "packet encoding"},
+		{"muxProtocol=xray&muxMaxStreams=100", "mux limits"}, {"type=quic&security=tls&muxProtocol=xray", "muxProtocol"},
+		{"reverseEnabled=true&packetEncoding=xudp", "reverse"}, {"reverseEnabled=true&muxProtocol=xray", "reverse"},
 		{"type=http&security=tls&method=HEAD", "method"}, {"type=http&security=tls&method=CONNECT", "method"},
 		{"flow=other", "flow"}, {"type=kcp", "seed"}, {"encryption=other", "encryption"},
 		{"security=tls&allowInsecure=1", "allowInsecure"}, {"security=tls&security=none", "security"},
@@ -448,6 +475,7 @@ func TestShareGRPCRealityFingerprint(t *testing.T) {
 	}
 	for _, tc := range []struct{ input, name, pinned string }{
 		{"chrome", "chrome133", "hellochrome_133"},
+		{"chrome&support-x25519mlkem768=false", "chrome120", "hellochrome_120"},
 		{"hellochrome_133", "chrome133", "hellochrome_133"},
 		{"hellochrome_120", "chrome120", "hellochrome_120"},
 	} {
@@ -501,8 +529,13 @@ func TestShareSplitDownloadDefaults(t *testing.T) {
 		}
 		if tc.alpn == "http/1.1" {
 			p.stream.DownloadALPN = "h2"
-			if _, err := p.export(ShareOptions{}); err == nil || !strings.Contains(err.Error(), "downloadALPN") {
-				t.Fatalf("export accepted a cleartext HTTP/2 download: %v", err)
+			link, err := p.export(ShareOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := parseShare(link)
+			if err != nil || !next.sameRuntime(p.config) || next.downloadProfile().effectiveALPN() != "h2" {
+				t.Fatalf("export changed the cleartext HTTP/2 download: %v", err)
 			}
 		}
 	}
@@ -773,12 +806,12 @@ func TestShareXHTTPSplitExternalALPN(t *testing.T) {
 	}
 }
 
-func TestShareRejectsUnrepresentableHTTPSettings(t *testing.T) {
+func TestShareCustomHTTPSettings(t *testing.T) {
 	for _, tc := range []struct{ network, headers, field string }{
 		{"http", "X-Test: private-value", "requestHeaders"},
 		{"httpupgrade", "X-Test: private-value", "requestHeaders"},
 		{"ws", "X-Test: private-value", "requestHeaders"},
-		{"ws", "", "earlyDataHeaderName"},
+		{"ws", "", "ed: 12"},
 	} {
 		p, err := parseShare(shareBase + "type=" + tc.network + "&security=tls")
 		if err != nil {
@@ -786,11 +819,19 @@ func TestShareRejectsUnrepresentableHTTPSettings(t *testing.T) {
 		}
 		p.stream.Headers = tc.headers
 		if tc.headers == "" {
-			p.stream.MaxEarlyData = 12 // Early bytes in the path have no share-link representation.
+			p.stream.MaxEarlyData = 12
 		}
 		link, err := p.export(ShareOptions{})
-		if link != "" || err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "private-value") {
-			t.Errorf("%s export should reject %s without exposing its value", tc.network, tc.field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := parseShare(link)
+		if err != nil || !next.sameRuntime(p.config) {
+			t.Fatalf("%s settings changed on reimport: %v", tc.network, err)
+		}
+		_, preview, err := next.preview("")
+		if err != nil || !strings.Contains(preview, tc.field) || strings.Contains(preview, "private-value") {
+			t.Errorf("%s preview did not show %s safely: %v", tc.network, tc.field, err)
 		}
 	}
 }
@@ -905,11 +946,21 @@ func TestMKCPShareAndConfig(t *testing.T) {
 	if err != nil || !again.sameRuntime(p.config) {
 		t.Fatalf("FinalMask link changed: %v", err)
 	}
+	combined, err := parseShare(shareBase + "type=kcp&headerType=dtls&seed=" + url.QueryEscape(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	masks, err := combined.stream.MKCPMaskList()
+	if err != nil || len(masks) != 2 || masks[0].Settings.Value != seed || masks[1].Settings.Header != "dtls" {
+		t.Fatalf("legacy header did not wrap the seeded packet: %v", err)
+	}
 	for _, query := range []string{
 		"type=kcp&seed=",
+		"type=kcp&seed=test&mtu=1400",
+		"type=kcp&seed=test&tti=20",
 		legacy + "&security=tls",
 		"type=kcp&seed=test&headerType=",
-		"type=kcp&seed=" + url.QueryEscape(seed) + "&headerType=dtls",
+		"type=kcp&seed=&headerType=dtls",
 		legacy + "&fm=" + url.QueryEscape(fm),
 		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"header":"unknown","value":"seed"}}]}`),
 		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{"value":"seed"}},{"type":"xdns"}]}`),
@@ -923,6 +974,7 @@ func TestMKCPShareAndConfig(t *testing.T) {
 func TestMKCPUnseededShare(t *testing.T) {
 	for _, query := range []string{
 		"type=kcp&fm=" + url.QueryEscape(`{"udp":[{"type":"mkcp-legacy","settings":{}}]}`),
+		"type=kcp&headerType=none&mtu=1350&tti=50",
 		"type=mkcp&headerType=none",
 	} {
 		p, err := parseShare(shareBase + query)

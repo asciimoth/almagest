@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/pasta/pasta"
 )
 
@@ -161,12 +162,11 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 		for _, u := range p.users {
 			if u.ID == o.Row {
 				switch u.Reverse {
-				case roleBridge:
-					return p, errors.New("reverse bridge settings cannot be represented in a share link")
-				case roleAccess:
+				case roleBridge, roleAccess:
 					// Forward mux and UDP apply only to ordinary users.
 					p.mux.Protocol = "none"
 					p.udpEnabled = false
+					p.reverseEnabled = u.Reverse == roleBridge
 				}
 				key, p.flow, p.shareLabel, found = u.Secret, u.Flow, u.Name, true
 				break
@@ -174,6 +174,14 @@ func (n *settings) exportProfile(o ShareOptions) (shareProfile, error) {
 		}
 		if !found {
 			return p, errors.New("row: select a saved user")
+		}
+		if p.mux.Protocol == streammux.SingAuto {
+			// This listener accepts multiple mux protocols and plain VLESS.
+			p.mux.Protocol = "none"
+		}
+		p.packetEncoding = "native"
+		if p.udpEnabled && (usesVision(p.flow) || p.security == "reality" && (!p.stream.Raw() || p.stream.RawHTTP())) {
+			p.packetEncoding = "xudp"
 		}
 		if _, issues := p.credentials(&n.Base); issues[o.Row] != "" {
 			return p, errors.New(issues[o.Row])

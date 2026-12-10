@@ -97,7 +97,9 @@ and apply the change first.
 Select **Export share link** on a saved row to share that user's profile. Enter
 the public server address and port that the client can reach. For external TLS,
 supply the settings from the external endpoint. The share link uses the mapped
-UUID for a custom ID and preserves the user's authentication identity.
+UUID for a custom ID and preserves the user's authentication identity. A link
+exported for a bridge user selects bridge mode when imported by Almagest.
+Connect the client's **Reverse** port to the services it will publish.
 
 When you copy a server, the copy keeps its user rows and security mode. Select
 UUID secrets and any required private key on the pasted server.
@@ -177,9 +179,8 @@ its own mKCP stream. mKCP shutdown closes both directions of the stream. Use
 this profile on a trusted route. Anyone who knows the seed can decode the mKCP
 traffic.
 
-To export a user's share link, turn off **Enable UDP** and select **Plain
-stream** for endpoint security. The node config stores the seed and the exported
-link includes it in `fm`.
+To export a user's share link, select **Plain stream** for endpoint security.
+The node config stores the seed and the exported link includes it in `fm`.
 
 ## V2Ray QUIC
 

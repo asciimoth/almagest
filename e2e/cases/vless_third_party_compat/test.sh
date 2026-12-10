@@ -308,6 +308,14 @@ wait_socks_listener 20680
 udp_queries="$(grep -Fxc 'HTTPS query over UDP' "$ech_resolver_log")"
 python3 peer_matrix_probe.py ech-dns-client
 [[ $(grep -Fxc 'HTTPS query over UDP' "$ech_resolver_log") -gt $udp_queries ]] || fail 'Almagest did not query the UDP resolver after reimport'
+log 'checking ECH discovery through a separate Bootstrap DNS link'
+wait_node_label "$(node_id_by_name 'Matrix ECH carrier mapping')" 'tcp 127.0.0.1:20685'
+wait_node_label "$(node_id_by_name 'Matrix ECH bootstrap client')" '127.0.0.1:20685'
+wait_socks_listener 20686
+udp_queries="$(grep -Fxc 'HTTPS query over UDP' "$ech_resolver_log")"
+python3 peer_matrix_probe.py ech-bootstrap
+[[ $(grep -Fxc 'HTTPS query over UDP' "$ech_resolver_log") -gt $udp_queries ]] || fail 'Bootstrap DNS did not query the UDP resolver'
+original_ech_record="$(<matrix-ech-dns-record)"
 cli secrets set --key matrix-ech --value "$(cat matrix-ech-dns-keys)" >/dev/null
 cp matrix-ech-dns-rotated matrix-ech-dns-next
 mv matrix-ech-dns-next matrix-ech-dns-record
@@ -315,12 +323,18 @@ mv matrix-ech-dns-next matrix-ech-dns-record
 sleep 1.1
 wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
 python3 peer_matrix_probe.py ech-dns-client
+# The rotated record works with Almagest. Xray still uses the original key.
+python3 peer_matrix_probe.py ech-bootstrap-rejected
 for record in '' invalid; do
  printf '%s' "$record" >matrix-ech-dns-next
  mv matrix-ech-dns-next matrix-ech-dns-record
  sleep 1.1
  python3 peer_matrix_probe.py ech-dns-rejected
+ python3 peer_matrix_probe.py ech-bootstrap-rejected
 done
+printf '%s' "$original_ech_record" >matrix-ech-dns-next
+mv matrix-ech-dns-next matrix-ech-dns-record
+python3 peer_matrix_probe.py ech-bootstrap
 cli secrets set --key matrix-ech --value "$(cat matrix-ech-keys)" >/dev/null
 wait_node_label "$matrix_ech_inbound" '127.0.0.1:20676'
 link="$(jq -r '.guna' matrix-links.json)"
@@ -673,6 +687,9 @@ for port in 14742 14743; do
  wait_socks_listener "$port"
  [[ "$(get_target "$port" http://target.almagest.test:18090/)" == 'Almagest target' ]] || fail "mixed HTTP/2 and HTTP/3 XHTTP on $port"
 done
+ipv6_target_pid="$(start_static_http_target ::1 18097 'Peer IPv6 target' "$E2E_RUNTIME/ipv6-target.log")"
+split_forwarders+=("$ipv6_target_pid")
+wait_node_label "$(node_id_by_name 'IPv6 HTTP target')" '[::1]:18097'
 mapfile -t stream_cases < stream-cases
 for stream_case in "${stream_cases[@]}"; do
  read -r mode base peer inspection <<< "$stream_case"
@@ -698,6 +715,12 @@ for stream_case in "${stream_cases[@]}"; do
  fi
  [[ "$(get_target "$((base+3))" "${headers[@]}" "$graph_target")" == 'Almagest target' ]] || fail "$peer client $mode"
  [[ "$(get_target "$((base+2))" "${headers[@]}" "$peer_target")" == 'Xray target' ]] || fail "$peer server $mode"
+ case "$mode" in
+   bare|vision|ws-path|grpc-multi|h3-stream-one)
+     reverse_get "$((base+3))" 'http://[::1]:18097/' 'Almagest IPv6 target' || fail "$peer client $mode IPv6 destination"
+     reverse_get "$((base+2))" 'http://[::1]:18097/' 'Peer IPv6 target' || fail "$peer server $mode IPv6 destination"
+     ;;
+ esac
  if [[ $inspection == capture ]]; then
    for offset in 1 4; do
      port=$((base+offset))
@@ -1013,6 +1036,20 @@ for entry in 'sing mux ws 21301' 'sing mux grpc 21313' 'encrypted RAW mux 21325'
  port="${entry##* }"
  wait_node_label "$(node_id_by_name "Matrix $name inbound")" "127.0.0.1:$port"
 done
+wait_node_label "$(node_id_by_name 'Matrix IPv6 bare inbound')" '[::1]:21361'
+wait_node_label "$(node_id_by_name 'Matrix IPv6 ws inbound')" '[::1]:21371'
 python3 peer_matrix_probe.py carrier-almagest
+log 'checking share-link round trips for IPv6 peers'
+for entry in 'bare 21360 none' 'ws 21370'; do
+ read -r mode port security <<< "$entry"
+ client="$(node_id_by_name "Matrix IPv6 $mode outbound")"
+ cli graph apply-menu --node "$client" --json '{"config":{"udpEnabled":false}}' >/dev/null
+ uri="$(vless_share export "$client" '' "$security" | jq -r '.')"
+ [[ $uri == *"@[::1]:$port?"* ]] || fail "IPv6 authority in $mode share link"
+ imported="$(node_id_by_name "Matrix IPv6 $mode reimported")"
+ vless_share import "$imported" "$uri" >/dev/null
+ wait_node_label "$imported" "[::1]:$port"
+done
+python3 peer_matrix_probe.py carrier-ipv6-reimport
 stop_matrix_peers
 log 'case passed'

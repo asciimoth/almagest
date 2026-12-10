@@ -203,6 +203,11 @@ mode.
 
 ## Packet and stream profiles
 
+The TCP fixtures `bare`, `vision`, `ws-path`, `grpc-multi`, and `h3-stream-one`
+also request the literal IPv6 destination `[::1]:18097` through SOCKS5 in both
+roles. The peer and graph HTTP targets use the same address and port with
+distinct response bodies, so the request must reach the correct egress Network.
+
 The raw `native`, `xudp`, and `packetaddr` fixtures run in both directions over
 bare TCP inside the test container. The `packetaddr-tls` fixture repeats the
 `packetaddr` checks with built-in TLS and certificate verification. A peer
@@ -739,6 +744,13 @@ resolver URL after share export and reimport, then rotates the ECH key and
 record and reconnects after the TTL expires. The destination stays closed when
 the record is missing or invalid.
 
+The Bootstrap DNS fixture connects to the pinned Xray ECH listener through a TCP
+mapping on a MockNetwork. A linked DNS client reaches the UDP resolver through
+`OutNetwork`. The probe verifies the resolver query and payload in both
+directions. It rejects a rotated key that Xray has yet to receive, then rejects
+missing and invalid HTTPS answers and reconnects after the original record is
+restored.
+
 ### Mux and UDP on additional carriers
 
 The `matrix-carriers-*` profiles use empty VLESS flow. The `carrier-reference`
@@ -758,6 +770,18 @@ disable Xray's automatic conversion of high-port UDP to XUDP and explicitly
 enable XUDP on the matching outbounds. Xray logs identify the incoming wire
 encoding. For Almagest listeners, the graph remaps the source of XUDP sockets so
 the UDP target can distinguish them from native UDP sockets.
+
+### IPv6 carrier endpoints
+
+Xray 26.11.9 and Almagest listen and dial on `::1` in the `carrier-reference`
+and `carrier-almagest` phases. Bare RAW at 21360 / 21361 sends native UDP. TLS
+WebSocket at 21370 / 21371 sends XUDP with SNI `vless.test` and path `/graph`.
+Each probe keeps an IPv4 TCP stream open while it sends a datagram to
+`[::1]:20660`, checks the payload and reply source in the SOCKS header, then
+exchanges more TCP data. The Xray listener logs the VLESS UDP encoding. Both
+listeners reject an unknown UUID without reaching the TCP destination. Almagest
+exports each client as a TCP-only profile, imports it into a fresh client, and
+exchanges TCP payloads through the bracketed IPv6 authority.
 
 ### UDP with Encryption, QUIC, and empty-flow REALITY
 

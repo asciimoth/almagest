@@ -38,12 +38,10 @@ type shareProfile struct {
 	id uuid.UUID
 }
 
-var errShareECHBootstrap = errors.New("ech: a Bootstrap DNS port cannot be represented in a VLESS share link")
-
 func parseShare(raw string) (shareProfile, error) {
 	p := shareProfile{config: defaults(false)}
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "vless" || u.Path != "" {
+	if err != nil || u.Scheme != "vless" || u.Path != "" && u.EscapedPath() != "/" {
 		return p, errors.New("link: enter a vless:// URI")
 	}
 	if !utf8.ValidString(u.Fragment) {
@@ -86,16 +84,20 @@ func parseShare(raw string) (shareProfile, error) {
 			return p, errXDriveUnsupported
 		}
 		switch p.stream.Network {
-		case "tcp", "raw", "grpc", "ws", "xhttp", "quic", "http", "httpupgrade", "kcp", "mkcp":
+		case "tcp":
+			p.stream.Network = "raw"
+		case "mkcp":
+			p.stream.Network = "kcp"
+		case "websocket":
+			p.stream.Network = "ws"
+		case "splithttp":
+			p.stream.Network = "xhttp"
+		case "h2":
+			p.stream.Network, p.alpn = "http", "h2"
+		case "raw", "grpc", "ws", "xhttp", "quic", "http", "httpupgrade", "kcp":
 		default:
 			return p, errors.New("type: unsupported stream network")
 		}
-	}
-	if p.stream.Network == "mkcp" {
-		p.stream.Network = "kcp"
-	}
-	if p.stream.Network == "tcp" {
-		p.stream.Network = "raw"
 	}
 	if p.stream.Raw() && q.Has("headerType") {
 		p.stream.HeaderType = q.Get("headerType")
@@ -104,20 +106,41 @@ func parseShare(raw string) (shareProfile, error) {
 	if q.Has("encryption") {
 		p.encryption = q.Get("encryption")
 	}
+	fields := make(map[string]any)
 	for key, vals := range q {
 		if len(vals) != 1 {
 			return p, fmt.Errorf("%s: repeated field", key)
 		}
 		v := vals[0]
-		keepWhitespace := key == "serviceName" || key == "seed" || key == "key" && p.stream.Network == "quic"
+		keepWhitespace := key == "serviceName" || key == "seed" || key == "key" && p.stream.Network == "quic" ||
+			key == "requestHeaders" || key == "rawHttpRequestHeaders" || key == "rawHttpResponseHeaders"
 		if !utf8.ValidString(v) || !keepWhitespace && strings.TrimSpace(v) != v {
 			return p, fmt.Errorf("%s: invalid text", key)
 		}
 		switch {
 		case key == "type" || key == "security" || key == "flow" || key == "encryption":
+		case key == "udpEnabled" || key == "muxPadding" || key == "reverseEnabled":
+			switch v {
+			case "true", "1":
+				fields[key] = true
+			case "false", "0":
+				fields[key] = false
+			default:
+				return p, fmt.Errorf("%s: enter true or false", key)
+			}
+		case key == "muxMaxConnections" || key == "muxMaxStreams" || key == "rawHttpStatus" && p.stream.RawHTTP():
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return p, fmt.Errorf("%s: enter an integer", key)
+			}
+			fields[key] = n
+		case key == "packetEncoding" || key == "muxProtocol":
+			fields[key] = v
 		case key == "headerType" && p.stream.Raw() && (v == "none" || v == "http"):
 		case p.stream.Network == "kcp" && (key == "seed" || key == "fm" || key == "headerType" && v != ""):
 			// Parse the mKCP fields together below.
+		case p.stream.Network == "kcp" && (key == "mtu" && v == "1350" || key == "tti" && v == "50"):
+			// The mKCP runtime uses the default packet size and tick interval.
 		case p.stream.Network == "quic" && key == "quicSecurity":
 			p.stream.QUICPacket.Security = v
 		case p.stream.Network == "quic" && key == "key":
@@ -131,10 +154,10 @@ func parseShare(raw string) (shareProfile, error) {
 			p.serverName = v
 		case key == "alpn" && security == "tls":
 			p.alpn = nodekit.NormalizeListText(v)
-			if v == "" || strings.ReplaceAll(p.alpn, "\n", ",") != v {
+			if strings.ReplaceAll(p.alpn, "\n", ",") != v {
 				return p, errors.New("alpn: enter comma-separated protocols")
 			}
-		case key == "alpn" && !p.tlsEnabled && p.stream.Network == "xhttp" && (v == "http/1.1" || v == "h2"):
+		case key == "alpn" && !p.tlsEnabled && (p.stream.Network == "xhttp" || p.stream.Network == "http") && (v == "http/1.1" || v == "h2"):
 			p.alpn = v
 		case key == "allowInsecure" && security == "tls" && (v == "0" || v == "false"):
 		case key == "ech" && security == "tls":
@@ -154,6 +177,8 @@ func parseShare(raw string) (shareProfile, error) {
 			p.verifyKey = v
 		case key == "sid" && security == "reality":
 			p.shortID = v
+		case key == "support-x25519mlkem768" && security == "reality":
+			// Interpreted with the fingerprint below.
 		case key == "spx" && security == "reality":
 			if v != "/" {
 				if v != "" {
@@ -164,8 +189,16 @@ func parseShare(raw string) (shareProfile, error) {
 				p.realitySpiderX = v
 			}
 		case key == "fp" && security == "reality":
-			if p.stream.Network == "grpc" && v == "chrome" {
-				// Match Xray's Chrome profile for gRPC over REALITY.
+			// gRPC already defaults to the hybrid Chrome preset. A link can
+			// also select it for generic Chrome on other REALITY transports.
+			hybridChrome := p.stream.Network == "grpc"
+			if q.Has("support-x25519mlkem768") {
+				hybridChrome, err = strconv.ParseBool(q.Get("support-x25519mlkem768"))
+				if err != nil {
+					return p, errors.New("support-x25519mlkem768: enter true or false")
+				}
+			}
+			if hybridChrome && v == "chrome" {
 				v = realityFingerprints["chrome133"].shareName
 			}
 			p.fingerprint, err = parseRealityFingerprint(v)
@@ -182,10 +215,15 @@ func parseShare(raw string) (shareProfile, error) {
 			p.stream.ServiceName = v
 		case key == "method" && p.stream.Network == "http":
 			p.stream.Method = v
+		case key == "requestHeaders" && (p.stream.Network == "ws" || p.stream.Network == "http" || p.stream.Network == "httpupgrade"):
+			fields[key] = v
+		case p.stream.RawHTTP() && (key == "rawHttpMethod" || key == "rawHttpPaths" || key == "rawHttpRequestHeaders" || key == "rawHttpResponseHeaders"):
+			fields[key] = v
 		case (key == "ed" || key == "eh") && p.stream.Network == "ws": // Parsed together below.
 		case key == "mode" && p.stream.Network == "grpc" && (v == "gun" || v == "multi"):
 			p.stream.GRPCMode = v
-		case key == "extra" && p.stream.Network == "xhttp": // Parse after the outer TLS identity and mode.
+		case p.stream.Network == "xhttp" && (key == "extra" || key == "x_padding_bytes" || key == "xPaddingBytes"):
+			// Parse after the outer TLS identity and mode.
 		case key == "mode" && p.stream.Network == "xhttp":
 			p.stream.Mode = v
 		default:
@@ -194,6 +232,12 @@ func parseShare(raw string) (shareProfile, error) {
 	}
 	if p.echConfigList != "" {
 		p.tlsFingerprint = "unsafe"
+	}
+	if q.Get("type") == "h2" && p.alpn != "h2" {
+		return p, errors.New("alpn: type h2 requires HTTP/2")
+	}
+	if q.Has("packetEncoding") && !q.Has("udpEnabled") {
+		fields["udpEnabled"] = true
 	}
 	if p.stream.Network == "ws" {
 		size := q.Get("ed")
@@ -230,9 +274,6 @@ func parseShare(raw string) (shareProfile, error) {
 			p.stream.MaxEarlyData = n
 			p.stream.EarlyDataHeaderName = "Sec-WebSocket-Protocol"
 			if q.Has("eh") {
-				if q.Get("eh") == "" {
-					return p, errors.New("eh: missing early data header name")
-				}
 				p.stream.EarlyDataHeaderName = q.Get("eh")
 			}
 		}
@@ -244,14 +285,12 @@ func parseShare(raw string) (shareProfile, error) {
 		if !p.tlsEnabled && p.alpn == "" {
 			p.alpn = "http/1.1"
 		}
+		if err := p.parseXHTTPQuery(q); err != nil {
+			return p, err
+		}
 	}
 	if (p.stream.HTTP() || p.stream.RawHTTP()) && p.stream.Host == "" {
 		p.stream.Host = p.defaultHTTPHost(u)
-	}
-	if q.Has("extra") {
-		if err = p.parseXHTTPExtra(q.Get("extra")); err != nil {
-			return p, err
-		}
 	}
 	if p.stream.Network == "kcp" {
 		err = parseMKCPShareMasks(&p.stream, q)
@@ -259,10 +298,8 @@ func parseShare(raw string) (shareProfile, error) {
 			return p, err
 		}
 	}
-	if p.usesBootstrapDNS() {
-		return p, errShareECHBootstrap
-	}
-	if err = p.validateProfile(); err != nil {
+	p.config, err = p.withValues(fields, false)
+	if err != nil {
 		return p, err
 	}
 	return p, p.validate()
@@ -274,6 +311,9 @@ type mkcpShareFinalMask struct {
 
 func parseMKCPShareMasks(p *streamtransport.Profile, q url.Values) error {
 	header, seed := q.Get("headerType"), q.Get("seed")
+	if header == "wechat-video" {
+		header = "wechat"
+	}
 	if q.Has("fm") && (q.Has("seed") || header != "" && header != "none") {
 		return errors.New("fm: specify either FinalMask or legacy mKCP fields")
 	}
@@ -290,11 +330,17 @@ func parseMKCPShareMasks(p *streamtransport.Profile, q url.Values) error {
 		masks = fm.UDP
 	case header != "" && header != "none":
 		if q.Has("seed") {
-			return errors.New("fm: use an ordered mask array to combine a seed and a header")
+			if seed == "" {
+				return errors.New("seed: omit the seed for unseeded legacy mKCP")
+			}
+			// The legacy packet header wraps the seeded packet.
+			inner := streamtransport.MKCPMask{Type: "mkcp-legacy"}
+			inner.Settings.Value = seed
+			masks = append(masks, inner)
 		}
 		mask := streamtransport.MKCPMask{Type: "mkcp-legacy"}
 		mask.Settings.Header = header
-		masks = []streamtransport.MKCPMask{mask}
+		masks = append(masks, mask)
 	default:
 		if !q.Has("seed") && header != "none" {
 			return errors.New("fm: specify a legacy UDP mask or use headerType or seed")
@@ -368,7 +414,20 @@ func validateShareEndpoint(address string) error {
 
 func (p shareProfile) preview(local string) (config, string, error) {
 	c := p.config
-	q := c.shareQuery()
+	preview := c
+	preview.stream.XHTTP.Headers, preview.stream.DownloadXHTTP.Headers = "", ""
+	q := preview.shareQuery()
+	for _, field := range []string{"requestHeaders", "rawHttpRequestHeaders", "rawHttpResponseHeaders", "key"} {
+		if q.Has(field) {
+			q.Set(field, "configured")
+		}
+	}
+	if c.stream.XHTTP.Headers != "" && c.stream.Network == "xhttp" {
+		q.Set("XHTTP upload headers", "configured")
+	}
+	if c.stream.DownloadXHTTP.Headers != "" && c.hasShareDownload() {
+		q.Set("XHTTP download headers", "configured")
+	}
 	flow := c.flow
 	if flow == "" {
 		flow = "none"
@@ -376,9 +435,6 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	summary := fmt.Sprintf("Endpoint: %s\nLabel: %s\nTransport: %s\nFlow: %s", c.address, c.shareLabel, c.stream.Network, flow)
 	q.Del("type")
 	q.Del("flow")
-	if q.Has("key") {
-		q.Set("key", "configured")
-	}
 	if c.stream.Network == "kcp" {
 		masks, _ := c.stream.MKCPMaskList()
 		var formats []string
@@ -405,6 +461,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 	}
 	if local == "" && c.tlsEnabled {
 		summary += "\nTLS is handled by this node."
+	}
+	if c.usesBootstrapDNS() {
+		summary += "\nECH uses the Bootstrap DNS port."
 	}
 	if local != "" {
 		if c.echConfigList != "" || c.effectiveDownloadAddress() != "" && c.downloadECHConfigList != "" {
@@ -446,6 +505,9 @@ func (p shareProfile) preview(local string) (config, string, error) {
 		if c.stream.Network == "http" || c.stream.Network == "xhttp" {
 			c.alpn = alpn
 		}
+		if err := c.validateProfile(); err != nil {
+			return c, "", fmt.Errorf("localEndpoint: %w", err)
+		}
 	}
 	return c, summary, nil
 }
@@ -462,6 +524,23 @@ func (c config) shareQuery() url.Values {
 		}
 	}
 	set("flow", c.flow)
+	if c.reverseEnabled {
+		q.Set("reverseEnabled", "true")
+	}
+	if c.udpEnabled || c.packetEncoding != "" && c.packetEncoding != "native" {
+		q.Set("udpEnabled", strconv.FormatBool(c.udpEnabled))
+	}
+	if c.packetEncoding != "native" {
+		set("packetEncoding", c.packetEncoding)
+	}
+	if c.mux.Enabled() {
+		q.Set("muxProtocol", c.mux.Protocol)
+		q.Set("muxMaxConnections", strconv.Itoa(c.mux.Connections))
+		q.Set("muxMaxStreams", strconv.Itoa(c.mux.Streams))
+		if c.mux.Sing() && c.mux.Padding {
+			q.Set("muxPadding", "true")
+		}
+	}
 	if c.tlsEnabled {
 		q.Set("security", "tls")
 		set("sni", c.serverName)
@@ -490,6 +569,13 @@ func (c config) shareQuery() url.Values {
 			q.Set("headerType", "http")
 			set("host", c.stream.Host)
 			set("path", c.stream.Path)
+			set("rawHttpMethod", c.rawHTTPMethod)
+			set("rawHttpPaths", c.stream.RawHTTPPaths)
+			set("rawHttpRequestHeaders", c.rawHTTPRequestHeaders)
+			set("rawHttpResponseHeaders", c.stream.RawHTTPResponseHeaders)
+			if c.stream.RawHTTPStatus != 0 && c.stream.RawHTTPStatus != http.StatusOK {
+				q.Set("rawHttpStatus", strconv.Itoa(c.stream.RawHTTPStatus))
+			}
 		}
 	case "quic":
 		packet := c.stream.QUICPacket
@@ -509,8 +595,14 @@ func (c config) shareQuery() url.Values {
 	case "ws", "xhttp", "http", "httpupgrade":
 		set("host", c.stream.Host)
 		set("path", c.stream.Path)
+		if network != "xhttp" {
+			set("requestHeaders", c.stream.Headers)
+		}
 		if network == "http" {
 			set("method", c.stream.Method)
+			if !c.tlsEnabled && c.configuredStream().HTTP2 {
+				q.Set("alpn", "h2")
+			}
 		}
 		if network == "ws" && c.stream.MaxEarlyData > 0 {
 			if strings.EqualFold(c.stream.EarlyDataHeaderName, "Sec-WebSocket-Protocol") {
@@ -520,7 +612,7 @@ func (c config) shareQuery() url.Values {
 					path += "&" + query
 				}
 				set("path", path)
-			} else if c.stream.EarlyDataHeaderName != "" {
+			} else {
 				set("ed", strconv.Itoa(c.stream.MaxEarlyData))
 				q.Set("eh", c.stream.EarlyDataHeaderName)
 			}
@@ -545,24 +637,11 @@ func (c *config) replaceShareEndpoint(address string) {
 }
 
 func (p shareProfile) export(o ShareOptions) (string, error) {
-	if p.usesBootstrapDNS() {
-		return "", errShareECHBootstrap
-	}
 	stream := p.configuredStream().Active()
 	if stream.RawHTTP() {
-		if stream.Method != "" || stream.RawHTTPPaths != "" || stream.Headers != "" ||
-			stream.RawHTTPResponseHeaders != "" || stream.RawHTTPStatus != http.StatusOK {
-			return "", errors.New("custom RAW HTTP settings cannot be represented in a share link")
-		}
-		p.stream.Path, p.stream.RawHTTPPaths = stream.Path, ""
-	}
-	if stream.Headers != "" {
-		return "", errors.New("requestHeaders: custom headers cannot be represented in a share link")
+		p.stream.Path, p.stream.RawHTTPPaths = stream.Path, stream.RawHTTPPaths
 	}
 	if p.stream.Network == "ws" {
-		if p.stream.MaxEarlyData > 0 && p.stream.EarlyDataHeaderName == "" {
-			return "", errors.New("earlyDataHeaderName: path-based early data cannot be represented in a share link")
-		}
 		if _, query, ok := strings.Cut(p.stream.Path, "?"); ok {
 			for field := range strings.SplitSeq(query, "&") {
 				key, _, _ := strings.Cut(field, "=")
@@ -574,15 +653,6 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 	}
 	if !p.tlsEnabled && p.downloadSecurity == "" && p.stream.Split() && p.downloadAddress != "" && p.downloadAddress != p.address && o.Security == "tls" {
 		return "", errors.New("downloadAddress: external TLS requires a public download endpoint")
-	}
-	if p.reverseEnabled {
-		return "", errors.New("reverseEnabled: reverse bridge settings cannot be represented")
-	}
-	if p.mux.Enabled() {
-		return "", errors.New("muxProtocol: mux settings cannot be represented")
-	}
-	if p.udpEnabled {
-		return "", errors.New("udpEnabled: packet settings cannot be represented")
 	}
 	if p.tlsEnabled && p.security != "reality" && p.tlsConfig != "" {
 		return "", errors.New("tlsConfig: a named TLS policy cannot be represented")
@@ -613,13 +683,10 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 		p.serverName, p.alpn = "", ""
 		switch o.Security {
 		case "none":
-			if p.stream.Network == "http" && httpALPN == "h2" {
-				return "", errors.New("alpn: cleartext HTTP/2 cannot be represented")
-			}
 			if o.SNI != "" || o.ALPN != "" {
 				return "", errors.New("security: TLS settings require TLS")
 			}
-			if p.stream.Network == "xhttp" && httpALPN == "http/1.1" {
+			if p.stream.Network == "xhttp" || p.stream.Network == "http" && httpALPN == "h2" {
 				p.alpn = httpALPN
 			}
 		case "tls":
@@ -642,12 +709,6 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 		}
 	} else if (o.Security != "" && o.Security != p.security) || o.SNI != "" || o.ALPN != "" {
 		return "", errors.New("security: this profile uses built-in TLS")
-	}
-	if p.hasShareDownload() {
-		leg := p.downloadProfile()
-		if !leg.tlsEnabled && leg.effectiveALPN() != "http/1.1" {
-			return "", errors.New("downloadALPN: a cleartext download uses HTTP/1.1 in Xray share links")
-		}
 	}
 	if p.serverName != "" && !validShareServerName(p.serverName) {
 		return "", errors.New("sni: enter a server name")

@@ -60,7 +60,21 @@ specified by the Xray share-link standard. Select **Export share link** to show
 the URI with its UUID. For external TLS, enter the public endpoint, its server
 name, and any required ALPN.
 
-VLESS share import rejects the gRPC `guna` codec.
+Use the following query fields to share additional Almagest client settings.
+
+- `udpEnabled` and `packetEncoding` select UDP and its encoding. Specifying an
+  encoding enables UDP unless the link explicitly sets `udpEnabled=false`.
+- `muxProtocol`, `muxMaxConnections`, `muxMaxStreams`, and `muxPadding`
+  configure multiplexing. `reverseEnabled=true` selects bridge mode.
+- `requestHeaders` carries WebSocket, HTTPUpgrade, or V2Ray HTTP headers. For
+  RAW HTTP, use `rawHttpMethod`, `rawHttpPaths`, `rawHttpRequestHeaders`,
+  `rawHttpResponseHeaders`, and `rawHttpStatus`. Encode header and path lists
+  with a newline between entries before URL-escaping them. Preview shows when
+  headers are configured. The exported link includes their values.
+
+These fields extend the Xray proposal. Named TLS policies and graph connections
+are configured in the receiving workspace. VLESS share import rejects the gRPC
+`guna` codec.
 
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
@@ -85,8 +99,9 @@ name. An empty download setting inherits the upload setting.
 The ECH setting also accepts a static base64 ECHConfigList or an explicit
 `udp://`, `https://`, or `h2c://` resolver URL. An explicit resolver URL sends
 queries through **out**, and can also use the `name+` prefix. Share links can
-carry a static list or resolver URL. To use the workspace DNS port with an
-imported profile, set `bootstrap-dns` after import.
+carry a static list, a resolver URL, or `bootstrap-dns` with an optional lookup
+name. For a link that selects `bootstrap-dns`, connect the receiving node's
+**Bootstrap DNS** port.
 
 An ordinary TLS link uses a Chrome ClientHello on TCP when `fp` is omitted. Use
 `fp=unsafe` to select the native Go TLS ClientHello. Existing node settings with
@@ -166,9 +181,10 @@ the stream. Use this profile on a trusted route. Anyone who knows the seed can
 decode the mKCP traffic.
 
 Import a link with `type=kcp` and a seeded `mkcp-legacy` mask in `fm`, or with
-the legacy `seed` parameter. Set the UDP options after import. To export, turn
-off **Enable UDP** and select **Plain stream** for endpoint security. The node
-config stores the seed and the exported link includes it in `fm`.
+the legacy `seed` parameter and optional `headerType`. Links may explicitly
+specify the mKCP defaults `mtu=1350` and `tti=50`. To export, select **Plain
+stream** for endpoint security. The node config stores the seed and the exported
+link includes it in `fm`.
 
 ## V2Ray QUIC
 
@@ -185,10 +201,9 @@ bidirectional stream on the shared QUIC connection.
 For WebSocket early data, set **Maximum WebSocket early bytes** on both peers.
 Zero disables early data. The largest supported limit is 16384 bytes. Set
 **Early data header name** to the peer's header, or leave it empty to carry the
-bytes in the request path. The remaining bytes use binary WebSocket frames. To
-share an early-data profile by URI, use a named early-data header. A profile
-with custom request headers cannot be exported. Set those headers on the client
-after import.
+bytes in the request path. The remaining bytes use binary WebSocket frames. In
+share links with a positive `ed`, set `eh=` to put early bytes in the path.
+Omitting `eh` uses `Sec-WebSocket-Protocol`.
 
 The gRPC mode `gun` uses `/SERVICE/Tun` by default. Select `multi` for
 `/SERVICE/TunMulti`. An empty service name uses `//Tun` or `//TunMulti`. The
@@ -228,7 +243,8 @@ support UDP to the peer. For a split profile, set **Download ALPN** to
 `http/1.1`, `h2`, or `h3` to select the version for GET requests. Leave it empty
 to use the upload version with inherited security, or HTTP/2 with independent
 download security. An imported Xray link with separate cleartext download
-settings uses HTTP/1.1 for the download.
+settings uses HTTP/1.1 for the download. Almagest links can select cleartext
+HTTP/2 with `"alpn":"h2"` in `extra.downloadSettings`.
 
 For XHTTP, `stream-one` uses one request for both directions. In `stream-up`,
 one request carries the upload and a GET carries the download. In `packet-up`,

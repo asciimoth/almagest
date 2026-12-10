@@ -55,6 +55,8 @@ node("Transport", "OutNetwork")
 node("Backend", "MockNetwork")
 node("HTTP target", "HttpServer", ["Network -> [Backend] Network"],
      host="127.0.0.1", port=18090, response="Almagest target")
+node("IPv6 HTTP target", "HttpServer", ["Network -> [Backend] Network"],
+     host="::1", port=18097, response="Almagest IPv6 target")
 
 
 def keypair():

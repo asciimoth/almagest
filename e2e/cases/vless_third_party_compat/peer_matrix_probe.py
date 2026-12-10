@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from mux_streams import exchange_streams, read
-from peer_matrix import LOOPBACK, PACKET_LISTEN_IP
+from peer_matrix import IPV6_LOOPBACK, LOOPBACK, PACKET_LISTEN_IP
 
 DNS_QUERY = bytes.fromhex("332101000001000000000000066d617472697804746573740000010001")
 DNS_REPLY = bytes.fromhex("332181830001000000000000") + DNS_QUERY[12:]
@@ -27,7 +27,9 @@ RPC_UPLOAD = b"matrix gRPC"
 RPC_REPLY = b"matrix RPC reply"
 
 
-def address(port):
+def address(port, ipv6=False):
+    if ipv6:
+        return b"\x04" + socket.inet_pton(socket.AF_INET6, IPV6_LOOPBACK) + struct.pack("!H", port)
     return b"\x01" + socket.inet_aton(LOOPBACK) + struct.pack("!H", port)
 
 
@@ -105,24 +107,27 @@ def expect_no_connection(target):
     raise AssertionError("rejected profile opened the target")
 
 
-def udp(socks, ports=(53, 20660), *, bound=False, rejected=False, xudp_ports=None):
+def udp(socks, ports=(53, 20660), *, bound=False, rejected=False, xudp_ports=None, ipv6=False):
+    family, host = (socket.AF_INET6, IPV6_LOOPBACK) if ipv6 else (socket.AF_INET, LOOPBACK)
+    wildcard = b"\x04" + bytes(18) if ipv6 else b"\x01" + bytes(6)
     for port in ports:
         payload, reply = (DNS_QUERY, DNS_REPLY) if port == 53 else (PACKET, PACKET[::-1])
-        with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as target,
+        with (socket.socket(family, socket.SOCK_DGRAM) as target,
               socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client,
               connect(socks) as control):
-            target.bind((LOOPBACK, port))
+            target.bind((host, port))
             target.settimeout(1 if rejected else 3)
             client.bind((LOOPBACK, 0))
             client.settimeout(3)
             # Almagest's SOCKS extension uses a specified destination to
             # open a connected graph socket for native VLESS UDP.
-            status, relay = request(control, 3, address(port) if bound else b"\x01" + bytes(6))
+            destination = address(port, ipv6)
+            status, relay = request(control, 3, destination if bound else wildcard)
             if not rejected:
                 assert status == 0, f"SOCKS UDP ASSOCIATE failed with status {status}"
             elif bound:
                 assert status != 0, "wrong Encryption key opened the UDP association"
-            prefix = bytes(3) + address(port)
+            prefix = bytes(3) + destination
             if status == 0:
                 if relay[0] == "0.0.0.0":
                     relay = (LOOPBACK, relay[1])
@@ -396,6 +401,14 @@ def check(kind, args):
                    *(f"proxy/vless/inbound: received request for udp:127.0.0.1:{port}" for port in native_ports),
                    "proxy/vless/inbound: received request for tcp:v1.mux.cool:0",
                    "common/mux: received request for udp:127.0.0.1:20660")
+    elif kind == "ipv6-carrier":
+        socks, bound, server_encoding = args
+        peer = "carriers-xray-server"
+        offset = len(peer_log(peer)) if server_encoding else 0
+        tcp(socks, during=lambda: udp(socks, (20660,), bound=bound, ipv6=True))
+        if server_encoding:
+            logger = "proxy/vless/inbound" if server_encoding == "native" else "common/mux"
+            expect_log(peer, offset, f"{logger}: received request for udp:[{IPV6_LOOPBACK}]:20660")
     elif kind == "graph-udp-commands":
         socks, native_ports = args
         udp(socks, (*native_ports, 20660), xudp_ports=(20660,))

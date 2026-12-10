@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 LOOPBACK = "127.0.0.1"
+IPV6_LOOPBACK = "::1"
 PACKET_LISTEN_IP = "127.0.0.2"
 PROTOCOLS = ("h2mux", "smux", "yamux")
 CARRIERS = {"ws": 20500, "grpc": 20510, "xhttp": 20520, "reality": 20530}
@@ -52,21 +53,21 @@ class PeerConfig:
         Path(f"matrix-{self.role}.json").write_text(json.dumps(profile))
 
 
-def local_freedom(redirect=None):
-    settings = {"finalRules": [{"action": "allow", "ip": [LOOPBACK]}]}
+def local_freedom(redirect=None, *, ipv6=False):
+    settings = {"finalRules": [{"action": "allow", "ip": [LOOPBACK, IPV6_LOOPBACK] if ipv6 else [LOOPBACK]}]}
     if redirect:
         settings["redirect"] = redirect
     return settings
 
 
-def xray_in(peer, port, users, carrier=None, decryption="none"):
-    peer.inbound("vless", port, settings={"clients": users, "decryption": decryption},
+def xray_in(peer, port, users, carrier=None, decryption="none", *, listen=LOOPBACK):
+    peer.inbound("vless", port, listen=listen, settings={"clients": users, "decryption": decryption},
                  **({"streamSettings": carrier} if carrier else {}))
 
 
 def xray_out(peer, tag, port, identity, carrier=None, mux=None, encryption="none", reverse=None, *, multiplex=None,
-             flow=""):
-    settings = {"address": LOOPBACK, "port": port, "id": identity, "encryption": encryption}
+             flow="", address=LOOPBACK):
+    settings = {"address": address, "port": port, "id": identity, "encryption": encryption}
     if flow:
         settings["flow"] = flow
     if reverse:
@@ -121,7 +122,7 @@ def additional_mux_and_udp(graph, socks, probe, identity, stream, keys, sing_tls
     sing_client.rules.append({"action": "reject"})
 
     xray_server = PeerConfig("carriers-xray-server")
-    xray_server.outbound("direct", "freedom", settings=local_freedom())
+    xray_server.outbound("direct", "freedom", settings=local_freedom(ipv6=True))
     xray_client = PeerConfig("carriers-xray-client")
     xray_client.outbound("reject", "blackhole")
     encryption, decryption = keys["encryption"]
@@ -190,8 +191,43 @@ def additional_mux_and_udp(graph, socks, probe, identity, stream, keys, sing_tls
                 probe("carrier-almagest", "carrier-udp-rejected", f"Almagest {label} with wrong key",
                       21350 + index, encoding == "native", xray_server.role)
 
+    ipv6_carriers(graph, socks, probe, identity, stream, xray_server, xray_client)
     for peer in (sing_server, sing_client, xray_server, xray_client):
         peer.write()
+
+
+def ipv6_carriers(graph, socks, probe, identity, stream, xray_server, xray_client):
+    wrong_id = str(uuid4())
+    for mode, base, encoding, fields in (
+        ("bare", 21360, "native", {"tlsEnabled": False}),
+        ("ws", 21370, "xudp", {"network": "ws", "host": "vless.test", "path": "/graph", "serverName": "vless.test"}),
+    ):
+        label = f"IPv6 {mode}"
+        traffic = "native UDP" if encoding == "native" else "XUDP"
+        fields["udpEnabled"] = True
+        xray_in(xray_server, base, [{"id": identity}], stream(True, mode), listen=IPV6_LOOPBACK)
+        graph("server", label + " inbound", base + 1, ipv6=True, **fields)
+        mux = {"enabled": True, "concurrency": -1, "xudpConcurrency": 1} if encoding == "xudp" else None
+
+        for phase, peer, endpoint, valid_port, rejected_port in (
+            ("carrier-reference", "Xray", base, base + 2, base + 5),
+            ("carrier-almagest", "Almagest", base + 1, base + 3, base + 6),
+        ):
+            for port, user in ((valid_port, identity), (rejected_port, wrong_id)):
+                tag = f"ipv6-{mode}-{port}"
+                xray_out(xray_client, tag, endpoint, user, stream(False, mode), mux=mux, address=IPV6_LOOPBACK)
+                xray_client.socks(port, tag, udp=True)
+            probe(phase, "tcp-rejected", f"Xray {label} wrong UUID to {peer}", rejected_port)
+            probe(phase, "ipv6-carrier", f"Xray {label} TCP and {traffic} to {peer}",
+                  valid_port, False, encoding if endpoint == base else None)
+
+        name = graph("client", label + " outbound", base, ipv6=True, packetEncoding=encoding, **fields)
+        socks("Matrix SOCKS " + label, base + 4, name, udp=True)
+        probe("carrier-almagest", "ipv6-carrier", f"Almagest {label} TCP and {traffic} to Xray",
+              base + 4, encoding == "native", encoding)
+        imported = graph("client", label + " reimported", base, secret="", tlsEnabled=False)
+        socks("Matrix SOCKS " + label + " reimported", base + 7, imported)
+        probe("carrier-ipv6-reimport", "tcp", f"Almagest {label} to Xray after share reimport", base + 7)
 
 
 def generate(node, allowed, identity, stream, keys, sing_tls, carrier_node):
@@ -213,16 +249,17 @@ def generate(node, allowed, identity, stream, keys, sing_tls, carrier_node):
     def probe(phase, kind, label, *args):
         checks.setdefault(phase, []).append([kind, label, *args])
 
-    def graph(kind, name, address, secret="peer", proxy="Transport", *, add_node=node, **fields):
+    def graph(kind, name, port, secret="peer", proxy="Transport", *, add_node=node, ipv6=False, **fields):
         name = "Matrix " + name
+        host = f"[{IPV6_LOOPBACK}]" if ipv6 else LOOPBACK
         if secret == "peer":
             allowed.append(name)
         if kind == "client":
             add_node(name, "VlessClient", ["out -> [Transport] Network"],
-                     address=f"{LOOPBACK}:{address}", uuidSecret=secret, **fields)
+                     address=f"{host}:{port}", uuidSecret=secret, **fields)
         else:
             add_node(name, "VlessServer", ["listen -> [Transport] Network", f"proxy -> [{proxy}] Network"],
-                     address=f"{LOOPBACK}:{address}", users=[{"id": "matrix", "uuidSecret": secret}], **fields)
+                     address=f"{host}:{port}", users=[{"id": "matrix", "uuidSecret": secret}], **fields)
         return name
 
     def graph_socks(name, port, client, udp=False, *, add_node=node):
@@ -651,6 +688,24 @@ def generate(node, allowed, identity, stream, keys, sing_tls, carrier_node):
     probe("ech-wrong-inner", "tcp-rejected", "Almagest ECH client rejects Xray's wrong inner certificate", 20680)
     probe("ech-key-removed", "tcp-rejected", "Mihomo to Almagest after the ECH key is removed", 20679)
     probe("ech-key-restored", "tcp", "Mihomo ECH to Almagest after the ECH key is restored", 20679)
+
+    # The carrier Network has only the TCP mapping. The HTTPS record is
+    # available through the DNS client's separate Network.
+    node("Matrix ECH carrier", "MockNetwork")
+    node("Matrix ECH carrier mapping", "PortMapping", ["Network -> [Matrix ECH carrier] Network"],
+         protocol="tcp", listenHost=LOOPBACK, listenPort=20685, targetPort=20677)
+    node("Matrix ECH bootstrap resolver", "DnsClient", ["Network -> [Transport] Network"],
+         servers="udp://127.0.0.1:20683")
+    bootstrap_client = "Matrix ECH bootstrap client"
+    node(bootstrap_client, "VlessClient", ["out -> [Matrix ECH carrier] Network",
+                                          "Bootstrap DNS -> [Matrix ECH bootstrap resolver] DNS"],
+         address=f"{LOOPBACK}:20685", tlsEnabled=True, serverName="vless.test", uuidSecret="peer",
+         echConfigList="config.vless.test+bootstrap-dns")
+    allowed.append(bootstrap_client)
+    graph_socks("Matrix ECH bootstrap SOCKS", 20686, bootstrap_client)
+    probe("ech-bootstrap", "tcp", "Almagest resolves ECH on the Bootstrap DNS link and connects to Xray", 20686)
+    probe("ech-bootstrap-rejected", "tcp-rejected", "Almagest rejects unusable ECH discovered through Bootstrap DNS", 20686)
+
     node("Matrix share client", "VlessClient", ["out -> [Transport] Network"], tlsEnabled=False)
     graph_socks("Matrix share SOCKS", 20680, "Matrix share client")
     Path("matrix-links.json").write_text(json.dumps(links))
