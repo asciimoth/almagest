@@ -377,6 +377,7 @@ func (n *clientNode) rebuild() {
 	}
 	if n.config.reverseEnabled {
 		ctx, cancel := context.WithCancel(n.Context())
+		n.cancelReverse = cancel
 		network, listeners := n.network, n.listeners
 		_ = n.SetLabel("connecting reverse bridge")
 		err := n.SpawnWorker("VLESS reverse bridge", func() {
@@ -385,13 +386,11 @@ func (n *clientNode) rebuild() {
 			})
 		})
 		if err != nil {
-			cancel()
-			n.network = nil
+			n.closeNetwork()
 			n.runtimeError = err.Error()
 			_ = n.SetLabel(n.runtimeError)
 			return
 		}
-		n.cancelReverse = cancel
 		return
 	}
 	if n.config.mux.Enabled() {

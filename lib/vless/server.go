@@ -42,6 +42,7 @@ type serverNode struct {
 type serverStopped struct{ worker *nodekit.RestartableWorker }
 
 type serverStatus struct {
+	owner      *serverNode
 	generation uint64
 	err        error
 	label      string
@@ -281,7 +282,8 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 			n.start()
 		}
 	case serverStatus:
-		if msg.generation != n.generation {
+		// An inbox message addresses a node ID, which can be restored by Undo.
+		if msg.owner != n || msg.generation != n.generation {
 			return nil
 		}
 		n.runtimeError = ""
@@ -476,7 +478,7 @@ func (n *serverNode) start() {
 			}
 		}()
 		status := func(label string, err error) {
-			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: serverStatus{generation: generation, label: label, err: err, ready: err == nil}})
+			n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: serverStatus{owner: n, generation: generation, label: label, err: err, ready: err == nil}})
 		}
 		for ctx.Err() == nil {
 			err := service.listen(ctx, listen, address, func(label string) { status(label, nil) })

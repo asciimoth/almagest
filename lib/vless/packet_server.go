@@ -25,7 +25,9 @@ type packetRelay struct {
 	encoding     string
 	ctx          context.Context
 	cancel       context.CancelFunc
+	idleMu       sync.Mutex
 	idle         *time.Timer
+	idleUntil    time.Time
 	writeMu      sync.Mutex
 	headerWriter net.Conn
 	sessions     map[uint16]*packetBinding
@@ -120,9 +122,12 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
 		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: encoding, portal: portal,
-		ctx: ctx, cancel: cancel, idle: time.AfterFunc(packetIdleTimeout, cancel),
+		ctx: ctx, cancel: cancel, idleUntil: time.Now().Add(packetIdleTimeout),
 		sessions: make(map[uint16]*packetBinding), recovery: s.xudp, user: user, route: route,
 	}
+	relay.idleMu.Lock()
+	relay.idle = time.AfterFunc(packetIdleTimeout, relay.expireIdle)
+	relay.idleMu.Unlock()
 	if portal != nil {
 		relay.recovery = nil
 	}
@@ -134,6 +139,9 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 			}
 		}
 		cancel()
+		relay.idleMu.Lock()
+		relay.idle.Stop()
+		relay.idleMu.Unlock()
 		_ = stream.Close()
 		for _, b := range relay.sessions {
 			if b.association.recovery == nil {
@@ -145,7 +153,6 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 		relay.writeMu.Lock()
 		relay.headerWriter = nil
 		relay.writeMu.Unlock()
-		relay.idle.Stop()
 		stop()
 	}()
 	reader := packetReader(stream)
@@ -161,6 +168,19 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 			return
 		}
 	}
+}
+
+func (r *packetRelay) expireIdle() {
+	r.idleMu.Lock()
+	defer r.idleMu.Unlock()
+	if r.ctx.Err() != nil {
+		return
+	}
+	if remaining := time.Until(r.idleUntil); remaining > 0 {
+		r.idle.Reset(remaining)
+		return
+	}
+	r.cancel()
 }
 
 func (r *packetRelay) handleFrame(f packetFrame) error {
@@ -328,8 +348,10 @@ func (b *packetBinding) active() {
 	a := b.association
 	a.mu.Lock()
 	if a.binding == b {
+		b.relay.idleMu.Lock()
 		a.expires = time.Now().Add(packetIdleTimeout)
-		b.relay.idle.Reset(packetIdleTimeout)
+		b.relay.idleUntil = a.expires
+		b.relay.idleMu.Unlock()
 	}
 	a.mu.Unlock()
 }

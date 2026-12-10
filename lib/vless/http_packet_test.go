@@ -3,6 +3,8 @@ package vless
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"io"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -151,17 +153,18 @@ func TestHTTPPacketRejection(t *testing.T) {
 			client := startTestClient(t, transport, server, id, nil)
 			client.udpEnabled = true
 			conn, err := client.PacketDial(t.Context(), "udp", "192.0.2.1:53")
-			if err != nil {
+			if err == nil {
+				defer conn.Close() //nolint:errcheck
+				if err = conn.SetDeadline(time.Now().Add(3 * time.Second)); err == nil {
+					// Rejection can arrive before or after the first datagram is written.
+					_, _ = conn.Write([]byte("probe"))
+					_, err = conn.Read(make([]byte, 1))
+				}
+				if err == nil || isTimeout(err) {
+					t.Fatal("expected rejected carrier", err)
+				}
+			} else if !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				t.Fatal(err)
-			}
-			defer conn.Close() //nolint:errcheck
-			if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
-			// Rejection can arrive before or after the first datagram is written.
-			_, _ = conn.Write([]byte("probe"))
-			if _, err = conn.Read(make([]byte, 1)); err == nil || isTimeout(err) {
-				t.Fatal("expected rejected carrier", err)
 			}
 			if proxy.called.Load() {
 				t.Fatal("rejected request reached the egress network")

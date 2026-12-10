@@ -570,9 +570,7 @@ func TestXUDPDiscardSocketOpenedAfterCancellation(t *testing.T) {
 	socket := &packetSocketProbe{}
 	registry := newXUDPAssociations(t.Context())
 	defer registry.close()
-	idle := time.AfterFunc(packetIdleTimeout, cancel)
-	defer idle.Stop()
-	relay := &packetRelay{encoding: "xudp", ctx: ctx, cancel: cancel, idle: idle,
+	relay := &packetRelay{encoding: "xudp", ctx: ctx, cancel: cancel,
 		proxy: canceledPacketOpen{cancel: cancel, socket: socket}}
 	frame := recoveryRequest(1, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53}, "request")
 	binding := registry.bind(relay, frame)

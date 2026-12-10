@@ -327,6 +327,8 @@ func TestPacketIdleExpiry(t *testing.T) {
 			if _, err = c.Write([]byte("ping")); err != nil {
 				t.Fatal(err)
 			}
+			// A timer callback can already be running when the write refreshes the socket.
+			c.(*packetSocket).expire()
 			time.Sleep(packetIdleTimeout / 2)
 			if got := client.packetCount.Load(); got != 1 {
 				t.Fatalf("%s active slots after traffic = %d, want 1", encoding, got)
@@ -577,7 +579,21 @@ func TestServerExpiresIdlePacketRelay(t *testing.T) {
 				t.Fatal(err)
 			}
 			receive(t, target, "active")
-			time.Sleep(packetIdleTimeout + time.Second)
+			time.Sleep(packetIdleTimeout * 3 / 4)
+			if err := target.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writeFrame(a, encoding, packetFrame{destination: dst, status: vmess.StatusKeep, payload: []byte("refresh")}); err != nil {
+				t.Fatal(err)
+			}
+			receive(t, target, "refresh")
+			time.Sleep(packetIdleTimeout / 2)
+			select {
+			case <-done:
+				t.Fatal("server expired the active", encoding, "relay")
+			default:
+			}
+			time.Sleep(packetIdleTimeout / 2)
 			synctest.Wait()
 			select {
 			case <-done:
@@ -1108,9 +1124,7 @@ func TestPacketDestinationValidatesUDPAddrBeforeConversion(t *testing.T) {
 	defer cancel()
 	stream, peer := net.Pipe()
 	defer peer.Close() //nolint:errcheck
-	idle := time.AfterFunc(packetIdleTimeout, cancel)
-	defer idle.Stop()
-	relay := packetRelay{encoding: "packetaddr", stream: stream, ctx: ctx, cancel: cancel, idle: idle}
+	relay := packetRelay{encoding: "packetaddr", stream: stream, ctx: ctx, cancel: cancel}
 	b := newPacketAssociation(ctx, &relay, packetFrame{}, nil)
 	go func() {
 		defer stream.Close() //nolint:errcheck

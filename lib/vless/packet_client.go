@@ -120,7 +120,8 @@ func (n *clientNetwork) openPacket(ctx context.Context, network string, dst M.So
 		p.done = make(chan struct{})
 	}
 	p.stateMu.Lock()
-	p.idle = time.AfterFunc(packetIdleTimeout, func() { _ = p.Close() })
+	p.idleUntil = time.Now().Add(packetIdleTimeout)
+	p.idle = time.AfterFunc(packetIdleTimeout, p.expire)
 	p.stateMu.Unlock()
 	if carrierDone != nil {
 		go func() {
@@ -173,6 +174,7 @@ type packetSocket struct {
 	stateMu           sync.Mutex
 	owner             *clientNetwork
 	idle              *time.Timer
+	idleUntil         time.Time
 	done              chan struct{}
 	carrier           *packetCarrier
 	recovery          *clientXUDPRecovery
@@ -184,15 +186,26 @@ type packetSocket struct {
 }
 
 func (p *packetSocket) Close() error {
-	_, err := p.close(nil)
+	_, err := p.close(nil, false)
 	return err
 }
 
-func (p *packetSocket) close(expected *packetCarrier) (bool, error) {
+func (p *packetSocket) expire() {
+	_, _ = p.close(nil, true)
+}
+
+func (p *packetSocket) close(expected *packetCarrier, onIdle bool) (bool, error) {
 	p.stateMu.Lock()
 	if p.idle == nil || (expected != nil && p.carrier != expected) {
 		p.stateMu.Unlock()
 		return false, nil
+	}
+	if onIdle {
+		if remaining := time.Until(p.idleUntil); remaining > 0 {
+			p.idle.Reset(remaining)
+			p.stateMu.Unlock()
+			return false, nil
+		}
 	}
 	p.idle.Stop()
 	p.idle = nil
@@ -221,7 +234,7 @@ func (p *packetSocket) active() {
 	p.stateMu.Lock()
 	defer p.stateMu.Unlock()
 	if p.idle != nil {
-		p.idle.Reset(packetIdleTimeout)
+		p.idleUntil = time.Now().Add(packetIdleTimeout)
 	}
 }
 
@@ -353,7 +366,7 @@ func (p *packetSocket) ReadFrom(data []byte) (int, net.Addr, error) {
 			!errors.Is(err, errInvalidResponseVersion) && !errors.Is(err, errXUDPPeerEnd):
 			p.detachCarrier(carrier)
 		default:
-			if closed, _ := p.close(carrier); closed {
+			if closed, _ := p.close(carrier, false); closed {
 				if err == errXUDPPeerEnd {
 					err = io.EOF
 				}
