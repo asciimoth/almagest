@@ -2,11 +2,14 @@ package vless
 
 import (
 	"context"
+	"slices"
 
+	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/streammux"
+	"github.com/asciimoth/gonnect/dns"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
 	wire "github.com/sagernet/sing-vmess/vless"
@@ -15,6 +18,9 @@ import (
 type clientNode struct {
 	settings
 	in, out, upstreamLink uint64
+	bootstrapPort         uint64
+	bootstrapLink         uint64
+	bootstrap             dns.Interface
 	reversePort           uint64
 	listeners             *reverseNetwork
 	reverseOutputs        links.NetworkOutputCache
@@ -38,6 +44,23 @@ func (n *clientNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, 
 			return err
 		}
 	}
+	// Reuse the existing DNS port on restore, even if its display name changed.
+	// Snapshots from before DNS discovery only have a Network input.
+	for _, port := range nodekit.RestoredRightPorts(restored) {
+		if snapshot, ok := w.PortSnapshotLocked(port); ok && slices.Contains(snapshot.Types, dnsnodes.TypeDNS) {
+			n.bootstrapPort = port
+			break
+		}
+	}
+	if n.bootstrapPort == 0 {
+		port := dnsnodes.DNSPort("right", bootstrapDNSPortName)
+		port.Node = id
+		var err error
+		n.bootstrapPort, err = w.AddPortLocked(port)
+		if err != nil {
+			return err
+		}
+	}
 	if err := n.SetPrimary(links.TypeNetwork); err != nil {
 		return err
 	}
@@ -49,6 +72,9 @@ func (n *clientNode) OnInit(w *pasta.Workspace, logger pasta.Logger, id uint64, 
 func (n *clientNode) OnReady() error {
 	if !links.NetworkIsReady(n.upstream) {
 		n.RequestPort(n.out)
+	}
+	if !dnsnodes.DNSIsReady(n.bootstrap) {
+		n.RequestPort(n.bootstrapPort)
 	}
 	if n.listeners != nil {
 		n.reverseOutputs.SendPortLocked(n.W, n.ID, n.reversePort, n.listeners)
@@ -62,10 +88,18 @@ func (n *clientNode) OnStop() {
 	n.closeNetwork()
 	_ = links.CloseNetwork(n.upstream)
 	n.upstream = nil
+	dnsnodes.CloseDNS(n.bootstrap)
+	n.bootstrap = nil
 	n.withdrawReverse()
 }
 
 func (n *clientNode) PreLinkAdd(port uint64, linkType, direction string) error {
+	if port == n.bootstrapPort && linkType == dnsnodes.TypeDNS && direction == "right" {
+		if n.PortHasLinks(port) {
+			return pasta.ErrLinkDup
+		}
+		return nil
+	}
 	if linkType != links.TypeNetwork {
 		return pasta.LinkTypeErr(linkType)
 	}
@@ -95,7 +129,10 @@ func (n *clientNode) OnLinkAdd(link, port uint64, _, _ string) error {
 		}
 	case n.out:
 		n.upstreamLink = link
-		n.checkNetworkLink(link)
+		n.checkInputLink(link)
+	case n.bootstrapPort:
+		n.bootstrapLink = link
+		n.checkInputLink(link)
 	}
 	return nil
 }
@@ -114,11 +151,26 @@ func (n *clientNode) OnLinkRemoved(link, port uint64, _, _ string) error {
 		_ = links.CloseNetwork(n.upstream)
 		n.upstream = nil
 		n.rebuild()
+	case n.bootstrapPort:
+		if link != n.bootstrapLink {
+			return nil
+		}
+		n.bootstrapLink = 0
+		if n.bootstrap != nil {
+			dnsnodes.CloseDNS(n.bootstrap)
+			n.setBootstrapDNS(nil)
+		}
 	}
 	return nil
 }
 
 func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, direction string) error {
+	if linkType == dnsnodes.TypeDNS && event.ReceiverPort == n.bootstrapPort && event.Link == n.bootstrapLink && direction == "right" {
+		if next, changed := dnsnodes.AcceptDNSPayload(n.W, n.ID, event, n.bootstrap); changed {
+			n.setBootstrapDNS(next)
+		}
+		return nil
+	}
 	if linkType != links.TypeNetwork {
 		return nil
 	}
@@ -132,13 +184,24 @@ func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 	}
 	if event.ReceiverPort == n.out && event.Link == n.upstreamLink && direction == "right" {
 		next, changed := links.AcceptNetworkPayload(n.W, n.ID, event, n.upstream)
-		if changed || links.NetworkIsReady(next) != (n.network != nil) {
+		ready := links.NetworkIsReady(next) && (!n.config.usesBootstrapDNS() || dnsnodes.DNSIsReady(n.bootstrap))
+		if changed || ready != (n.network != nil) {
 			n.upstream = next
 			n.rebuild()
 			n.sendConfig()
 		}
 	}
 	return nil
+}
+
+func (n *clientNode) setBootstrapDNS(next dns.Interface) {
+	n.bootstrap = next
+	if n.config.usesBootstrapDNS() {
+		// Pools and discovery caches belong to the runtime that selected this
+		// resolver. Rebuild on link changes so none carry results across routes.
+		n.rebuild()
+		n.sendConfig()
+	}
 }
 
 func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
@@ -148,8 +211,9 @@ func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
 		}
 		return nil
 	}
-	if msg, ok := m.Payload.(networkLinkAdded); ok {
-		if msg.link == n.upstreamLink && !links.NetworkIsReady(n.upstream) {
+	if msg, ok := m.Payload.(inputLinkAdded); ok {
+		if (msg.link == n.upstreamLink && !links.NetworkIsReady(n.upstream)) ||
+			(msg.link == n.bootstrapLink && !dnsnodes.DNSIsReady(n.bootstrap)) {
 			std.RequestLocked(n.W, n.ID, msg.link)
 		}
 		return nil
@@ -247,6 +311,10 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("waiting for out")
 		return
 	}
+	if n.config.usesBootstrapDNS() && !dnsnodes.DNSIsReady(n.bootstrap) {
+		_ = n.SetLabel("waiting for Bootstrap DNS")
+		return
+	}
 	client, err := wire.NewClient(id.String(), "", nil)
 	if err != nil {
 		n.runtimeError = "cannot initialize VLESS client"
@@ -274,9 +342,9 @@ func (n *clientNode) rebuild() {
 	}
 	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream, address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
 	n.network.hello, n.network.downloadHello = n.config.clientHello(), down.clientHello()
-	n.network.ech, err = newECHDiscovery(&n.Base, n.config.echConfigList, n.config.tlsServerName())
+	n.network.ech, err = newECHDiscovery(&n.Base, n.config.echConfigList, n.config.tlsServerName(), n.bootstrap)
 	if err == nil && n.network.downloadAddress != "" {
-		n.network.downloadECH, err = newECHDiscovery(&n.Base, down.echConfigList, down.tlsServerName())
+		n.network.downloadECH, err = newECHDiscovery(&n.Base, down.echConfigList, down.tlsServerName(), n.bootstrap)
 		if n.network.downloadECH != nil && n.network.ech != nil && n.network.downloadECH.resolver == n.network.ech.resolver {
 			n.network.downloadECH = n.network.ech
 		}

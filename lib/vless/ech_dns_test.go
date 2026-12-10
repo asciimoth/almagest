@@ -13,14 +13,17 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
+	gonnectdns "github.com/asciimoth/gonnect/dns"
 	"github.com/miekg/dns"
 )
 
@@ -29,6 +32,7 @@ func TestECHResolverShare(t *testing.T) {
 		"udp://127.0.0.1",
 		"udp://[2001:db8::1]:5353",
 		"https://resolver.test/dns-query",
+		"https://resolver.test/path+bootstrap-dns",
 		"config.test.+h2c://resolver.test:8080/dns-query",
 	} {
 		t.Run(value, func(t *testing.T) {
@@ -64,9 +68,52 @@ func TestECHResolverShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := newECHDiscovery(nil, p.echConfigList, p.tlsServerName())
+	d, err := newECHDiscovery(nil, p.echConfigList, p.tlsServerName(), nil)
 	if err != nil || d.resolver.name != "peer.test." {
 		t.Fatalf("resolver did not use the peer hostname without SNI: %v", err)
+	}
+}
+
+func TestECHBootstrapSetting(t *testing.T) {
+	for _, tc := range []struct{ setting, inner, want string }{
+		{"bootstrap-dns", "Inner.Test", "inner.test."},
+		{"Config.Test.+bootstrap-dns", "inner.test", "config.test."},
+		{"bootstrap-dns", "192.0.2.1", ""},
+		{"+bootstrap-dns", "inner.test", ""},
+	} {
+		t.Run(tc.setting+"/"+tc.inner, func(t *testing.T) {
+			resolver, err := parseECHResolver(tc.setting, tc.inner)
+			if tc.want == "" {
+				if err == nil {
+					t.Fatal("accepted an invalid lookup name")
+				}
+				return
+			}
+			if err != nil || resolver.name != tc.want || resolver.scheme != echBootstrapDNS {
+				t.Fatalf("resolver = %+v, %v", resolver, err)
+			}
+		})
+	}
+
+	for _, leg := range []string{"upload", "download"} {
+		t.Run(leg+" share", func(t *testing.T) {
+			raw := shareBase + "security=tls&sni=inner.test&ech=" + echBootstrapDNS
+			p := shareProfile{config: defaults(false)}
+			p.echConfigList = echBootstrapDNS
+			if leg == "download" {
+				p.echConfigList, p.downloadECHConfigList = "", echBootstrapDNS
+				p.address, p.downloadAddress = "inner.test:443", "download.test:443"
+				p.stream.Network, p.stream.Mode, p.downloadSecurity = "xhttp", "stream-up", "tls"
+				raw = shareBase + "type=xhttp&security=tls&sni=inner.test&mode=stream-up&alpn=h2&extra=" +
+					url.QueryEscape(p.shareXHTTPExtra())
+			}
+			if _, err := parseShare(raw); !errors.Is(err, errShareECHBootstrap) {
+				t.Fatalf("import error = %v", err)
+			}
+			if _, err := p.export(ShareOptions{}); !errors.Is(err, errShareECHBootstrap) {
+				t.Fatalf("export error = %v", err)
+			}
+		})
 	}
 }
 
@@ -135,6 +182,123 @@ func echTestAnswer(query *dns.Msg, record []byte, ttl uint32) *dns.Msg {
 	return answer
 }
 
+type echTestDNS struct{ requests chan gonnectdns.Request }
+
+func (d echTestDNS) Requests() chan<- gonnectdns.Request { return d.requests }
+func (echTestDNS) Close() error                          { return nil }
+
+func newECHTestDNS(t *testing.T, handler func(*gonnectdns.Message) (*gonnectdns.Message, error)) gonnectdns.Interface {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	provider := echTestDNS{requests: make(chan gonnectdns.Request)}
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case req := <-provider.requests:
+				msg, err := handler(req.Message)
+				req.Reply <- gonnectdns.Response{Message: msg, Err: err}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return provider
+}
+
+func echBootstrapTestAnswer(t *testing.T, req *gonnectdns.Message, name string, record []byte, ttl uint32) *gonnectdns.Message {
+	t.Helper()
+	if !req.RecursionDesired || len(req.Questions) != 1 || req.Questions[0] != (gonnectdns.Question{
+		Name: name, Type: dns.TypeHTTPS, Class: dns.ClassINET,
+	}) {
+		t.Errorf("unexpected ECH question: %+v", req)
+	}
+	query := new(dns.Msg).SetQuestion(name, dns.TypeHTTPS)
+	query.Id = req.ID
+	wire, err := echTestAnswer(query, record, ttl).Pack()
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	answer, err := gonnectdns.Unpack(wire)
+	if err != nil {
+		t.Error(err)
+	}
+	return answer
+}
+
+func TestECHBootstrapCache(t *testing.T) {
+	record := echTestRecord(t)
+	var queries atomic.Int32
+	provider := newECHTestDNS(t, func(req *gonnectdns.Message) (*gonnectdns.Message, error) {
+		queries.Add(1)
+		return echBootstrapTestAnswer(t, req, "inner.test.", record, 60), nil
+	})
+	attachment := dnsnodes.NewDetachedDNS(provider)
+	t.Cleanup(func() { dnsnodes.CloseDNS(attachment) })
+	discovery, err := newECHDiscovery(nil, echBootstrapDNS, "inner.test", attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := &tls.Config{}
+	for range 2 {
+		cfg, err := discovery.tlsConfig(t.Context(), &gonnect.RejectNetwork{}, base)
+		if err != nil || !bytes.Equal(cfg.EncryptedClientHelloConfigList, record) {
+			t.Fatalf("ECH config = %v, %v", cfg, err)
+		}
+	}
+	if queries.Load() != 1 || len(base.EncryptedClientHelloConfigList) != 0 {
+		t.Fatalf("queries = %d, base TLS config has %d ECH bytes", queries.Load(), len(base.EncryptedClientHelloConfigList))
+	}
+	dnsnodes.CloseDNS(attachment)
+	if _, err := discovery.tlsConfig(t.Context(), &gonnect.RejectNetwork{}, base); !errors.Is(err, errECHBootstrapUnavailable) {
+		t.Fatalf("discovery after detaching a cached resolver = %v", err)
+	}
+}
+
+func TestECHBootstrapFailures(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"unavailable", "Bootstrap DNS is unavailable"},
+		{"upstream error", "resolver offline"},
+		{"empty response", "empty DNS response"},
+		{"no ECH record", "no usable ECH config list"},
+		{"wrong question", "DNS response does not match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var upstream gonnectdns.Interface
+			if tc.name != "unavailable" {
+				upstream = newECHTestDNS(t, func(req *gonnectdns.Message) (*gonnectdns.Message, error) {
+					switch tc.name {
+					case "upstream error":
+						return nil, errors.New("resolver offline")
+					case "empty response":
+						return nil, nil
+					case "no ECH record":
+						return echBootstrapTestAnswer(t, req, "inner.test.", nil, 60), nil
+					default:
+						response := echBootstrapTestAnswer(t, req, "inner.test.", nil, 60)
+						response.Questions[0].Name = "other.test."
+						return response, nil
+					}
+				})
+			}
+			discovery, err := newECHDiscovery(nil, echBootstrapDNS, "inner.test", upstream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := discovery.tlsConfig(t.Context(), &gonnect.RejectNetwork{}, &tls.Config{})
+			if cfg != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("discovery = %v, %v, want %q", cfg, err, tc.want)
+			}
+		})
+	}
+}
+
 type echPacketRoute struct {
 	gonnect.RejectNetwork
 	packetDial func(context.Context, string, string) (gonnect.PacketConn, error)
@@ -196,7 +360,7 @@ func TestECHResolverExpiry(t *testing.T) {
 			queries++
 			return echTestUDP(t, "config.test.", record, 1), nil
 		}}
-		discovery, err := newECHDiscovery(nil, "config.test+udp://resolver.test", "inner.test")
+		discovery, err := newECHDiscovery(nil, "config.test+udp://resolver.test", "inner.test", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +395,7 @@ func TestECHResolverExpiry(t *testing.T) {
 
 func TestECHResolverCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d, err := newECHDiscovery(nil, "udp://resolver.test", "inner.test")
+		d, err := newECHDiscovery(nil, "udp://resolver.test", "inner.test", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +459,7 @@ func TestECHResolverStopsPacketCarriers(t *testing.T) {
 				}
 				return echTestUDP(t, "inner.test.", nil, 0), nil
 			}}
-			d, err := newECHDiscovery(nil, "udp://resolver.test", "inner.test")
+			d, err := newECHDiscovery(nil, "udp://resolver.test", "inner.test", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -346,7 +510,7 @@ func TestECHResolverPacketCarriers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d, err := newECHDiscovery(base, c.echConfigList, c.tlsServerName())
+			d, err := newECHDiscovery(base, c.echConfigList, c.tlsServerName(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -496,19 +660,19 @@ func testECHResolverDoH(t *testing.T, scheme string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	endpoint := scheme + "://" + host + "/dns+query?age="
-	d, err := newECHDiscovery(base, endpoint+"8", "inner.test.")
+	d, err := newECHDiscovery(base, endpoint+"8", "inner.test.", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ttl, err := d.resolver.lookup(ctx, route, d.resolverTLS)
+	got, ttl, err := d.lookup(ctx, route)
 	if err != nil || !bytes.Equal(got, record) || ttl != 12 {
 		t.Fatalf("DoH list %x, TTL %d: %v", got, ttl, err)
 	}
-	expired, err := newECHDiscovery(base, endpoint+"20", "inner.test.")
+	expired, err := newECHDiscovery(base, endpoint+"20", "inner.test.", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := expired.resolver.lookup(ctx, route, expired.resolverTLS); err == nil || !strings.Contains(err.Error(), "expired HTTPS answer") {
+	if _, _, err := expired.lookup(ctx, route); err == nil || !strings.Contains(err.Error(), "expired HTTPS answer") {
 		t.Fatalf("accepted an expired DoH answer: %v", err)
 	}
 }
@@ -526,7 +690,7 @@ func TestECHResolverRejectsUntrustedDoH(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}}
-	d, err := newECHDiscovery(nil, "https://untrusted-resolver.test/dns-query", "inner.test")
+	d, err := newECHDiscovery(nil, "https://untrusted-resolver.test/dns-query", "inner.test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -164,11 +164,12 @@ func TestReversePortOnLegacyPaste(t *testing.T) {
 		t.Fatal("failed to paste client")
 	}
 	n, ok := e.Engine.NodeSnapshot("main", ids[0])
-	if !ok || len(n.RightPorts) != 1 || len(n.LeftPorts) != 2 {
+	if !ok || len(n.RightPorts) != 2 || len(n.LeftPorts) != 2 {
 		t.Fatal("unexpected restored client ports", n)
 	}
 	e.NodePort(ids[0], "left", "Reverse")
 	e.NodePort(ids[0], "right", "out")
+	e.NodePort(ids[0], "right", "Bootstrap DNS")
 	saved := savedShareNode(t, e.Engine, n.Name)
 	if saved["reverseEnabled"] != true || saved["reverseTarget"] != nil {
 		t.Fatal("legacy bridge settings did not migrate")

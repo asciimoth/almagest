@@ -38,6 +38,8 @@ type shareProfile struct {
 	id uuid.UUID
 }
 
+var errShareECHBootstrap = errors.New("ech: a Bootstrap DNS port cannot be represented in a VLESS share link")
+
 func parseShare(raw string) (shareProfile, error) {
 	p := shareProfile{config: defaults(false)}
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -256,6 +258,9 @@ func parseShare(raw string) (shareProfile, error) {
 		if err != nil {
 			return p, err
 		}
+	}
+	if p.usesBootstrapDNS() {
+		return p, errShareECHBootstrap
 	}
 	if err = p.validateProfile(); err != nil {
 		return p, err
@@ -540,6 +545,9 @@ func (c *config) replaceShareEndpoint(address string) {
 }
 
 func (p shareProfile) export(o ShareOptions) (string, error) {
+	if p.usesBootstrapDNS() {
+		return "", errShareECHBootstrap
+	}
 	stream := p.configuredStream().Active()
 	if stream.RawHTTP() {
 		if stream.Method != "" || stream.RawHTTPPaths != "" || stream.Headers != "" ||

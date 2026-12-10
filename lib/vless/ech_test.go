@@ -15,6 +15,7 @@ import (
 
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/gonnect"
+	gonnectdns "github.com/asciimoth/gonnect/dns"
 	"golang.org/x/crypto/cryptobyte"
 )
 
@@ -31,6 +32,9 @@ func TestECHInnerCertificate(t *testing.T) {
 	route := &echPacketRoute{packetDial: func(context.Context, string, string) (gonnect.PacketConn, error) {
 		return echTestUDP(t, "config.test.", record, 10), nil
 	}}
+	bootstrap := newECHTestDNS(t, func(req *gonnectdns.Message) (*gonnectdns.Message, error) {
+		return echBootstrapTestAnswer(t, req, "bootstrap.test.", record, 10), nil
+	})
 	negotiated := make(chan tls.ConnectionState, 1)
 	site := httptest.NewUnstartedServer(nil)
 	site.TLS = &tls.Config{
@@ -59,7 +63,7 @@ func TestECHInnerCertificate(t *testing.T) {
 		if err != nil {
 			return tls.ConnectionState{}, err
 		}
-		discovery, err := newECHDiscovery(nil, c.echConfigList, c.tlsServerName())
+		discovery, err := newECHDiscovery(nil, c.echConfigList, c.tlsServerName(), bootstrap)
 		if err != nil {
 			return tls.ConnectionState{}, err
 		}
@@ -80,7 +84,8 @@ func TestECHInnerCertificate(t *testing.T) {
 	var state tls.ConnectionState
 	for _, test := range []struct{ name, setting string }{
 		{"static ECH", list},
-		{"discovered ECH", "config.test+udp://resolver.test"},
+		{"resolver URL", "config.test+udp://resolver.test"},
+		{"Bootstrap DNS", "bootstrap.test+bootstrap-dns"},
 	} {
 		c.echConfigList = test.setting
 		client, err := dial(c)

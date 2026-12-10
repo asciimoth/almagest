@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	NodeTypeVlessClient = "almagest/VlessClient"
-	NodeTypeVlessServer = "almagest/VlessServer"
+	NodeTypeVlessClient  = "almagest/VlessClient"
+	NodeTypeVlessServer  = "almagest/VlessServer"
+	bootstrapDNSPortName = "Bootstrap DNS"
 )
 
 type VlessClientClass struct{ Runtime nodekit.Runtime }
@@ -47,7 +49,10 @@ func (VlessServerClass) LongDescription() string {
 }
 
 func (VlessClientClass) DefaultNodeParams() pasta.NodeClassParams {
-	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{links.NetworkPort("left", "Network"), links.NetworkPort("right", "out"), links.NetworkPort("left", "Reverse")}}
+	return pasta.NodeClassParams{PrimaryType: links.TypeNetwork, InitialPorts: []pasta.Port{
+		links.NetworkPort("left", "Network"), links.NetworkPort("right", "out"),
+		links.NetworkPort("left", "Reverse"), dnsnodes.DNSPort("right", bootstrapDNSPortName),
+	}}
 }
 
 func (VlessServerClass) DefaultNodeParams() pasta.NodeClassParams {
@@ -83,12 +88,12 @@ type settings struct {
 	issues                                                      map[string]string
 }
 
-type networkLinkAdded struct{ link uint64 }
+type inputLinkAdded struct{ link uint64 }
 
-func (n *settings) checkNetworkLink(link uint64) {
+func (n *settings) checkInputLink(link uint64) {
 	// The provider's link callback runs first and can already have queued
-	// a network. Requesting it again can close the handle we just received.
-	n.W.SendInboxLocked(pasta.InboxMessage{ReceiverNode: n.ID, Payload: networkLinkAdded{link}})
+	// a value. Requesting it again can close the handle we just received.
+	n.W.SendInboxLocked(pasta.InboxMessage{ReceiverNode: n.ID, Payload: inputLinkAdded{link}})
 }
 
 func (n *settings) OnSave(cfg configer.Config) error {
@@ -427,7 +432,7 @@ func (n *settings) block() formular.Block {
 		items = append(items, key)
 	} else {
 		ech := formular.TextField("echConfigList", "ECH config list", c.echConfigList)
-		ech.Help = "Enter a base64 ECHConfigList or a udp://, https:// or h2c:// resolver URL. Prefix the URL with name+ to look up a different DNS name."
+		ech.Help = "Enter a base64 ECHConfigList, bootstrap-dns to use the Bootstrap DNS port, or a udp://, https:// or h2c:// resolver URL. Prefix a discovery setting with name+ to look up a different DNS name."
 		items = append(items, n.policySelector(c.tlsConfig),
 			formular.TextField("tlsFingerprint", "TLS client fingerprint", c.tlsFingerprint),
 			formular.TextField("certPins", "TLS certificate SHA-256 fingerprints", c.certPins),
@@ -544,7 +549,7 @@ func (n *settings) streamFields() []formular.Item {
 		policy.ID, policy.Label = "downloadTLSConfig", "Download TLS policy"
 		tlsOnly(&policy)
 		ech := formular.TextField("downloadECHConfigList", "Download ECH config list", c.downloadECHConfigList, tlsOnly)
-		ech.Help = "Leave empty to use the upload ECH setting. Enter a base64 ECHConfigList or a resolver URL for the download TLS endpoint."
+		ech.Help = "Leave empty to use the upload ECH setting. Enter a base64 ECHConfigList, bootstrap-dns, or a resolver URL for the download TLS endpoint."
 		interval := formular.TextField("scMinPostsIntervalMs", "Minimum POST interval (ms)", postLimit(c.stream.MinPostIntervalMS, c.stream.PostIntervalMSRange).String(), packetOnly)
 		interval.Help = "Enter a time or a range, such as 5-15. Bounds are 0–60000 ms. A single zero selects the 30 ms default."
 		items = append(items,

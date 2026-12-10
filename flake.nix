@@ -147,7 +147,7 @@
         npmRoot = "panel";
         npmDeps = pkgs.fetchNpmDeps {
           src = ./panel;
-          hash = "sha256-zhrrb032RbHs2JGjrsr9Y1X7exTZDU5hK1QhKJ3NsDo=";
+          hash = "sha256-+Qsk+Yjau7wCgWzCEIz4ysZZFr1/kpAh+bhfO5Di7j4=";
         };
         buildPhase = ''
           runHook preBuild
@@ -169,7 +169,7 @@
         src = ./.;
         modRoot = "bin";
         env.CGO_ENABLED = 0;
-        vendorHash = "sha256-4+4yNtZnfwsGYp0YpKmdgzxFN6YWTtmrbq9c+zF8wDA=";
+        vendorHash = "sha256-IMRavfH3f89PFxKi8mFRx+DhcpIko/EBNjpLKtWeVNc=";
         subPackages = [
           "almagestd"
           "almagest-cli"

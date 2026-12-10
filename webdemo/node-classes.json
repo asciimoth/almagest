@@ -1189,6 +1189,13 @@
           "types": [
             "almagest/network"
           ]
+        },
+        {
+          "direction": "right",
+          "name": "Bootstrap DNS",
+          "types": [
+            "almagest/dns"
+          ]
         }
       ]
     },

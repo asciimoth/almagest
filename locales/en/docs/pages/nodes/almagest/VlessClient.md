@@ -60,11 +60,33 @@ specified by the Xray share-link standard. Select **Export share link** to show
 the URI with its UUID. For external TLS, enter the public endpoint, its server
 name, and any required ALPN.
 
-VLESS share import rejects a required ECH config and the gRPC `guna` codec.
+VLESS share import rejects the gRPC `guna` codec.
 
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
 Set **ALPN** if the peer requires a specific application protocol.
+
+For ECH discovery, enter `bootstrap-dns` in **ECH config list** and connect
+[Bootstrap DNS](@port/right/Bootstrap%20DNS) to a provider that answers `HTTPS`
+records, such as [DNS client](@docs/node/almagest/DnsClient). The lookup uses
+the TLS server name. Enter `config.example+bootstrap-dns` to look up another
+name. The VLESS connection still goes through **out**. Make the DNS provider
+reachable before this VLESS client connects, and use an encrypted resolver
+transport such as DoH to protect the lookup name in transit.
+
+The client waits for the DNS link to be ready and allows up to five seconds for
+an ECH lookup. A failed lookup or an answer without a usable ECH config fails
+the connection attempt. You can connect
+[DNS fallback](@docs/node/almagest/DnsFallback) to retry DNS failures with
+another provider within that time. For split XHTTP, select **Download security**
+`tls` to give **Download ECH config list** its own discovery mode and lookup
+name. An empty download setting inherits the upload setting.
+
+The ECH setting also accepts a static base64 ECHConfigList or an explicit
+`udp://`, `https://`, or `h2c://` resolver URL. An explicit resolver URL sends
+queries through **out**, and can also use the `name+` prefix. Share links can
+carry a static list or resolver URL. To use the workspace DNS port with an
+imported profile, set `bootstrap-dns` after import.
 
 An ordinary TLS link uses a Chrome ClientHello on TCP when `fp` is omitted. Use
 `fp=unsafe` to select the native Go TLS ClientHello. Existing node settings with

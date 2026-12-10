@@ -140,7 +140,7 @@ func (n *serverNode) PreLinkAdd(port uint64, linkType, direction string) error {
 func (n *serverNode) OnLinkAdd(link, port uint64, _, _ string) error {
 	if route := n.routePorts[port]; route != nil {
 		route.link = link
-		n.checkNetworkLink(link)
+		n.checkInputLink(link)
 		return nil
 	}
 	if port == n.listen {
@@ -153,7 +153,7 @@ func (n *serverNode) OnLinkAdd(link, port uint64, _, _ string) error {
 		n.fallbackLink = link
 	}
 	if port == n.listen || port == n.proxy || port == n.fallback {
-		n.checkNetworkLink(link)
+		n.checkInputLink(link)
 	}
 	return nil
 }
@@ -283,7 +283,7 @@ func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
 		return nil
 	}
 	switch msg := m.Payload.(type) {
-	case networkLinkAdded:
+	case inputLinkAdded:
 		link := msg.link
 		if (link == n.listenLink && !links.NetworkIsReady(n.listenNetwork)) || (link == n.proxyLink && !links.NetworkIsReady(n.proxyNetwork)) || (link == n.fallbackLink && !links.NetworkIsReady(n.fallbackNetwork)) {
 			std.RequestLocked(n.W, n.ID, link)

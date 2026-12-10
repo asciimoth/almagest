@@ -16,22 +16,33 @@ import (
 	"strings"
 	"time"
 
+	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/gonnect"
+	gonnectdns "github.com/asciimoth/gonnect/dns"
 	"github.com/miekg/dns"
 )
+
+const echBootstrapDNS = "bootstrap-dns"
+
+var errECHBootstrapUnavailable = errors.New("ech: Bootstrap DNS is unavailable")
 
 type echResolver struct {
 	name, scheme, address, endpoint string
 	tlsName                         string
 }
 
-func isECHResolver(value string) bool {
-	return strings.Contains(value, "://")
+func isECHBootstrap(value string) bool {
+	_, source, prefixed := strings.Cut(value, "+")
+	return value == echBootstrapDNS || prefixed && source == echBootstrapDNS && !strings.Contains(value, "://")
+}
+
+func isECHDiscovery(value string) bool {
+	return isECHBootstrap(value) || strings.Contains(value, "://")
 }
 
 func validateECHSetting(value, inner string) error {
-	if isECHResolver(value) {
+	if isECHDiscovery(value) {
 		_, err := parseECHResolver(value, inner)
 		return err
 	}
@@ -41,11 +52,14 @@ func validateECHSetting(value, inner string) error {
 
 func parseECHResolver(value, inner string) (echResolver, error) {
 	name, endpoint := inner, value
-	if first, rest, ok := strings.Cut(value, "+"); ok && !isECHResolver(first) {
+	if first, rest, ok := strings.Cut(value, "+"); ok && !strings.Contains(first, "://") {
 		name, endpoint = first, rest
 	}
 	if !validECHInnerName(name) {
 		return echResolver{}, errors.New("ech: enter a DNS name for the HTTPS record lookup")
+	}
+	if endpoint == echBootstrapDNS {
+		return echResolver{name: dns.Fqdn(strings.ToLower(name)), scheme: echBootstrapDNS}, nil
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil || strings.Contains(endpoint, "#") {
@@ -100,13 +114,14 @@ func parseECHResolver(value, inner string) (echResolver, error) {
 type echDiscovery struct {
 	resolver    echResolver
 	resolverTLS *tls.Config
+	bootstrap   gonnectdns.Interface
 	gate        chan struct{}
 	list        []byte
 	expires     time.Time
 }
 
-func newECHDiscovery(base nodekit.NodeContext, value, inner string) (*echDiscovery, error) {
-	if !isECHResolver(value) {
+func newECHDiscovery(base nodekit.NodeContext, value, inner string, bootstrap gonnectdns.Interface) (*echDiscovery, error) {
+	if !isECHDiscovery(value) {
 		return nil, nil
 	}
 	r, err := parseECHResolver(value, inner)
@@ -114,6 +129,9 @@ func newECHDiscovery(base nodekit.NodeContext, value, inner string) (*echDiscove
 		return nil, err
 	}
 	d := &echDiscovery{resolver: r, gate: make(chan struct{}, 1)}
+	if r.scheme == echBootstrapDNS {
+		d.bootstrap = bootstrap
+	}
 	if r.tlsName != "" {
 		policy, err := nodekit.ResolveTLSClientConfigForServer(base, "", r.tlsName)
 		if err != nil {
@@ -133,6 +151,10 @@ func (c config) usesHTTPSResolver() bool {
 	return resolver.tlsName != ""
 }
 
+func (c config) usesBootstrapDNS() bool {
+	return isECHBootstrap(c.echConfigList) || c.effectiveDownloadAddress() != "" && isECHBootstrap(c.downloadECHConfigList)
+}
+
 func (d *echDiscovery) tlsConfig(ctx context.Context, upstream gonnect.Network, cfg *tls.Config) (*tls.Config, error) {
 	if d == nil {
 		return cfg, nil
@@ -146,15 +168,22 @@ func (d *echDiscovery) tlsConfig(ctx context.Context, upstream gonnect.Network, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// A closed link invalidates even an unexpired result from that resolver.
+	if d.resolver.scheme == echBootstrapDNS && !dnsnodes.DNSIsReady(d.bootstrap) {
+		return nil, errECHBootstrapUnavailable
+	}
 	if !time.Now().Before(d.expires) {
 		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		list, ttl, err := d.resolver.lookup(lookup, upstream, d.resolverTLS)
+		list, ttl, err := d.lookup(lookup, upstream)
 		if err := lookup.Err(); err != nil {
 			return nil, err
 		}
 		if err != nil {
 			return nil, fmt.Errorf("ech: HTTPS record lookup for %s: %w", d.resolver.name, err)
+		}
+		if d.resolver.scheme == echBootstrapDNS && !dnsnodes.DNSIsReady(d.bootstrap) {
+			return nil, errECHBootstrapUnavailable
 		}
 		d.list, d.expires = list, time.Now().Add(time.Duration(ttl)*time.Second)
 	}
@@ -163,17 +192,21 @@ func (d *echDiscovery) tlsConfig(ctx context.Context, upstream gonnect.Network, 
 	return cfg, nil
 }
 
-func (r echResolver) lookup(ctx context.Context, upstream gonnect.Network, resolverTLS *tls.Config) ([]byte, uint32, error) {
+func (d *echDiscovery) lookup(ctx context.Context, upstream gonnect.Network) ([]byte, uint32, error) {
+	r := d.resolver
 	query := new(dns.Msg).SetQuestion(r.name, dns.TypeHTTPS)
 	query.SetEdns0(dns.DefaultMsgSize, false)
 	var reply []byte
 	var age uint32
 	var err error
-	if r.scheme == "udp" {
+	switch r.scheme {
+	case echBootstrapDNS:
+		reply, err = exchangeECHBootstrap(ctx, d.bootstrap, query)
+	case "udp":
 		reply, err = r.exchangeUDP(ctx, upstream, query)
-	} else {
+	default:
 		query.Id = 0
-		reply, age, err = r.exchangeDoH(ctx, upstream, query, resolverTLS)
+		reply, age, err = r.exchangeDoH(ctx, upstream, query, d.resolverTLS)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -216,6 +249,27 @@ func (r echResolver) lookup(ctx context.Context, upstream gonnect.Network, resol
 		return nil, 0, errors.New("expired HTTPS answer from the DoH resolver")
 	}
 	return list, ttl - age, nil
+}
+
+func exchangeECHBootstrap(ctx context.Context, upstream gonnectdns.Interface, query *dns.Msg) ([]byte, error) {
+	// The DNS link uses Gonnect messages. Converting at the boundary keeps
+	// EDNS and lets every transport share the HTTPS and ECH record parser.
+	wire, err := query.Pack()
+	if err != nil {
+		return nil, err
+	}
+	request, err := gonnectdns.Unpack(wire)
+	if err != nil {
+		return nil, err
+	}
+	response, err := gonnectdns.Query(ctx, upstream, request)
+	if err != nil {
+		return nil, err
+	}
+	if response == nil {
+		return nil, errors.New("empty DNS response")
+	}
+	return gonnectdns.Pack(response)
 }
 
 func (r echResolver) exchangeUDP(ctx context.Context, upstream gonnect.Network, query *dns.Msg) ([]byte, error) {

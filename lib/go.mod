@@ -10,7 +10,7 @@ require (
 	github.com/asciimoth/configer/hujson v0.3.1
 	github.com/asciimoth/formular v0.4.1
 	github.com/asciimoth/gobox v0.1.0
-	github.com/asciimoth/gonnect v0.58.0
+	github.com/asciimoth/gonnect v0.59.0
 	github.com/asciimoth/gonnect-netstack v0.9.1
 	github.com/asciimoth/pasta/pasta v0.11.0
 	github.com/asciimoth/socksgo v0.5.1
