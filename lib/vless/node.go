@@ -320,7 +320,11 @@ func (n *settings) block() formular.Block {
 	if msg == "" {
 		msg = n.runtimeError
 	}
-	items := []formular.Item{nodekit.ConfigTextField("address", label, c.address, false, "", false)}
+	address := nodekit.ConfigTextField("address", label, c.address, false, "", false)
+	if c.server {
+		address.Help = "Use 0.0.0.0, [::], or an empty host to select a bind address from the listen Network hints. Use port 0 to let the Network allocate a port."
+	}
+	items := []formular.Item{address}
 	if msg != "" {
 		items = append(items, formular.PlainLabel("configError", msg))
 	}

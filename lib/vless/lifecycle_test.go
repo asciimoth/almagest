@@ -121,6 +121,49 @@ func TestServerStartsWithRestoredProxyRouter(t *testing.T) {
 	_ = c.Close()
 }
 
+func TestVLESSWildcardListenerFollowsNetworkHints(t *testing.T) {
+	for _, tt := range []struct{ transport, address string }{
+		{"raw", ":0"},
+		{"kcp", ":00"},
+	} {
+		t.Run(tt.transport, func(t *testing.T) {
+			sys := e2etest.NewDebugSystem()
+			secrets := e2etest.NewSecretsStorage()
+			secrets.SetSecret("credential", storage.Secret{Value: uuid.Must(uuid.NewV4()).String()}, "server")
+			logs := logging.NewDebugLogFactory(128)
+			rc := receiverClass{&receiver{Receiver: networktest.NewReceiver(1)}}
+			engine, err := almagest.BuildEngine(t.Context(), nil, logs, sys, nil, nil, secrets, nil, []pasta.NodeClass{rc}, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close() //nolint:errcheck
+			e := e2etest.NewNodeE2EFromEngine(t, engine, logs, sys, secrets)
+			e.AddNode(rc.ClassName(), "receiver")
+			source := e.AddNode("almagest/OutNetwork", "source")
+			server := e.AddNode(vless.NodeTypeVlessServer, "server")
+			applyConfig(e, server, map[string]any{
+				"address": tt.address, "network": tt.transport, "tlsEnabled": false,
+				"users": []formular.ArrayElementValue{{ID: "peer", Template: "user", Values: map[string]any{"uuidSecret": "credential"}}},
+			})
+			link := e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", server, "right", "listen")
+			e.MustAddTypedLinkByPortName(links.TypeNetwork, source, "left", "Network", server, "right", "proxy")
+			waitHost := func(want string) {
+				t.Helper()
+				testkit.Eventually(t, func() bool {
+					node, ok := e.NodeSnapshot("main", server)
+					host, port, err := net.SplitHostPort(node.Label)
+					return ok && err == nil && host == want && port != "0"
+				}, "%s listener to report a bound port on %s", tt.transport, want)
+			}
+			waitHost("127.0.0.1")
+			rc.receiver.workspace.EmitEvent(source, link, links.NetworkMetadata{AddrHints: []string{"::1"}})
+			waitHost("::1")
+			rc.receiver.workspace.EmitEvent(source, link, links.NetworkMetadata{AddrHints: []string{"::1", "127.0.0.1"}})
+			waitHost("127.0.0.1")
+		})
+	}
+}
+
 func TestVLESSRouteCredentialLifecycle(t *testing.T) {
 	e := e2etest.NewNodeE2E(t)
 	network := e.DebugSystem.OutNetwork

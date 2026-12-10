@@ -356,7 +356,7 @@ func (r *mixedSetupRoute) ListenPacket(ctx context.Context, network, address str
 
 func TestMixedListenerRetriesEphemeralPort(t *testing.T) {
 	route := &mixedSetupRoute{Network: gonnect.NewLoopbackNetwork(), collideOnce: true}
-	udp, tcp, err := listenHTTP3Sockets(t.Context(), route, "127.0.0.1:0", true)
+	udp, tcp, err := listenHTTP3Sockets(t.Context(), route, "0.0.0.0:0", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +364,10 @@ func TestMixedListenerRetriesEphemeralPort(t *testing.T) {
 	defer tcp.Close() //nolint:errcheck
 	if route.tcpAttempts != 2 || udp.LocalAddr().String() != tcp.Addr().String() {
 		t.Fatalf("mixed listeners after %d TCP attempts: UDP %s, TCP %s", route.tcpAttempts, udp.LocalAddr(), tcp.Addr())
+	}
+	_, port, err := net.SplitHostPort(udp.LocalAddr().String())
+	if want := net.JoinHostPort("0.0.0.0", port); err != nil || route.address != want {
+		t.Fatalf("TCP bind address = %q, want %q (UDP address error: %v)", route.address, want, err)
 	}
 	// The discarded UDP socket must release its port even before shutdown.
 	first, err := route.Network.ListenPacket(t.Context(), "udp", route.firstUDP.LocalAddr().String())

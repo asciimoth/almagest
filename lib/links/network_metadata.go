@@ -41,6 +41,7 @@ func MergeNetworkMetadata(inputs ...NetworkMetadata) NetworkMetadata {
 // previous host for a new socket or a new network.
 func (m NetworkMetadata) ListenHost(configured, previous string) string {
 	wildcard, err := netip.ParseAddr(configured)
+	wildcard = wildcard.Unmap()
 	if err != nil || !wildcard.IsUnspecified() {
 		return configured
 	}

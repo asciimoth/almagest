@@ -14,6 +14,7 @@ func TestListenHost(t *testing.T) {
 	meta := NetworkMetadata{AddrHints: []string{"server.test", "2001:db8::2", "::ffff:0.0.0.0", "192.0.2.1", "192.0.2.2"}}
 	for _, tc := range []struct{ configured, previous, want string }{
 		{"0.0.0.0", "", "192.0.2.1"},
+		{"::ffff:0.0.0.0", "", "192.0.2.1"},
 		{"::", "", "2001:db8::2"},
 		{"0.0.0.0", "192.0.2.2", "192.0.2.2"},
 		{"0.0.0.0", "server.test", "server.test"},

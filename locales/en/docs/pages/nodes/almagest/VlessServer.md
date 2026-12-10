@@ -5,6 +5,11 @@ Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
 node publishes its bound address after the listener opens. By default, it
 accepts VLESS version 0 TCP connections with decryption `none`.
 
+In **Listen address**, use `0.0.0.0:8443`, `[::]:8443`, or `:8443` to select a
+bind host from the **listen** Network's address hints. An omitted host uses the
+IPv4 wildcard. With no suitable hint, the Network handles the wildcard itself.
+Set the port to `0` to let the Network allocate an available port.
+
 For clients with `headerType=http`, select `raw` and set **RAW header type** to
 `http`. Set **HTTP host** and **HTTP path and query** to match the client's
 request. The server compares the host without regard to case and compares the

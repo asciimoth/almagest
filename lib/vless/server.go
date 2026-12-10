@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -398,6 +399,9 @@ func (n *serverNode) OnPortRemoved(port uint64, _ string) error {
 
 func (n *serverNode) selectListenHost(previous string) string {
 	host, _, _ := net.SplitHostPort(n.config.address)
+	if host == "" {
+		host = "0.0.0.0"
+	}
 	return n.listenMetadata.ListenHost(host, previous)
 }
 
@@ -455,8 +459,9 @@ func (n *serverNode) start() {
 		return
 	}
 	n.listenHost = n.selectListenHost("")
-	_, port, _ := net.SplitHostPort(n.config.address)
-	address := net.JoinHostPort(n.listenHost, port)
+	_, portText, _ := net.SplitHostPort(n.config.address)
+	port, _ := strconv.ParseUint(portText, 10, 16)
+	address := net.JoinHostPort(n.listenHost, strconv.FormatUint(port, 10))
 	generation, listen, ctx := n.generation, n.listenNetwork, n.Context()
 	dec, key, err := n.config.decryptionServer(&n.Base)
 	if err != nil {

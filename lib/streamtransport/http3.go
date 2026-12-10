@@ -216,7 +216,7 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 }
 
 func listenHTTP3Sockets(ctx context.Context, network gonnect.Network, address string, mixed bool) (gonnect.PacketConn, net.Listener, error) {
-	_, port, _ := net.SplitHostPort(address)
+	host, port, _ := net.SplitHostPort(address)
 	for attempt := 1; ; attempt++ {
 		socket, err := network.ListenPacket(ctx, "udp", address)
 		if err != nil || !mixed {
@@ -225,6 +225,15 @@ func listenHTTP3Sockets(ctx context.Context, network gonnect.Network, address st
 		tcpAddress := address
 		if port == "0" {
 			tcpAddress = socket.LocalAddr().String()
+			// Share the allocated port while keeping a wildcard TCP bind.
+			if host == "" || net.ParseIP(host).IsUnspecified() {
+				_, boundPort, err := net.SplitHostPort(tcpAddress)
+				if err != nil {
+					_ = socket.Close()
+					return nil, nil, err
+				}
+				tcpAddress = net.JoinHostPort(host, boundPort)
+			}
 		}
 		tcp, err := network.Listen(ctx, "tcp", tcpAddress)
 		if err == nil {
