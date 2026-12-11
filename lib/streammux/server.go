@@ -165,6 +165,12 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 		return
 	}
 	target, err := dial(handshake, "tcp", dst.String())
+	if err == nil {
+		err = handshake.Err()
+		if err != nil {
+			_ = target.Close()
+		}
+	}
 	cancel()
 	if err != nil {
 		if x, ok := stream.(*xrayConn); ok {

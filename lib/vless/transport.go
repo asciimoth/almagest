@@ -268,6 +268,10 @@ func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tl
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = raw.Close()
+		return nil, nil, err
+	}
 
 	stream := raw
 	if r != nil {
@@ -655,6 +659,9 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		return
 	}
 	defer target.Close() //nolint:errcheck
+	if handshake.Err() != nil {
+		return
+	}
 	if portal != nil {
 		// Carrier loss must interrupt an access client blocked in either I/O direction.
 		var cancelRelay context.CancelFunc

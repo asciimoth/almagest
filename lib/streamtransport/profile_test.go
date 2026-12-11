@@ -394,6 +394,56 @@ func TestGRPCRecordEOF(t *testing.T) {
 	}
 }
 
+func TestGRPCReadResumesPartialRecordAfterDeadline(t *testing.T) {
+	for _, mode := range []string{"gun", "multi"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var encoded bytes.Buffer
+				writer := hunkWriter{dest: &encoded, multi: mode == "multi"}
+				for _, message := range []string{"first message", "second message"} {
+					if _, err := writer.Write([]byte(message)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				data := encoded.Bytes()
+				input, peer := net.Pipe()
+				defer input.Close() //nolint:errcheck
+				defer peer.Close()  //nolint:errcheck
+				advance := make(chan struct{})
+				go func() {
+					defer peer.Close() //nolint:errcheck
+					previous := 0
+					for _, split := range []int{2, 8} {
+						if _, err := peer.Write(data[previous:split]); err != nil {
+							return
+						}
+						select {
+						case <-advance:
+						case <-t.Context().Done():
+							return
+						}
+						previous = split
+					}
+					_, _ = peer.Write(data[previous:])
+				}()
+				reader := hunkReader{source: input, multi: mode == "multi"}
+				for _, part := range []string{"header", "body"} {
+					_ = input.SetReadDeadline(time.Now().Add(time.Second))
+					if n, err := reader.Read(make([]byte, 1)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Fatalf("partial %s read returned %d, %v", part, n, err)
+					}
+					advance <- struct{}{}
+				}
+				_ = input.SetReadDeadline(time.Time{})
+				got, err := io.ReadAll(&reader)
+				if err != nil || string(got) != "first messagesecond message" {
+					t.Fatalf("resumed read returned %q, %v", got, err)
+				}
+			})
+		})
+	}
+}
+
 func TestGRPCPartialWrite(t *testing.T) {
 	// Consume one complete message and the start of the next header.
 	data := bytes.Repeat([]byte("x"), 64<<10+1)

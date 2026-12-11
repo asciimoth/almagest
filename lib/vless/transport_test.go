@@ -278,6 +278,25 @@ func TestHandshakeCancellationAndTimeout(t *testing.T) {
 	}
 }
 
+func TestClientClosesLateCarrier(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	raw, peer := net.Pipe()
+	defer raw.Close()  //nolint:errcheck
+	defer peer.Close() //nolint:errcheck
+	n := clientNetwork{upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		cancel()
+		return raw, nil
+	}}}
+	if _, _, err := n.dialCarrier(ctx, "carrier.test:443", nil, nil, n.hello, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("late carrier returned %v", err)
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("late carrier remained open: %v", err)
+	}
+}
+
 func TestCanceledResumedDialKeepsTicket(t *testing.T) {
 	_, public, _, err := encryption.GenX25519("")
 	if err != nil {

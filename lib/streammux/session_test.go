@@ -151,6 +151,45 @@ func TestMuxStreamLifecycle(t *testing.T) {
 	}
 }
 
+func TestMuxRelayClosesLateBackend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stream, client := net.Pipe()
+		defer client.Close() //nolint:errcheck
+		target, backend := net.Pipe()
+		defer backend.Close() //nolint:errcheck
+		dst := M.ParseSocksaddr("target.test:80")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			Config{Protocol: H2mux}.relay(t.Context(), muxSetupStream{stream}, M.Socksaddr{}, func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return target, nil
+			}, nil, nil)
+		}()
+		request := bytes.NewBuffer([]byte{0, 0})
+		if err := M.SocksaddrSerializer.WriteAddrPort(request, dst); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := request.WriteTo(client); err != nil {
+			t.Fatal(err)
+		}
+		var status [2]byte
+		if n, err := client.Read(status[:]); err != nil || n != len(status) || status != [2]byte{1, 0} {
+			t.Fatalf("late dial status = %v, %v", status[:n], err)
+		}
+		<-done
+		if _, err := backend.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("late backend remained open: %v", err)
+		}
+	})
+}
+
+// Keep the stream writable so the test can observe the relay's setup result
+// independently of the mux stream's I/O deadline.
+type muxSetupStream struct{ net.Conn }
+
+func (muxSetupStream) SetDeadline(time.Time) error { return nil }
+
 func TestMuxHalfClose(t *testing.T) {
 	for _, tc := range []struct {
 		name, client, server string

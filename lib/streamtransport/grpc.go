@@ -17,6 +17,9 @@ type hunkReader struct {
 	source  io.Reader
 	pending bytes.Reader
 	multi   bool
+	header  [5]byte
+	payload []byte
+	offset  int
 }
 
 func (r *hunkReader) Read(b []byte) (int, error) {
@@ -24,19 +27,8 @@ func (r *hunkReader) Read(b []byte) (int, error) {
 		return 0, nil
 	}
 	for r.pending.Len() == 0 {
-		var header [5]byte
-		if _, err := io.ReadFull(r.source, header[:]); err != nil {
-			return 0, err
-		}
-		size := binary.BigEndian.Uint32(header[1:])
-		if header[0] != 0 || size > 4<<20 {
-			return 0, errors.New("invalid gRPC message header")
-		}
-		payload := make([]byte, size)
-		if _, err := io.ReadFull(r.source, payload); err != nil {
-			if err == io.EOF {
-				err = io.ErrUnexpectedEOF
-			}
+		payload, err := r.readRecord()
+		if err != nil {
 			return 0, err
 		}
 		if r.multi {
@@ -54,6 +46,36 @@ func (r *hunkReader) Read(b []byte) (int, error) {
 		r.pending.Reset(hunk.Value)
 	}
 	return r.pending.Read(b)
+}
+
+// Retain partial headers and payloads when a stream read times out.
+func (r *hunkReader) readRecord() ([]byte, error) {
+	if r.payload == nil {
+		n, err := io.ReadFull(r.source, r.header[r.offset:])
+		r.offset += n
+		if err != nil {
+			if err == io.EOF && r.offset != 0 {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		size := binary.BigEndian.Uint32(r.header[1:])
+		if r.header[0] != 0 || size > 4<<20 {
+			return nil, errors.New("invalid gRPC message header")
+		}
+		r.payload, r.offset = make([]byte, size), 0
+	}
+	n, err := io.ReadFull(r.source, r.payload[r.offset:])
+	r.offset += n
+	if err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	payload := r.payload
+	r.payload, r.offset = nil, 0
+	return payload, nil
 }
 
 // MultiHunk has a repeated bytes field numbered 1. Compact its values

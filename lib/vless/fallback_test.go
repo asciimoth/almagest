@@ -349,6 +349,43 @@ func TestFallbackCancellation(t *testing.T) {
 	}
 }
 
+func TestFallbackClosesLateBackendBeforeWritingProxyHeader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		target, backend := net.Pipe()
+		defer backend.Close() //nolint:errcheck
+		probe := &fallbackHeaderProbe{Conn: target}
+		carrier, peer := net.Pipe()
+		defer carrier.Close() //nolint:errcheck
+		defer peer.Close()    //nolint:errcheck
+		s := inbound{
+			fallbacks: newFallbackTable([]fallbackRule{{Dest: "web.private:80", Xver: 1}}),
+			fallback: &dialNetwork{dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return probe, nil
+			}},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		s.serveFallback(t.Context(), ctx, carrier, tls.ConnectionState{}, nil, func() bool { return false })
+		if probe.wrote {
+			t.Fatal("wrote a PROXY header after fallback setup expired")
+		}
+		if _, err := backend.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("late backend remained open: %v", err)
+		}
+	})
+}
+
+type fallbackHeaderProbe struct {
+	net.Conn
+	wrote bool
+}
+
+func (c *fallbackHeaderProbe) Write(data []byte) (int, error) {
+	c.wrote = true
+	return c.Conn.Write(data)
+}
+
 func TestFallbackProxyHeaderTimeout(t *testing.T) {
 	serverTLS, clientTLS := testTLSConfigs(t)
 	synctest.Test(t, func(t *testing.T) {

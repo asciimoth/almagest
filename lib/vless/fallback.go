@@ -226,6 +226,9 @@ func (s inbound) serveFallback(ctx, handshake context.Context, conn net.Conn, st
 		return
 	}
 	defer target.Close() //nolint:errcheck
+	if handshake.Err() != nil {
+		return
+	}
 	if header := fallbackProxyHeader(rule.Xver, conn.RemoteAddr(), conn.LocalAddr()); len(header) > 0 {
 		stop := context.AfterFunc(handshake, func() { _ = target.Close() })
 		_, err := target.Write(header)
