@@ -490,13 +490,22 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	if len(s.fallbacks) > 0 {
 		first := make([]byte, 2048)
 		count, _ := conn.Read(first)
-		first = first[:count]
 		if count == 0 {
 			return
 		}
+		// A TLS record boundary can split a VLESS request before the UUID
+		// and addon length are available. Finish that prefix before routing.
+		const requestPrefixLen = 18
+		if first[0] == wire.Version && count < requestPrefixLen {
+			if _, err := io.ReadFull(conn, first[count:requestPrefixLen]); err != nil {
+				return
+			}
+			count = requestPrefixLen
+		}
+		first = first[:count]
 		conn = prefixConn{Conn: carrier, reader: io.MultiReader(bytes.NewReader(first), carrier)}
 		var known bool
-		if count >= 18 && first[0] == wire.Version {
+		if first[0] == wire.Version {
 			key := accountKey(uuid.UUID(first[1:17]), s.vlessRoute)
 			_, known = s.users[key]
 			known = known || s.reverse.lookup(key) != nil

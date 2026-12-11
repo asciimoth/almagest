@@ -193,7 +193,28 @@ func (n *reverseNetwork) relayPackets(parent context.Context, stream net.PacketC
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	sockets := make(map[string]*reversePacketSocket)
-	idle := time.AfterFunc(packetIdleTimeout, cancel)
+	var idleMu sync.Mutex
+	idleUntil := time.Now().Add(packetIdleTimeout)
+	var idle *time.Timer
+	idleMu.Lock()
+	idle = time.AfterFunc(packetIdleTimeout, func() {
+		idleMu.Lock()
+		defer idleMu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		if remaining := time.Until(idleUntil); remaining > 0 {
+			idle.Reset(remaining)
+		} else {
+			cancel()
+		}
+	})
+	idleMu.Unlock()
+	active := func() {
+		idleMu.Lock()
+		idleUntil = time.Now().Add(packetIdleTimeout)
+		idleMu.Unlock()
+	}
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer func() {
 		cancel()
@@ -201,7 +222,9 @@ func (n *reverseNetwork) relayPackets(parent context.Context, stream net.PacketC
 			_ = socket.Close()
 		}
 		workers.Wait()
+		idleMu.Lock()
 		idle.Stop()
+		idleMu.Unlock()
 		stop()
 	}()
 	data := make([]byte, maxDatagram)
@@ -236,13 +259,13 @@ func (n *reverseNetwork) relayPackets(parent context.Context, stream net.PacketC
 						cancel()
 						return
 					}
-					idle.Reset(packetIdleTimeout)
+					active()
 				}
 			})
 		}
 		if _, err := socket.WriteTo(data[:count], addr); err != nil {
 			return
 		}
-		idle.Reset(packetIdleTimeout)
+		active()
 	}
 }

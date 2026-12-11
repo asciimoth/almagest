@@ -165,7 +165,13 @@ func (n *clientNode) OnLinkRemoved(link, port uint64, _, _ string) error {
 
 func (n *clientNode) OnEvent(event pasta.Event, linkType string, _ []string, direction string) error {
 	if linkType == dnsnodes.TypeDNS && event.ReceiverPort == n.bootstrapPort && n.bootstrapLink != 0 && event.Link == n.bootstrapLink && direction == "right" {
-		if next, changed := dnsnodes.AcceptDNSPayload(n.W, n.ID, event, n.bootstrap); changed {
+		next, changed := dnsnodes.AcceptDNSPayload(n.W, n.ID, event, n.bootstrap)
+		if _, payload := event.Payload.(dnsnodes.DNSPayload); payload && !changed && n.config.usesBootstrapDNS() {
+			// The linked resolver can report down and up on the same object.
+			ready := n.upstream.ready() && n.bootstrapReady()
+			changed = ready != (n.network != nil)
+		}
+		if changed {
 			n.setBootstrapDNS(next)
 		}
 		return nil

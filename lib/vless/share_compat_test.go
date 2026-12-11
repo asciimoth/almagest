@@ -1,6 +1,9 @@
 package vless
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -10,8 +13,12 @@ import (
 
 func TestThirdPartyShareLinks(t *testing.T) {
 	const uuid = "12345678-abcd-abcd-abcd-123456789abc"
-	const publicKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
 	const exported = "vless://" + uuid + "@"
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
 	for _, tc := range []struct {
 		name, link, id, alpn string
 		fields               map[string]any

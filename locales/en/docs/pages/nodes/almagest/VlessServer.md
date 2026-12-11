@@ -312,14 +312,15 @@ parse HTTP/2 paths or wait for a request path split across blocks. Set listener
 ALPN to `http/1.1` for a website, or add `h2` when the fallback service accepts
 HTTP/2.
 
-After TLS, a short first block (less than 18 bytes), an invalid VLESS version,
-or an unknown UUID goes to fallback. Use a trusted fallback service. It receives
-all application bytes, which can include a VLESS credential if the first block
-is short. Once the UUID is known, malformed VLESS requests and flow errors close
-the connection. Only authenticated requests can use **proxy**. Each fallback
-uses the destination in the selected rule. Fallback sessions share the server's
-256-connection limit and setup timeout. A service can close its write side while
-it continues to read the upload.
+After TLS, traffic that starts with the VLESS version byte is read through the
+UUID and addon length, even when that prefix spans multiple TLS records. An
+incomplete prefix closes at EOF or at the setup timeout. An unrecognized version
+or unknown UUID goes to fallback. Use a trusted fallback service because it
+receives all application bytes. For a known UUID, malformed requests and flow
+errors close the connection. Only authenticated requests can use **proxy**. Each
+fallback uses the destination in the selected rule. Fallback sessions share the
+server's 256-connection limit and setup timeout. A service can close its write
+side while it continues to read the upload.
 
 Set **PROXY protocol version** to `1` or `2` only if the service accepts that
 protocol. It adds the client's source and listener address before the

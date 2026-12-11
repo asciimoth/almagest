@@ -1026,6 +1026,9 @@ for role in server client; do
  sing-box-routing run -c "matrix-carriers-sing-$role.json" >"$E2E_RUNTIME/matrix-carriers-sing-$role.log" 2>&1 &
  matrix_pids+=("$!")
 done
+for port in 21300 21312; do
+ retry "$ALMAGEST_E2E_TIMEOUT" "sing-box mux carrier on $port" nc -z 127.0.0.1 "$port" || fail "sing-box mux carrier unavailable on $port"
+done
 python3 peer_matrix_probe.py carrier-reference
 log 'checking mux and UDP on additional carriers in both Almagest roles'
 stop_daemon

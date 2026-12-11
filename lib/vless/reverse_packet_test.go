@@ -7,6 +7,7 @@ import (
 	"net"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/gonnect"
@@ -87,6 +88,13 @@ func TestReverseUDPAlongsideTCP(t *testing.T) {
 			{host6, []byte{4, 5, 6}, true},
 		}
 		for i, test := range services {
+			// Keep the association active across its original idle deadline.
+			switch i {
+			case 1:
+				time.Sleep(packetIdleTimeout * 3 / 4)
+			case 2:
+				time.Sleep(packetIdleTimeout / 2)
+			}
 			socket, payload := test.socket, test.payload
 			dst := M.ParseSocksaddr(socket.LocalAddr().String())
 			status := byte(vmess.StatusKeep)

@@ -2,6 +2,7 @@ package vless_test
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	almagest "github.com/asciimoth/almagest/lib"
@@ -14,9 +15,18 @@ import (
 	"github.com/asciimoth/almagest/lib/testkit/networktest"
 	"github.com/asciimoth/almagest/lib/vless"
 	"github.com/asciimoth/configer/configer"
+	gonnectdns "github.com/asciimoth/gonnect/dns"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/miekg/dns"
 )
+
+type bootstrapDNSWithReadiness struct {
+	gonnectdns.Interface
+	up atomic.Bool
+}
+
+func (d *bootstrapDNSWithReadiness) IsUp() (bool, error) { return d.up.Load(), nil }
+func (*bootstrapDNSWithReadiness) Close() error          { return nil }
 
 func TestVLESSBootstrapDNSLinkLifecycle(t *testing.T) {
 	const address = "127.0.0.1:443"
@@ -122,7 +132,7 @@ func TestVLESSBootstrapDNSLinkLifecycle(t *testing.T) {
 	if links.NetworkIsReady(second.Network) {
 		t.Fatal("the client kept its output after the DNS link was removed")
 	}
-	e.MustAddTypedLinkByPortName(dnsnodes.TypeDNS, dnsNode, "left", "DNS", client, "right", "Bootstrap DNS")
+	bootstrapLink := e.MustAddTypedLinkByPortName(dnsnodes.TypeDNS, dnsNode, "left", "DNS", client, "right", "Bootstrap DNS")
 	dial(networktest.ReceivePayload(t, rc.receiver.Events), "config.test.")
 
 	// An explicit resolver URL uses the carrier. Give that route access to the
@@ -157,5 +167,25 @@ func TestVLESSBootstrapDNSLinkLifecycle(t *testing.T) {
 	e.WaitNodeLabel(client, address)
 	if output := networktest.ReceivePayload(t, rc.receiver.Events); !links.NetworkIsReady(output.Network) {
 		t.Fatal("download ECH discovery did not restore the output")
+	}
+
+	// A provider may keep its DNS object while reporting changes in readiness.
+	readyDNS := &bootstrapDNSWithReadiness{}
+	emit := func(up bool) {
+		readyDNS.up.Store(up)
+		rc.receiver.workspace.EmitEvent(dnsNode, bootstrapLink, dnsnodes.DNSPayload{DNS: readyDNS})
+	}
+	emit(true)
+	output := networktest.ReceivePayload(t, rc.receiver.Events)
+	emit(true)
+	networktest.AssertNoEvent(t, rc.receiver.Events)
+	emit(false)
+	e.WaitNodeLabel(client, "waiting for Bootstrap DNS")
+	if links.NetworkIsReady(output.Network) {
+		t.Fatal("the client kept its output when the same resolver went down")
+	}
+	emit(true)
+	if output := networktest.ReceivePayload(t, rc.receiver.Events); !links.NetworkIsReady(output.Network) {
+		t.Fatal("the client did not recover when the same resolver came back up")
 	}
 }
