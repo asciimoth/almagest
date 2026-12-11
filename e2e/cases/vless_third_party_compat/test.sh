@@ -233,6 +233,7 @@ for entry in 'ws 20503' 'grpc 20513' 'xhttp 20525' 'reality 20533'; do
  wait_node_label "$(node_id_by_name "Matrix mux $carrier inbound")" "127.0.0.1:$port"
 done
 wait_node_label "$(node_id_by_name 'Matrix sing mux inbound')" '127.0.0.1:20541'
+wait_node_label "$(node_id_by_name 'Matrix mixed Xray mux inbound')" '127.0.0.1:20832'
 wait_node_label "$(node_id_by_name 'Matrix packetaddr inbound')" '127.0.0.1:20566'
 wait_node_label "$(node_id_by_name 'Matrix external ECH inbound')" '127.0.0.1:20652'
 wait_node_label "$(node_id_by_name 'Matrix encrypted UDP inbound')" '127.0.0.1:20661'

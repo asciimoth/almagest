@@ -255,7 +255,11 @@ func TestVLESSRouteCredentialLifecycle(t *testing.T) {
 	echo(dial(conflict))
 	applyConfig(e, server, map[string]any{"vlessRoute": true, "routes": "14514", "users": rows("second")})
 	e.WaitNodeLabel(server, address)
-	routeLink := link("route 14514")
+	router := e.AddNode("almagest/NetworkRouter", "route router")
+	applyConfig(e, router, map[string]any{"rules": "TRUE\nSLOT 1"})
+	routeLink := e.MustAddTypedLinkByPortName(links.TypeNetwork, router, "left", "Network", server, "right", "route 14514")
+	e.WaitNodeLabel(server, "waiting for route")
+	e.MustAddTypedLinkByPortName(links.TypeNetwork, transport, "left", "Network", router, "right", "slot 1")
 	e.WaitNodeLabel(server, address)
 	echo(dial(variant))
 

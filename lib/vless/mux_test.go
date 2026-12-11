@@ -82,8 +82,7 @@ func TestTCPMuxConfig(t *testing.T) {
 	}
 }
 
-// XUDP and TCP Mux.Cool share VLESS command 3. The network in the first
-// stream frame selects the handler for this carrier.
+// A standalone XUDP carrier can open while the TCP mux carrier limit is full.
 func TestTCPMuxAlongsideXUDP(t *testing.T) {
 	t.Run("plain", func(t *testing.T) {
 		testTCPMuxAlongsideXUDP(t, nil, nil)
@@ -250,6 +249,88 @@ func TestMuxCarrierPreservesFragmentedNewFrame(t *testing.T) {
 			got, err := io.ReadAll(rest)
 			if err != nil || !bytes.Equal(got, first) {
 				t.Fatalf("buffered stream = %x, want %x: %v", got, first, err)
+			}
+		})
+	}
+}
+
+func TestXrayMuxMixedTraffic(t *testing.T) {
+	for _, udpFirst := range []bool{false, true} {
+		name := "tcp first"
+		if udpFirst {
+			name = "udp first"
+		}
+		t.Run(name, func(t *testing.T) {
+			proxy := gonnect.NewLoopbackNetwork()
+			t.Cleanup(func() { _ = proxy.Close() })
+			id := uuid.Must(uuid.NewV4())
+			cfg := streammux.Config{Protocol: streammux.Xray, Connections: 1, Streams: 2}
+			server := inbound{mux: cfg, muxSlots: make(chan struct{}, 1), proxy: proxy, users: map[uuid.UUID]account{id: {}}, udpEnabled: true}
+			client, peer := net.Pipe()
+			go server.serve(t.Context(), peer, handshakeTimeout)
+			t.Cleanup(func() { _ = client.Close() })
+			_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+			carrier := wire.NewConn(client, id, vmess.CommandMux, M.Socksaddr{}, "")
+
+			tcp, err := proxy.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = tcp.Close() })
+			udp := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
+			openStream := func(id uint16, network byte, address, payload string) {
+				t.Helper()
+				var buf bytes.Buffer
+				if _, err := writeFrame(&buf, "xudp", packetFrame{
+					id: id, status: vmess.StatusNew, destination: M.ParseSocksaddr(address), payload: []byte(payload),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				buf.Bytes()[6] = network
+				if _, err := buf.WriteTo(carrier); err != nil {
+					t.Fatal(err)
+				}
+			}
+			openTCP := func() { openStream(1, vmess.NetworkTCP, tcp.Addr().String(), "TCP upload") }
+			openUDP := func() { openStream(2, vmess.NetworkUDP, udp.LocalAddr().String(), "UDP upload") }
+			if udpFirst {
+				openUDP()
+				openTCP()
+			} else {
+				openTCP()
+				openUDP()
+			}
+			src := receive(t, udp, "UDP upload")
+			send(t, udp, src, "UDP reply")
+			reader := packetReader(carrier)
+			frame, err := readFrame(reader, "xudp")
+			if err != nil || frame.id != 2 || string(frame.payload) != "UDP reply" || frame.destination.String() != udp.LocalAddr().String() {
+				t.Fatalf("UDP reply = %+v, %v", frame, err)
+			}
+
+			accepted := make(chan net.Conn, 1)
+			go func() { stream, _ := tcp.Accept(); accepted <- stream }()
+			var stream net.Conn
+			select {
+			case stream = <-accepted:
+				if stream == nil {
+					t.Fatal("TCP target closed before accept")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("TCP target unavailable")
+			}
+			defer stream.Close() //nolint:errcheck
+			_ = stream.SetDeadline(time.Now().Add(time.Second))
+			var data [len("TCP upload")]byte
+			if _, err := io.ReadFull(stream, data[:]); err != nil || string(data[:]) != "TCP upload" {
+				t.Fatalf("TCP upload = %q, %v", data, err)
+			}
+			if _, err := io.WriteString(stream, "TCP reply"); err != nil {
+				t.Fatal(err)
+			}
+			frame, err = readFrame(reader, "xudp")
+			if err != nil || frame.id != 1 || string(frame.payload) != "TCP reply" {
+				t.Fatalf("TCP reply = %+v, %v", frame, err)
 			}
 		})
 	}

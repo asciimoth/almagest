@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -368,6 +369,31 @@ func TestWebSocketEarlyDataRejected(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d", suffix, w.Code)
 		}
+	}
+}
+
+func TestWebSocketEarlyDataSubprotocol(t *testing.T) {
+	p := Profile{Network: "ws", Path: "/graph", Host: "route.test", MaxEarlyData: 32, EarlyDataHeaderName: "Sec-WebSocket-Protocol"}
+	endpoint, err := p.endpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := []byte("first VLESS bytes")
+	token := base64.RawURLEncoding.EncodeToString(early)
+	server := httptest.NewServer(p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(_ context.Context, c net.Conn) {
+		data := make([]byte, len(early))
+		if _, err := io.ReadFull(c, data); err != nil || !bytes.Equal(data, early) {
+			t.Errorf("early data = %q, %v", data, err)
+		}
+	}))
+	defer server.Close()
+	c, _, err := websocket.Dial(t.Context(), server.URL+p.Path, &websocket.DialOptions{Host: p.Host, Subprotocols: []string{token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow() //nolint:errcheck
+	if got := c.Subprotocol(); got != token {
+		t.Fatalf("selected subprotocol = %q, want %q", got, token)
 	}
 }
 

@@ -330,6 +330,17 @@ def generate(node, allowed, identity, stream, keys, sing_tls, carrier_node):
         probe("almagest", "xray-mux", "Almagest mux to Xray over " + name,
               graph_socks_port, peer_server.role)
 
+    xray_in(xray_server, 20830, [{"id": identity}], stream(True, "bare"))
+    graph("server", "mixed Xray mux inbound", 20832, tlsEnabled=False, udpEnabled=True,
+          muxProtocol="xray", muxMaxConnections=1, muxMaxStreams=8)
+    for phase, port in (("reference", 20830), ("almagest", 20832)):
+        tag = "mixed-mux-" + phase
+        xray_out(xray_client, tag, port, identity, stream(False, "bare"),
+                 mux={"enabled": True, "concurrency": 8, "xudpConcurrency": 0})
+        xray_client.socks(port + 1, tag, udp=True)
+        probe(phase, "xray-mux-mixed", "Xray TCP and UDP on one Mux.Cool carrier", port + 1, port, tag)
+        probe(phase, "vless-addons", "VLESS request with an unknown protobuf field", port, identity)
+
     # One inbound accepts all three sing-mux codecs with the same padding policy.
     sing_server.inbound("vless", 20540, users=[{"uuid": identity}], multiplex={"enabled": True})
     graph("server", "sing mux inbound", 20541, tlsEnabled=False, muxProtocol="sing-auto", muxPadding=True)

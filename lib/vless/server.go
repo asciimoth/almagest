@@ -137,6 +137,9 @@ func (n *serverNode) PreLinkAdd(port uint64, linkType, direction string) error {
 func (n *serverNode) OnLinkAdd(link, port uint64, _, _ string) error {
 	if route := n.routePorts[port]; route != nil {
 		route.input.link = link
+		if n.config.hasRoute(route.value) {
+			n.updateLabel()
+		}
 		n.checkInputLink(link)
 		return nil
 	}
@@ -234,8 +237,13 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 		if route == nil || route.input.link != event.Link {
 			return nil
 		}
-		if route.input.update(n.W, n.ID, event) == links.NetworkReplaced && n.config.hasRoute(route.value) {
-			n.restart()
+		change := route.input.update(n.W, n.ID, event)
+		if n.config.hasRoute(route.value) {
+			if change == links.NetworkReplaced {
+				n.restart()
+			} else {
+				n.updateLabel()
+			}
 		}
 		return nil
 	}
@@ -522,6 +530,8 @@ func (n *serverNode) updateLabel() {
 		label = "waiting for proxy"
 	case !n.fallbackReady():
 		label = "waiting for fallback"
+	case !n.routeInputsReady():
+		label = "waiting for route"
 	case n.ready:
 		label = n.boundLabel
 	}

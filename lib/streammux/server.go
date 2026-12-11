@@ -28,25 +28,31 @@ func (c Config) Serve(ctx context.Context, conn net.Conn, dial DialFunc) {
 // ServePackets relays TCP and dispatches sing-box UDP substreams to packets.
 // A nil packets handler rejects UDP substreams.
 func (c Config) ServePackets(ctx context.Context, conn net.Conn, dial DialFunc, packets PacketRelayFunc) {
-	c.serve(ctx, conn, dial, packets, reverseBridge{})
+	c.serve(ctx, conn, dial, packets, nil, nil)
 }
 
-type reverseBridge struct {
-	draining chan<- struct{}
-	packets  func(context.Context, net.PacketConn)
+// XrayPacketRelayFunc handles an addressed Mux.Cool UDP substream. A non-nil
+// error resets the substream. The optional global ID is carried by its New frame.
+type XrayPacketRelayFunc func(context.Context, net.PacketConn, M.Socksaddr, [8]byte) error
+
+func (c Config) ServeXrayPackets(ctx context.Context, conn net.Conn, dial DialFunc, packets XrayPacketRelayFunc) {
+	c.serve(ctx, conn, dial, nil, packets, nil)
 }
 
-func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, packets PacketRelayFunc, bridge reverseBridge) {
+func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, packets PacketRelayFunc, xrayPackets XrayPacketRelayFunc, draining chan<- struct{}) {
 	_ = conn.SetDeadline(time.Now().Add(setupTimeout))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	var s session
-	if bridge.draining != nil {
+	if draining != nil {
 		_ = conn.SetDeadline(time.Time{})
 		_ = conn.SetReadDeadline(time.Now().Add(reverseHeartbeatTimeout))
-		s = (&xraySession{server: true, reverse: true, drainStarted: bridge.draining}).start(conn, c.Streams+1)
+		s = (&xraySession{server: true, reverse: true, drainStarted: draining}).start(conn, c.Streams+1)
+	} else if xrayPackets != nil {
+		s = (&xraySession{server: true, udp: true}).start(conn, c.Streams+1)
+		_ = conn.SetDeadline(time.Time{})
 	} else {
 		var err error
 		s, err = c.start(conn, true)
@@ -61,7 +67,7 @@ func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, packets
 	slots := make(chan struct{}, c.Streams)
 	var timer *time.Timer
 	arm := func() {
-		if bridge.draining != nil {
+		if draining != nil {
 			return
 		}
 		var t *time.Timer
@@ -115,12 +121,12 @@ func (c Config) serve(ctx context.Context, conn net.Conn, dial DialFunc, packets
 				}
 				mu.Unlock()
 			}()
-			c.relay(ctx, stream, dst, dial, packets, bridge.packets)
+			c.relay(ctx, stream, dst, dial, packets, xrayPackets)
 		})
 	}
 }
 
-func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dial DialFunc, packets PacketRelayFunc, reversePackets func(context.Context, net.PacketConn)) {
+func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dial DialFunc, packets PacketRelayFunc, xrayPackets XrayPacketRelayFunc) {
 	defer stream.Close() //nolint:errcheck
 	ctx, cancelRelay := RelayContext(ctx, stream)
 	defer cancelRelay()
@@ -156,12 +162,10 @@ func (c Config) relay(ctx context.Context, stream net.Conn, dst M.Socksaddr, dia
 		}
 	}
 	if x, ok := stream.(*xrayConn); ok && x.stream.packets() {
-		if reversePackets == nil {
-			x.stream.abort()
-			return
-		}
 		cancel()
-		reversePackets(ctx, &xrayPacketConn{xrayConn: x})
+		if xrayPackets == nil || xrayPackets(ctx, &xrayPacketConn{xrayConn: x}, dst, x.stream.globalID) != nil {
+			x.stream.abort()
+		}
 		return
 	}
 	target, err := dial(handshake, "tcp", dst.String())

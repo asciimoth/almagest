@@ -20,6 +20,7 @@ type xraySession struct {
 	reverse, draining bool
 	drainStarted      chan<- struct{}
 	server            bool
+	udp               bool
 	limit             int
 	done              chan struct{}
 	incoming          chan *xrayStream
@@ -33,6 +34,7 @@ type xrayStream struct {
 	id          uint16
 	network     byte
 	dst         M.Socksaddr
+	globalID    [8]byte
 	local, pump net.Conn
 	queue       chan []byte
 	done        chan struct{}
@@ -40,6 +42,8 @@ type xrayStream struct {
 	peerEnd     chan struct{}
 	reset       context.Context
 	abort       context.CancelFunc
+	sendPacket  func(M.Socksaddr, []byte) error
+	stopSending context.CancelFunc
 }
 
 func (s *xraySession) start(c net.Conn, limit int) *xraySession {
@@ -203,6 +207,9 @@ func (s *xraySession) upload(ctx context.Context, st *xrayStream, opened chan<- 
 		}
 	}
 	flags := byte(0)
+	if st.stopSending != nil {
+		st.stopSending()
+	}
 	if st.reset.Err() != nil {
 		flags = vmess.OptionError
 	}
@@ -257,6 +264,9 @@ type xrayConn struct {
 	carrierDone <-chan struct{}
 }
 
+// ErrXrayPeerReset marks a substream ended with a Mux.Cool error flag.
+var ErrXrayPeerReset = errors.New("peer reset the Xray mux stream")
+
 func (c *xrayConn) Close() error {
 	err := c.Conn.Close()
 	<-c.stream.retired
@@ -265,7 +275,7 @@ func (c *xrayConn) Close() error {
 func (c *xrayConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if err != nil && c.stream.reset.Err() != nil {
-		return n, errors.New("peer reset the Xray mux stream")
+		return n, ErrXrayPeerReset
 	}
 	return n, err
 }
@@ -332,7 +342,8 @@ func (s *xraySession) receive() {
 			if !s.server || size < 5 || st != nil {
 				return
 			}
-			dst, err := vmess.AddressSerializer.ReadAddrPort(bytes.NewReader(meta[5:size]))
+			address := bytes.NewReader(meta[5:size])
+			dst, err := vmess.AddressSerializer.ReadAddrPort(address)
 			if err == nil && s.reverse && meta[4] == vmess.NetworkUDP && dst == reverseControl && !control {
 				controlID, control = id, true
 				if !s.reverseHeartbeat(data) {
@@ -341,7 +352,7 @@ func (s *xraySession) receive() {
 				continue
 			}
 			network := meta[4]
-			if s.reverse && network == vmess.NetworkUDP {
+			if (s.reverse || s.udp) && network == vmess.NetworkUDP {
 				if err != nil || !validXrayPacketAddress(dst) {
 					_ = s.send(context.Background(), id, vmess.StatusEnd, vmess.OptionError, 0, M.Socksaddr{}, nil)
 					continue
@@ -353,6 +364,18 @@ func (s *xraySession) receive() {
 			if err != nil {
 				_ = s.send(context.Background(), id, vmess.StatusEnd, vmess.OptionError, 0, M.Socksaddr{}, nil)
 				continue
+			}
+			if s.udp && network == vmess.NetworkUDP {
+				if flags&vmess.OptionData != 0 && address.Len() >= len(st.globalID) {
+					_, _ = address.Read(st.globalID[:])
+				}
+				// Recovery needs the carrier's write result before releasing a
+				// reply. Bypass the pipe, which only acknowledges the handoff.
+				ctx, cancel := context.WithCancel(context.Background())
+				st.stopSending = cancel
+				st.sendPacket = func(dst M.Socksaddr, payload []byte) error {
+					return s.send(ctx, id, vmess.StatusKeep, 0, vmess.NetworkUDP, dst, payload)
+				}
 			}
 			go s.upload(context.Background(), st, nil)
 			go st.download()

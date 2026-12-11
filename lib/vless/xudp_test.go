@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/streammux"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	vmess "github.com/sagernet/sing-vmess"
@@ -335,10 +336,20 @@ func TestXUDPAssociationRecovery(t *testing.T) {
 }
 
 func TestXUDPRecoveryRetriesReplyFromClosedCarrier(t *testing.T) {
+	t.Run("dedicated", func(t *testing.T) { testXUDPRecoveryRetriesReplyFromClosedCarrier(t, false) })
+	t.Run("pooled", func(t *testing.T) { testXUDPRecoveryRetriesReplyFromClosedCarrier(t, true) })
+}
+
+func testXUDPRecoveryRetriesReplyFromClosedCarrier(t *testing.T, pooled bool) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		proxy := gonnect.NewLoopbackNetwork()
 		t.Cleanup(func() { _ = proxy.Close() })
 		server, user, _ := recoveryServer(t, proxy)
+		if pooled {
+			server.mux = streammux.Config{Protocol: streammux.Xray, Connections: 1, Streams: 2}
+			server.muxSlots = make(chan struct{}, server.mux.Connections)
+		}
 		target := targetSocket(t, proxy, "udp4", "127.0.0.1:0")
 		first := openRecoveryCarrier(t, server, user)
 		first.write(t, recoveryRequest(1, target.LocalAddr(), "before"))

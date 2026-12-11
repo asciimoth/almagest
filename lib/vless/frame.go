@@ -7,11 +7,81 @@ import (
 	"errors"
 	"io"
 	"net"
+	"unicode/utf8"
 
 	vmess "github.com/sagernet/sing-vmess"
 	"github.com/sagernet/sing-vmess/packetaddr"
+	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
+	"google.golang.org/protobuf/encoding/protowire"
 )
+
+func readRequest(r io.Reader) (*wire.Request, error) {
+	var prefix [18]byte
+	if _, err := io.ReadFull(r, prefix[:1]); err != nil {
+		return nil, err
+	}
+	if prefix[0] != wire.Version {
+		return nil, errors.New("invalid VLESS version")
+	}
+	if _, err := io.ReadFull(r, prefix[1:]); err != nil {
+		return nil, err
+	}
+	var addons [255]byte
+	if _, err := io.ReadFull(r, addons[:prefix[17]]); err != nil {
+		return nil, err
+	}
+	flow, err := addonsFlow(addons[:prefix[17]])
+	if err != nil {
+		return nil, err
+	}
+	var command [1]byte
+	if _, err := io.ReadFull(r, command[:]); err != nil {
+		return nil, err
+	}
+	req := &wire.Request{UUID: [16]byte(prefix[1:17]), Command: command[0], Flow: flow}
+	switch req.Command {
+	case commandReverse, vmess.CommandMux:
+	case vmess.CommandTCP, vmess.CommandUDP:
+		req.Destination, err = vmess.AddressSerializer.ReadAddrPort(r)
+	default:
+		return nil, errors.New("invalid VLESS command")
+	}
+	return req, err
+}
+
+// Flow is a protobuf string in field 1. Skip whole fields we do not use,
+// including the optional seed, so peers can extend the addons message.
+func addonsFlow(addons []byte) (string, error) {
+	var flow string
+	for len(addons) > 0 {
+		num, typ, n := protowire.ConsumeTag(addons)
+		if n < 0 {
+			return "", protowire.ParseError(n)
+		}
+		if num > protowire.MaxValidNumber {
+			return "", errors.New("invalid VLESS addon field number")
+		}
+		addons = addons[n:]
+		if num == 1 && typ == protowire.BytesType {
+			value, size := protowire.ConsumeBytes(addons)
+			if size < 0 {
+				return "", protowire.ParseError(size)
+			}
+			if !utf8.Valid(value) {
+				return "", errors.New("invalid VLESS addon flow encoding")
+			}
+			flow, n = string(value), size
+		} else {
+			n = protowire.ConsumeFieldValue(num, typ, addons)
+			if n < 0 {
+				return "", protowire.ParseError(n)
+			}
+		}
+		addons = addons[n:]
+	}
+	return flow, nil
+}
 
 var packetAddrEndpoint = M.Socksaddr{Fqdn: packetaddr.SeqPacketMagicAddress}
 

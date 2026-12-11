@@ -107,6 +107,23 @@ def expect_no_connection(target):
     raise AssertionError("rejected profile opened the target")
 
 
+def vless_addons(port, identity):
+    with socket.create_server((LOOPBACK, 0)) as target, connect(port) as client:
+        target.settimeout(3)
+        # VLESS v0, UUID, empty seed and unknown varint, then TCP over IPv4.
+        addons = b"\x12\x00\x18\x01"
+        request_header = b"\x00" + UUID(identity).bytes + bytes((len(addons),)) + addons
+        destination = struct.pack("!HB", target.getsockname()[1], 1) + socket.inet_aton(LOOPBACK)
+        client.sendall(request_header + b"\x01" + destination + TCP_UPLOAD)
+        conn, _ = target.accept()
+        with conn:
+            conn.settimeout(3)
+            assert read(conn, len(TCP_UPLOAD)) == TCP_UPLOAD
+            conn.sendall(TCP_REPLY)
+            assert read(client, 2) == b"\x00\x00"
+            assert read(client, len(TCP_REPLY)) == TCP_REPLY
+
+
 def udp(socks, ports=(53, 20660), *, bound=False, rejected=False, xudp_ports=None, ipv6=False):
     family, host = (socket.AF_INET6, IPV6_LOOPBACK) if ipv6 else (socket.AF_INET, LOOPBACK)
     wildcard = b"\x04" + bytes(18) if ipv6 else b"\x01" + bytes(6)
@@ -384,6 +401,17 @@ def check(kind, args):
         opens = [line for line in recent.splitlines()
                  if "proxy/vless/outbound: tunneling request" in line and line.endswith(f"via {LOOPBACK}:{carrier}")]
         assert len(opens) == 1, f"VLESS carrier opens on port {carrier}: {opens}"
+    elif kind == "xray-mux-mixed":
+        socks, carrier, tag = args
+        peer = "xray-client"
+        offset = len(peer_log(peer))
+        tcp(socks, during=lambda: udp(socks, (20660,)))
+        recent = expect_log(peer, offset, f"accepted udp:{LOOPBACK}:20660 [in-{socks} -> {tag}]")
+        opens = [line for line in recent.splitlines()
+                 if "proxy/vless/outbound: tunneling request" in line and line.endswith(f"via {LOOPBACK}:{carrier}")]
+        assert len(opens) == 1, f"TCP and UDP used separate VLESS carriers on port {carrier}: {opens}"
+    elif kind == "vless-addons":
+        vless_addons(*args)
     elif kind == "xhttp-mux":
         socks, direct = args
         tcp(direct)

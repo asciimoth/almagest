@@ -202,8 +202,12 @@ func (p Profile) serveWebSocket(ctx context.Context, w http.ResponseWriter, r *h
 		http.Error(w, "invalid early data", http.StatusBadRequest)
 		return
 	}
+	var opts *websocket.AcceptOptions
+	if len(early) > 0 && strings.EqualFold(p.EarlyDataHeaderName, "Sec-WebSocket-Protocol") {
+		opts = &websocket.AcceptOptions{Subprotocols: []string{encoded}}
+	}
 	clear := handshakeWriteDeadline(http.NewResponseController(w).SetWriteDeadline, timeout)
-	ws, err := websocket.Accept(w, r, nil)
+	ws, err := websocket.Accept(w, r, opts)
 	clear()
 	if err != nil {
 		return

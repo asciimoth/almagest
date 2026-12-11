@@ -645,6 +645,17 @@ from November 25, 2026. The client sets `settings.multiplex.concurrency` to 8.
 That pair runs the same two-stream probe over TLS and HTTP/2 XHTTP stream-one at
 port 20523.
 
+The mixed Mux.Cool fixture uses Xray 26.11.9 as the client with both an Xray
+server (port 20830) and an Almagest server (port 20832). It uses bare TCP,
+`mux.concurrency: 8` and `mux.xudpConcurrency: 0`. One TCP connection stays open
+while the same SOCKS listener sends a UDP datagram and reads its addressed
+reply. The probe checks the TCP reply again and counts one VLESS carrier in the
+Xray client log for each server.
+
+A separate TCP request to each listener includes an empty seed and an unknown
+varint field in its VLESS addons message. The probe checks the version and
+addons length in the response, and compares the payload in both directions.
+
 ### Reference exchanges
 
 | Carrier and peer direction                                       | Profile and payload check                                                                                                                                                                                                                                                                                                                                                                                                                                           |

@@ -94,6 +94,12 @@ func (c *xrayPacketConn) WriteTo(p []byte, address net.Addr) (int, error) {
 	if !validXrayPacketAddress(dst) {
 		return 0, errXrayPacketAddress
 	}
+	if send := c.stream.sendPacket; send != nil {
+		if err := send(dst, p); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
 	data, err := encodeXrayPacket(dst, p)
 	if err != nil {
 		return 0, err

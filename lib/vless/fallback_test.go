@@ -192,7 +192,9 @@ func TestFallbackTrafficAndAuthentication(t *testing.T) {
 	copy(unknown[1:17], uuid.Nil[:])
 	badCommand := bytes.Clone(good)
 	badCommand[18] = 255
-	badAddons := append(bytes.Clone(good[:17]), 1, 255) // One unrecognized addon byte.
+	withAddons := append(bytes.Clone(good[:17]), 4, 0x12, 0x00, 0x18, 0x01) // Empty seed and unknown varint.
+	withAddons = append(withAddons, good[18:]...)
+	badAddons := append(bytes.Clone(good[:17]), 1, 255) // Incomplete protobuf tag.
 	for _, tc := range []struct {
 		name      string
 		data      []byte
@@ -204,6 +206,7 @@ func TestFallbackTrafficAndAuthentication(t *testing.T) {
 		{"short", []byte("bad"), 0, "fallback"},
 		{"unknown-user", unknown, 0, "fallback"},
 		{"valid-with-payload", good, 0, "proxy"},
+		{"valid-with-unknown-addon", withAddons, 20, "proxy"},
 		{"split-after-version", good, 1, "proxy"},
 		{"split-after-uuid", good, 17, "proxy"},
 		{"known-uuid-complete-prefix", good, 18, "proxy"},

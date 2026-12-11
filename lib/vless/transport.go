@@ -340,7 +340,11 @@ func (c *responseConn) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if _, err := peekFull(c.reader, 2+int(header[1])); err != nil {
+		header, err = peekFull(c.reader, 2+int(header[1]))
+		if err != nil {
+			return 0, err
+		}
+		if _, err := addonsFlow(header[2:]); err != nil {
 			return 0, err
 		}
 		c.headerReady = true
@@ -491,8 +495,6 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		hello.finish(0)
 		conn = &encryptedStream{CommonConn: decrypted}
 	}
-	// Use the upstream decoder directly: Service.NewConnection would dispatch Mux
-	// internally before our handler could enforce the allowed command.
 	carrier := conn // Vision uses the TLS or VLESS Encryption connection for direct transfer.
 	if len(s.fallbacks) > 0 {
 		first := make([]byte, 2048)
@@ -601,7 +603,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		req.Destination = req.Destination.Unwrap()
 	}
 	var encoding string
-	var useTCPMux bool
+	var useXrayMux bool
 	switch req.Command {
 	case vmess.CommandTCP:
 	case vmess.CommandUDP:
@@ -613,14 +615,14 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 			encoding = "packetaddr"
 		}
 	case vmess.CommandMux:
-		useTCPMux = portal == nil && flow == "" && s.mux.Protocol == streammux.Xray
-		if useTCPMux && s.udpEnabled {
-			conn, useTCPMux, err = muxCarrier(conn)
+		useXrayMux = portal == nil && flow == "" && s.mux.Protocol == streammux.Xray
+		if useXrayMux && s.udpEnabled {
+			conn, useXrayMux, err = muxCarrier(conn)
 			if err != nil {
 				return
 			}
 		}
-		if !useTCPMux {
+		if !useXrayMux {
 			if !s.udpEnabled {
 				return
 			}
@@ -638,14 +640,14 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	if req.Command == vmess.CommandTCP && req.Destination.String() == streammux.SingEndpoint {
 		if user.Reverse == "" && s.mux.Sing() && finishHandshake() {
-			s.serveMux(ctx, conn)
+			s.serveMux(ctx, conn, identity, route)
 		}
 		return
 	}
 	if req.Command != vmess.CommandTCP {
 		if finishHandshake() {
-			if useTCPMux {
-				s.serveMux(ctx, conn)
+			if useXrayMux {
+				s.serveMux(ctx, conn, identity, route)
 			} else {
 				s.servePackets(ctx, conn, payload, encoding, req.Destination, identity, route, portal)
 			}

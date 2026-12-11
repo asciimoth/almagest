@@ -29,7 +29,14 @@ func ServeReverseBridgePackets(ctx context.Context, conn net.Conn, dial DialFunc
 	if draining == nil {
 		draining = make(chan struct{})
 	}
-	(Config{Protocol: Xray, Streams: reverseStreams}).serve(ctx, conn, dial, nil, reverseBridge{draining: draining, packets: packets})
+	var relay XrayPacketRelayFunc
+	if packets != nil {
+		relay = func(ctx context.Context, stream net.PacketConn, _ M.Socksaddr, _ [8]byte) error {
+			packets(ctx, stream)
+			return nil
+		}
+	}
+	(Config{Protocol: Xray, Streams: reverseStreams}).serve(ctx, conn, dial, nil, relay, draining)
 }
 
 // Xray sends one protobuf Control per datagram. A DRAIN retires the

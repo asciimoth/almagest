@@ -111,3 +111,12 @@ func (n *serverNode) routeNetworks() map[uint16]links.NetworkCloser {
 	}
 	return networks
 }
+
+func (n *serverNode) routeInputsReady() bool {
+	for _, route := range n.routePorts {
+		if n.config.hasRoute(route.value) && route.input.link != 0 && !route.input.ready() {
+			return false
+		}
+	}
+	return true
+}

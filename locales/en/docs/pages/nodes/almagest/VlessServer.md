@@ -42,16 +42,18 @@ to five seconds to accept pending data.
 To accept datagrams, select **Enable UDP**. The server reads the encoding from
 each authenticated request. One listener accepts `native` for one destination
 per stream, `xudp` for addressed datagrams, and `packetaddr` for IPv4 and IPv6
-destinations. A Vision user must use XUDP for UDP traffic. With Xray TCP mux
-enabled, the network in the first stream frame selects TCP mux or XUDP for that
-connection. With `packetaddr`, a send failure for one destination can leave the
-association available for other destinations. Replies in `xudp` and `packetaddr`
-carry the source address and port. The server drops replies that need an IPv6
-zone or exceed the frame size. mKCP, HTTP/3, and V2Ray QUIC use UDP on
-**listen**. Other transports use TCP. The server uses **proxy** for UDP traffic
-to destinations and for destination lookups. The server closes idle packet
-associations after one minute. It accepts up to 256 carrier connections, with up
-to 16 XUDP associations per carrier.
+destinations. A Vision user must use XUDP for UDP traffic. With Xray mux and UDP
+enabled, one Mux.Cool carrier can relay both TCP streams and UDP associations.
+Xray clients share the carrier when `mux.concurrency` is positive and
+`mux.xudpConcurrency` is `0`. Dedicated XUDP clients that open with session ID
+zero use the listener's general connection limit. With `packetaddr`, a send
+failure for one destination can leave the association available for other
+destinations. Replies in `xudp` and `packetaddr` carry the source address and
+port. The server drops replies that need an IPv6 zone or exceed the frame size.
+mKCP, HTTP/3, and V2Ray QUIC use UDP on **listen**. Other transports use TCP.
+The server uses **proxy** for UDP traffic to destinations and for destination
+lookups. The server closes idle packet associations after one minute. It accepts
+up to 256 carrier connections, with up to 16 XUDP associations per carrier.
 
 For clients that send a nonzero XUDP global ID, the server can retain the UDP
 socket after a normal XUDP session end or carrier closure. Reconnect within one
@@ -90,9 +92,10 @@ the option off, the server matches the full UUID.
 Enter the decimal values in **VLESS route values** (`routes`), one per line.
 Connect each **route N** port to the Network that reaches its destinations. An
 unlisted value uses **proxy**. A listed value needs a ready Network on its route
-port. This selection applies to TCP, UDP, and forward mux requests. XUDP
-recovery also requires the same requested value. Reverse access continues to use
-its authenticated bridge.
+port. The node shows `waiting for route` while a linked route Network is coming
+up. This selection applies to TCP, UDP, and forward mux requests. XUDP recovery
+also requires the same requested value. Reverse access continues to use its
+authenticated bridge.
 
 To generate a credential, apply a user row with an empty UUID selector, then
 select **Generate UUID** on that row. If a save is interrupted, use the same

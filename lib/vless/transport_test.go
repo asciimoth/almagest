@@ -117,7 +117,7 @@ func TestClientResumesResponseAfterReadDeadline(t *testing.T) {
 	_ = c.SetReadDeadline(time.Time{})
 	first := make(chan struct{})
 	go func() {
-		_, _ = peer.Write([]byte{wire.Version, 2, 'a'})
+		_, _ = peer.Write([]byte{wire.Version, 2, 0x18})
 		close(first)
 	}()
 	var b [1]byte
@@ -136,14 +136,14 @@ func TestClientResumesResponseAfterReadDeadline(t *testing.T) {
 		t.Fatalf("partial header read = %v", err)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(time.Second))
-	go func() { _, _ = peer.Write([]byte{'b', 'x'}) }()
+	go func() { _, _ = peer.Write([]byte{0x01, 'x'}) }()
 	if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
 		t.Fatalf("read after deadline reset = %q, %v", b, err)
 	}
 }
 
 func TestResponseHeaderEOF(t *testing.T) {
-	header := []byte{wire.Version, 2, 'a', 'b'}
+	header := []byte{wire.Version, 2, 0x18, 0x01}
 	for end := 0; end <= len(header); end++ {
 		var want error
 		switch {
@@ -155,6 +155,16 @@ func TestResponseHeaderEOF(t *testing.T) {
 		c := &responseConn{reader: bufio.NewReader(bytes.NewReader(header[:end]))}
 		if err := wire.ReadResponse(c); !errors.Is(err, want) {
 			t.Fatalf("header cut at byte %d: error %v, want %v", end, err, want)
+		}
+	}
+}
+
+func TestResponseHeaderRejectsMalformedAddons(t *testing.T) {
+	for _, payload := range [][]byte{{0x18, 0x80}, {0x0a, 0x01, 0xff}} {
+		header := append([]byte{wire.Version, byte(len(payload))}, payload...)
+		c := &responseConn{reader: bufio.NewReader(bytes.NewReader(header))}
+		if err := wire.ReadResponse(c); err == nil {
+			t.Fatalf("accepted malformed addons %x", payload)
 		}
 	}
 }

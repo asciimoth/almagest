@@ -30,6 +30,7 @@ type packetRelay struct {
 	idleUntil    time.Time
 	writeMu      sync.Mutex
 	headerWriter net.Conn
+	writePacket  func(packetFrame) error
 	sessions     map[uint16]*packetBinding
 	recovery     *xudpAssociations
 	user         uuid.UUID
@@ -118,16 +119,12 @@ func (b *packetBinding) release(keep bool) {
 }
 
 func (s inbound) servePackets(parent context.Context, headerWriter, stream net.Conn, encoding string, destination M.Socksaddr, user uuid.UUID, route uint16, portal *streammux.ReversePortal) {
-	ctx, cancel := context.WithCancel(parent)
-	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	relay := packetRelay{
 		headerWriter: headerWriter, stream: stream, proxy: s.proxy, encoding: encoding, portal: portal,
-		ctx: ctx, cancel: cancel, idleUntil: time.Now().Add(packetIdleTimeout),
 		sessions: make(map[uint16]*packetBinding), recovery: s.xudp, user: user, route: route,
 	}
-	relay.idleMu.Lock()
-	relay.idle = time.AfterFunc(packetIdleTimeout, relay.expireIdle)
-	relay.idleMu.Unlock()
+	relay.start(parent)
+	stop := context.AfterFunc(relay.ctx, func() { _ = stream.Close() })
 	if portal != nil {
 		relay.recovery = nil
 	}
@@ -138,10 +135,7 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 				b.release(true)
 			}
 		}
-		cancel()
-		relay.idleMu.Lock()
-		relay.idle.Stop()
-		relay.idleMu.Unlock()
+		relay.stop()
 		_ = stream.Close()
 		for _, b := range relay.sessions {
 			if b.association.recovery == nil {
@@ -168,6 +162,21 @@ func (s inbound) servePackets(parent context.Context, headerWriter, stream net.C
 			return
 		}
 	}
+}
+
+func (r *packetRelay) start(parent context.Context) {
+	r.ctx, r.cancel = context.WithCancel(parent)
+	r.idleMu.Lock()
+	r.idleUntil = time.Now().Add(packetIdleTimeout)
+	r.idle = time.AfterFunc(packetIdleTimeout, r.expireIdle)
+	r.idleMu.Unlock()
+}
+
+func (r *packetRelay) stop() {
+	r.cancel()
+	r.idleMu.Lock()
+	r.idle.Stop()
+	r.idleMu.Unlock()
 }
 
 func (r *packetRelay) expireIdle() {
@@ -220,13 +229,9 @@ func (r *packetRelay) handleFrame(f packetFrame) error {
 		}
 	}
 	if b == nil {
-		if r.recovery != nil && f.globalID != [8]byte{} {
-			b = r.recovery.bind(r, f)
-			if b == nil {
-				return r.end(f.id, true)
-			}
-		} else {
-			b = newPacketAssociation(r.ctx, r, f, nil)
+		b = r.bind(f)
+		if b == nil {
+			return r.end(f.id, true)
 		}
 		r.sessions[f.id] = b
 	}
@@ -249,6 +254,13 @@ func (r *packetRelay) handleFrame(f packetFrame) error {
 		}
 	}
 	return nil
+}
+
+func (r *packetRelay) bind(f packetFrame) *packetBinding {
+	if r.recovery != nil && f.globalID != [8]byte{} {
+		return r.recovery.bind(r, f)
+	}
+	return newPacketAssociation(r.ctx, r, f, nil)
 }
 
 // Native framing uses a connected graph socket. Addressed encodings share
@@ -461,6 +473,9 @@ func (r *packetRelay) reply(f packetFrame, b *packetBinding) error {
 		if stale {
 			return errPacketBindingClosed
 		}
+	}
+	if r.writePacket != nil {
+		return r.writePacket(f)
 	}
 	_, err := writeFrame(r, r.encoding, f)
 	return err
