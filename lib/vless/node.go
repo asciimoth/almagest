@@ -230,7 +230,7 @@ func (n *settings) validateEdit(next config) error {
 	if _, err := next.decryptionKeySequence(&n.Base); err != nil {
 		return err
 	}
-	if next.effectiveDownloadAddress() != "" && next.downloadSecurity == "tls" {
+	if next.hasSeparateDownloadSecurity() {
 		if _, _, err := next.downloadTLSSettings(&n.Base); err != nil {
 			return err
 		}

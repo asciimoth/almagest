@@ -245,6 +245,55 @@ func TestInheritedDownloadTLSWithSeparateALPN(t *testing.T) {
 	}
 }
 
+func TestHTTP3RequiresTLS13OnItsOwnLeg(t *testing.T) {
+	for _, test := range []struct {
+		name, upload, download, security string
+	}{
+		{"upload", "h3", "h2", ""},
+		{"inherited download", "h2", "h3", ""},
+		{"independent download", "h2", "h3", "tls"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := defaults(false)
+			c.stream.Network, c.stream.Mode = "xhttp", "stream-up"
+			c.alpn, c.stream.DownloadALPN, c.downloadSecurity = test.upload, test.download, test.security
+			c.serverName, c.downloadServerName = "upload.test", "download.test"
+			if !c.hasSeparateDownloadSecurity() {
+				t.Fatal("profile did not select a separate download configuration")
+			}
+			for _, maxVersion := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+				store := downloadTestPolicy{configFor: func(string) tls.Config {
+					return tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: maxVersion}
+				}}
+				base := &nodekit.Base{Runtime: downloadTLSRuntime{store: store}}
+				check := func(alpn string, cfg *tls.Config, err error) {
+					t.Helper()
+					if alpn == "h3" && maxVersion == tls.VersionTLS12 {
+						if err == nil || !strings.Contains(err.Error(), "TLS 1.3 for HTTP/3") {
+							t.Fatalf("HTTP/3 accepted the TLS 1.2 policy: %v", err)
+						}
+						return
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := uint16(tls.VersionTLS12)
+					if alpn == "h3" {
+						want = tls.VersionTLS13
+					}
+					if cfg.MinVersion != want || cfg.MaxVersion != maxVersion || !slices.Equal(cfg.NextProtos, []string{alpn}) {
+						t.Fatalf("%s TLS settings = min %x, max %x, ALPN %v", alpn, cfg.MinVersion, cfg.MaxVersion, cfg.NextProtos)
+					}
+				}
+				up, _, err := c.tlsSettings(base)
+				check(test.upload, up, err)
+				down, _, err := c.downloadTLSSettings(base)
+				check(test.download, down, err)
+			}
+		})
+	}
+}
+
 func TestIndependentDownloadPolicyEdits(t *testing.T) {
 	c, err := defaults(false).withValues(map[string]any{
 		"network": "xhttp", "host": "relay.test", "xhttpMode": "auto",

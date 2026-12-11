@@ -180,6 +180,10 @@ func (c config) effectiveDownloadAddress() string {
 	return c.downloadAddress
 }
 
+func (c config) hasSeparateDownloadSecurity() bool {
+	return c.effectiveDownloadAddress() != "" && (c.downloadSecurity != "" || c.stream.DownloadALPN != "")
+}
+
 func (c config) configuredStream() streamtransport.Profile {
 	stream := c.stream
 	stream.HTTP2 = stream.Network == "http" && (c.alpn == "h2" || c.tlsEnabled && c.alpn == "")
@@ -952,6 +956,8 @@ func (c config) resolveTLSSettings(base *nodekit.Base) (*tls.Config, string, err
 		requiresTLS13 = "ECH"
 	case c.stream.Network == "quic":
 		requiresTLS13 = "V2Ray QUIC"
+	case c.stream.Network == "xhttp" && c.alpn == "h3":
+		requiresTLS13 = "HTTP/3"
 	case usesVision(c.flow) && c.encryption == "none":
 		requiresTLS13 = "Vision"
 	}

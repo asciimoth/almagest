@@ -141,6 +141,10 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 	if tcp != nil {
 		defer tcp.Close() //nolint:errcheck
 	}
+	if err := ctx.Err(); err != nil {
+		_ = socket.Close()
+		return err
+	}
 	tls3 := cfg.Clone()
 	tls3.NextProtos = []string{"h3"}
 	carriers := make(chan struct{}, limit)
@@ -181,7 +185,9 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 		tcpServer := &http.Server{
 			// Serve calls BaseContext once, after TLS setup and listener registration.
 			BaseContext: func(net.Listener) context.Context {
-				ready(socket.LocalAddr())
+				if ctx.Err() == nil {
+					ready(socket.LocalAddr())
+				}
 				return ctx
 			},
 			Protocols: p.tcpProtocols(true), TLSConfig: tcpTLS, Handler: handler,
@@ -194,7 +200,7 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 			cancel(err)
 			_ = tcpServer.Close()
 		})
-	} else {
+	} else if ctx.Err() == nil {
 		ready(socket.LocalAddr())
 	}
 	for {
@@ -221,6 +227,10 @@ func listenHTTP3Sockets(ctx context.Context, network gonnect.Network, address st
 		socket, err := network.ListenPacket(ctx, "udp", address)
 		if err != nil || !mixed {
 			return socket, nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = socket.Close()
+			return nil, nil, err
 		}
 		tcpAddress := address
 		if port == "0" {

@@ -283,6 +283,35 @@ func TestMuxCancelSetup(t *testing.T) {
 	}
 }
 
+func TestMuxClosesLateCarrierBeforePreface(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a, b := net.Pipe()
+	defer b.Close() //nolint:errcheck
+	p := NewPool(Config{Protocol: Yamux, Connections: 1, Streams: 1}, func(context.Context) (net.Conn, error) {
+		cancel()
+		return muxPrefaceProbe{Conn: a, t: t}, nil
+	})
+	defer p.Close()
+	if c, err := p.Dial(ctx, M.ParseSocksaddr("target.test:80")); c != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("dial returned %v, %v", c, err)
+	}
+	_ = b.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := b.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("late carrier read returned %d, %v", n, err)
+	}
+}
+
+type muxPrefaceProbe struct {
+	net.Conn
+	t *testing.T
+}
+
+func (c muxPrefaceProbe) Write([]byte) (int, error) {
+	c.t.Error("wrote a mux preface after cancellation")
+	return 0, net.ErrClosed
+}
+
 func TestSingMuxRejectsUnsupportedPreface(t *testing.T) {
 	for _, tc := range []struct {
 		name, protocol string

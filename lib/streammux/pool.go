@@ -107,6 +107,11 @@ func (p *Pool) acquire(ctx context.Context) (*carrier, error) {
 			_ = s.Close()
 			return nil, net.ErrClosed
 		}
+		if err := ctx.Err(); err != nil {
+			p.mu.Unlock()
+			_ = s.Close()
+			return nil, err
+		}
 		c := &carrier{session: s, active: 1}
 		p.entries[c] = struct{}{}
 		p.mu.Unlock()
@@ -123,9 +128,13 @@ func (p *Pool) connect(ctx context.Context) (session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	abort := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	s, err := p.cfg.start(conn, false)
-	if !abort() || err != nil {
+	if !abort() || ctx.Err() != nil || err != nil {
 		_ = conn.Close()
 		if s != nil {
 			_ = s.Close()

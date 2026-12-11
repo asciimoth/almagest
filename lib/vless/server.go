@@ -546,6 +546,9 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		workers.Wait()
 	}()
 	publish := func(bound net.Addr) {
+		if ctx.Err() != nil {
+			return
+		}
 		label := links.ListenerAddress(address, bound)
 		// The Network also selects the endpoint for an omitted host or port zero.
 		if host, port, _ := net.SplitHostPort(address); (host == "" || port == "0") && bound != nil {
@@ -572,9 +575,11 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		return err
 	}
 	defer listener.Close() //nolint:errcheck
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
-	publish(listener.Addr())
 	if s.stream.HTTP() {
 		httpListener := listener
 		if s.reality != nil {
@@ -585,8 +590,9 @@ func (s inbound) listen(ctx context.Context, network gonnect.Network, address st
 		}
 		cfg := s.tls
 		s.tls = nil // Serve owns the outer TLS handshake on this listener.
-		return s.stream.Serve(ctx, httpListener, cfg, maxSessions, handshakeTimeout, func(ctx context.Context, conn net.Conn) { s.serve(ctx, conn, handshakeTimeout) })
+		return s.stream.ServeReady(ctx, httpListener, cfg, maxSessions, handshakeTimeout, publish, func(ctx context.Context, conn net.Conn) { s.serve(ctx, conn, handshakeTimeout) })
 	}
+	publish(listener.Addr())
 	slots := make(chan struct{}, maxSessions)
 	for {
 		conn, err := listener.Accept()

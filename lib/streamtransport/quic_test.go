@@ -19,6 +19,52 @@ import (
 	"github.com/sagernet/sing/common/pipe"
 )
 
+type latePacketListener struct {
+	gonnect.Network
+	cancel context.CancelFunc
+	socket gonnect.PacketConn
+}
+
+func (n latePacketListener) ListenPacket(context.Context, string, string) (gonnect.PacketConn, error) {
+	n.cancel()
+	return n.socket, nil
+}
+
+func TestQUICServersCloseLatePacketListener(t *testing.T) {
+	for _, profile := range []Profile{
+		{Network: "quic"},
+		{Network: "xhttp", Mode: "stream-one", Host: "test.example", Path: "/relay", HTTP3: true},
+		{Network: "xhttp", Mode: "stream-up", Host: "test.example", Path: "/relay", HTTP3: true, DownloadALPN: "h2"},
+	} {
+		t.Run(profile.Network+"/"+profile.Mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			network := new(gonnect.NativeNetwork)
+			socket, err := network.ListenPacket(ctx, "udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = socket.Close() })
+			route := latePacketListener{cancel: cancel, socket: socket}
+			serve := profile.ServeHTTP3
+			if profile.Network == "quic" {
+				serve = profile.ServeV2RayQUIC
+			}
+			err = serve(ctx, route, "127.0.0.1:0", &tls.Config{}, 1, time.Second, func(net.Addr) {
+				t.Error("published a canceled listener")
+			}, func(context.Context, net.Conn) {
+				t.Error("handled a stream on a canceled listener")
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("serve returned %v", err)
+			}
+			if err := socket.Close(); !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("late packet socket was left open: %v", err)
+			}
+		})
+	}
+}
+
 func startQUICPair(t *testing.T, parent context.Context, route gonnect.Network, handle func(context.Context, net.Conn)) *V2RayQUICClient {
 	t.Helper()
 	ctx, cancel := context.WithCancel(parent)

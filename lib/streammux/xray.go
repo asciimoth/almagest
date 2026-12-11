@@ -236,7 +236,10 @@ func (s *xraySession) openStream(ctx context.Context, st *xrayStream) (*xrayConn
 	select {
 	case err = <-opened:
 		if err == nil {
-			return &xrayConn{Conn: st.local, stream: st, carrierDone: s.done}, nil
+			err = ctx.Err()
+			if err == nil {
+				return &xrayConn{Conn: st.local, stream: st, carrierDone: s.done}, nil
+			}
 		}
 	case <-ctx.Done():
 		err = ctx.Err()

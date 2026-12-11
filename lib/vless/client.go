@@ -348,7 +348,7 @@ func (n *clientNode) rebuild() {
 	}
 	down := n.config.downloadProfile()
 	downTLS, downReality := cfg, reality
-	if n.config.effectiveDownloadAddress() != "" && (n.config.downloadSecurity != "" || n.config.stream.DownloadALPN != "") {
+	if n.config.hasSeparateDownloadSecurity() {
 		downTLS, n.effectiveDownloadTLS, err = n.config.downloadTLSSettings(&n.Base)
 		if err == nil {
 			downReality, err = down.realitySettings(&n.Base)

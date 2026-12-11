@@ -18,6 +18,11 @@ import (
 // Serve accepts carriers only from listener. Limit physical connections and
 // HTTP requests independently because an HTTP/2 client can multiplex requests.
 func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Config, limit int, timeout time.Duration, handle func(context.Context, net.Conn)) error {
+	return p.ServeReady(ctx, listener, cfg, limit, timeout, nil, handle)
+}
+
+// ServeReady calls ready after HTTP and TLS setup and listener registration.
+func (p Profile) ServeReady(ctx context.Context, listener net.Listener, cfg *tls.Config, limit int, timeout time.Duration, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
 	if p.Network == "quic" || p.UsesHTTP3() {
 		_ = listener.Close()
 		return errors.New("QUIC requires a packet listener")
@@ -34,8 +39,13 @@ func (p Profile) Serve(ctx context.Context, listener net.Listener, cfg *tls.Conf
 	ctx, cancel := context.WithCancel(ctx)
 	slots := make(chan struct{}, limit)
 	srv := &http.Server{Protocols: p.tcpProtocols(cfg != nil), TLSConfig: cfg, ReadHeaderTimeout: timeout, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
-		BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler:     p.handler(ctx, endpoint, slots, handle),
+		BaseContext: func(l net.Listener) context.Context {
+			if ready != nil && ctx.Err() == nil {
+				ready(l.Addr())
+			}
+			return ctx
+		},
+		Handler: p.handler(ctx, endpoint, slots, handle),
 	}
 	limited := netutil.LimitListener(listener, limit)
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })

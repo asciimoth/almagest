@@ -68,6 +68,10 @@ func dialQUIC(ctx context.Context, network gonnect.Network, address string, cfg 
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = socket.Close()
+		return nil, err
+	}
 	transport := &quic.Transport{Conn: packet.wrap(connectedPacket{socket})}
 	closeTransport := sync.OnceFunc(func() {
 		_ = socket.Close()
@@ -77,7 +81,7 @@ func dialQUIC(ctx context.Context, network gonnect.Network, address string, cfg 
 	// blocked graph write even when the handshake has no connection to close yet.
 	stop := context.AfterFunc(ctx, closeTransport)
 	conn, err := transport.Dial(ctx, socket.RemoteAddr(), cfg, options)
-	if !stop() {
+	if !stop() || ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	if err != nil {
@@ -267,6 +271,10 @@ func (p Profile) ServeV2RayQUIC(ctx context.Context, network gonnect.Network, ad
 		return err
 	}
 	closeSocket := sync.OnceFunc(func() { _ = socket.Close() })
+	if err := ctx.Err(); err != nil {
+		closeSocket()
+		return err
+	}
 	transport := limitedQUICTransport(packet.wrap(socket), make(chan struct{}, limit))
 	defer func() {
 		closeSocket()
@@ -288,6 +296,9 @@ func (p Profile) ServeV2RayQUIC(ctx context.Context, network gonnect.Network, ad
 		workers.Wait()
 	}()
 	slots := make(chan struct{}, limit)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ready(socket.LocalAddr())
 	for {
 		conn, err := listener.Accept(ctx)

@@ -118,6 +118,10 @@ func (s *singSession) open(ctx context.Context, dst M.Socksaddr, flags streamFla
 }
 
 func openSing(ctx context.Context, dst M.Socksaddr, flags streamFlags, c net.Conn, reset func() error) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		_ = reset()
+		return nil, err
+	}
 	stop := context.AfterFunc(ctx, func() { _ = reset() })
 	var header bytes.Buffer
 	header.Write(binary.BigEndian.AppendUint16(nil, uint16(flags)))
@@ -125,7 +129,7 @@ func openSing(ctx context.Context, dst M.Socksaddr, flags streamFlags, c net.Con
 	if err == nil {
 		_, err = c.Write(header.Bytes())
 	}
-	if !stop() {
+	if !stop() || ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	if err != nil {
