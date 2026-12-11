@@ -270,6 +270,9 @@ func (r *packetRelay) forward(b *packetBinding, f packetFrame) error {
 	if r.encoding != "native" && r.portal == nil {
 		if dst.IsFqdn() {
 			ips, err := r.proxy.LookupNetIP(ctx, "ip", dst.Fqdn)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err != nil || len(ips) == 0 {
 				return nil
 			}

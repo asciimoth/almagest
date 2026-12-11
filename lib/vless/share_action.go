@@ -26,35 +26,85 @@ type shareRequest struct {
 	ShareAction
 	method string
 	result chan shareResult
+	bind   bool
+	owner  *settings
 }
 type shareResult struct {
-	text  string
-	saved <-chan error
-	err   error
+	text   string
+	saved  <-chan error
+	err    error
+	owner  *settings
+	server bool
 }
 
 type shareEngine interface {
 	SendInboxesAndWait(string, []pasta.InboxMessage) bool
 }
 
+// ShareTarget binds private dialog actions to one live node instance.
+type ShareTarget struct {
+	engine shareEngine
+	node   uint64
+	owner  *settings
+	Server bool
+}
+
+// BindShareTarget resolves a dialog target in the workspace inbox.
+func BindShareTarget(engine shareEngine, node uint64) (ShareTarget, error) {
+	r := &shareRequest{ShareAction: ShareAction{Node: node}, bind: true}
+	res, err := sendShareRequest(engine, r)
+	if err != nil {
+		return ShareTarget{}, err
+	}
+	return ShareTarget{engine: engine, node: node, owner: res.owner, Server: res.server}, nil
+}
+
+// Run rejects actions if the original node has been replaced.
+func (t ShareTarget) Run(method string, action ShareAction) (string, error) {
+	action.Node = t.node
+	r := &shareRequest{ShareAction: action, method: method, owner: t.owner}
+	return runShareRequest(t.engine, r)
+}
+
 // RunShareAction returns the preview or URI only to the requesting caller.
 func RunShareAction(engine shareEngine, method string, action ShareAction) (string, error) {
-	r := &shareRequest{ShareAction: action, method: method, result: make(chan shareResult, 1)}
-	if engine == nil || !engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: action.Node, Payload: r}}) {
-		return "", errors.New("workspace unavailable")
+	r := &shareRequest{ShareAction: action, method: method}
+	return runShareRequest(engine, r)
+}
+
+func runShareRequest(engine shareEngine, r *shareRequest) (string, error) {
+	res, err := sendShareRequest(engine, r)
+	if err != nil {
+		return res.text, err
+	}
+	if res.saved != nil {
+		return "", <-res.saved
+	}
+	return res.text, nil
+}
+
+func sendShareRequest(engine shareEngine, r *shareRequest) (shareResult, error) {
+	r.result = make(chan shareResult, 1)
+	if engine == nil || !engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: r.Node, Payload: r}}) {
+		return shareResult{}, errors.New("workspace unavailable")
 	}
 	select {
 	case res := <-r.result:
-		if res.saved != nil {
-			return "", <-res.saved
-		}
-		return res.text, res.err
+		return res, res.err
 	default:
-		return "", errors.New("select a VLESS node")
+		return shareResult{}, errors.New("select a VLESS node")
 	}
 }
 
 func (r *shareRequest) run(n *settings) {
+	if r.bind {
+		r.result <- shareResult{owner: n, server: n.config.server}
+		return
+	}
+	if r.owner != nil && r.owner != n {
+		r.result <- shareResult{err: errors.New("this dialog is no longer active")}
+		return
+	}
 	var res shareResult
 	switch r.method {
 	case "vless_export":

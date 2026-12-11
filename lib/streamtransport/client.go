@@ -122,7 +122,7 @@ func (p Profile) readResponse(cc requestConn, req *http.Request, dst io.Writer) 
 	}
 	var reader io.Reader = result.Body
 	if p.Network == "grpc" {
-		if result.Header.Get("Content-Type") != "application/grpc" {
+		if grpcProtoContentType(result.Header.Get("Content-Type")) == "" {
 			return errors.New("expected a gRPC stream")
 		}
 		// A trailers-only RPC ends in the first header block. net/http

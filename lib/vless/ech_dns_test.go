@@ -455,6 +455,38 @@ func TestECHResolverCancellation(t *testing.T) {
 	})
 }
 
+type lateECHPacket struct {
+	gonnect.PacketConn
+	wrote, closed atomic.Bool
+}
+
+func (p *lateECHPacket) Write(b []byte) (int, error) {
+	p.wrote.Store(true)
+	return len(b), nil
+}
+
+func (p *lateECHPacket) Read([]byte) (int, error) { return 0, io.EOF }
+func (p *lateECHPacket) Close() error {
+	p.closed.Store(true)
+	return nil
+}
+
+func TestECHResolverClosesSocketReturnedAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	socket := new(lateECHPacket)
+	route := &echPacketRoute{packetDial: func(context.Context, string, string) (gonnect.PacketConn, error) {
+		cancel()
+		return socket, nil
+	}}
+	resolver := echResolver{address: "resolver.test:53"}
+	query := new(dns.Msg).SetQuestion("inner.test.", dns.TypeHTTPS)
+	_, err := resolver.exchangeUDP(ctx, route, query)
+	if !errors.Is(err, context.Canceled) || socket.wrote.Load() || !socket.closed.Load() {
+		t.Fatalf("late resolver socket returned %v, wrote = %t, closed = %t", err, socket.wrote.Load(), socket.closed.Load())
+	}
+}
+
 func TestECHResolverStopsPacketCarriers(t *testing.T) {
 	for _, p := range []streamtransport.Profile{
 		{Network: "quic"},

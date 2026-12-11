@@ -282,6 +282,9 @@ func (r echResolver) exchangeUDP(ctx context.Context, upstream gonnect.Network, 
 		return nil, err
 	}
 	defer conn.Close() //nolint:errcheck
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if n, err := conn.Write(wire); err != nil {

@@ -37,6 +37,9 @@ func NewHTTP3Pool(p Profile, download bool, network gonnect.Network, address str
 	if cfg == nil {
 		return nil, errors.New("HTTP/3 requires TLS")
 	}
+	if err := requireQUICVersion(cfg); err != nil {
+		return nil, err
+	}
 	cfg = cfg.Clone()
 	return NewHTTP3PoolWithTLS(p, download, network, address, func(context.Context) (*tls.Config, error) { return cfg, nil })
 }
@@ -125,6 +128,12 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 	}
 	if cfg == nil {
 		return errors.New("HTTP/3 requires TLS")
+	}
+	if network == nil || limit <= 0 {
+		return errors.New("HTTP/3 requires a graph network and a positive session limit")
+	}
+	if err := requireQUICVersion(cfg); err != nil {
+		return err
 	}
 	if err := p.Validate(); err != nil {
 		return err

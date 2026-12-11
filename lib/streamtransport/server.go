@@ -131,14 +131,17 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 		if p.Network == "http" {
 			method = p.httpMethod()
 		}
-		if r.Method != method || !p.acceptsHTTPVersion(r) || p.HTTP1 ||
-			(p.Network == "grpc" && r.Header.Get("Content-Type") != "application/grpc") {
+		if r.Method != method || !p.acceptsHTTPVersion(r) || p.HTTP1 {
 			http.NotFound(w, r)
 			return
 		}
-		switch p.Network {
-		case "grpc":
-			w.Header().Set("Content-Type", "application/grpc")
+		if p.Network == "grpc" {
+			contentType := grpcProtoContentType(r.Header.Get("Content-Type"))
+			if contentType == "" {
+				w.WriteHeader(http.StatusUnsupportedMediaType)
+				return
+			}
+			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("Trailer", "Grpc-Status")
 		}
 		ctrl := http.NewResponseController(w)

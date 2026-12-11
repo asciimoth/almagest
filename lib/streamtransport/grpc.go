@@ -5,11 +5,20 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"mime"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
+
+func grpcProtoContentType(value string) string {
+	mediaType, _, err := mime.ParseMediaType(value)
+	if err == nil && (mediaType == "application/grpc" || mediaType == "application/grpc+proto") {
+		return mediaType
+	}
+	return ""
+}
 
 // Xray's Tun RPC carries a protobuf Hunk. Its only field is bytes data = 1,
 // which has the same encoding as BytesValue.

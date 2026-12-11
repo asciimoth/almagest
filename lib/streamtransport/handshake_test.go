@@ -505,10 +505,15 @@ func TestGRPCListenerRoutes(t *testing.T) {
 				}
 			})
 			for _, route := range []struct {
-				path  string
-				multi bool
-				code  int
-			}{{tc.gun, false, http.StatusOK}, {tc.multi, true, http.StatusOK}, {tc.unknown, false, http.StatusNotFound}} {
+				path, contentType string
+				multi             bool
+				code              int
+			}{
+				{tc.gun, "application/grpc", false, http.StatusOK},
+				{tc.multi, "application/grpc+proto", true, http.StatusOK},
+				{tc.multi, "application/grpc+json", true, http.StatusUnsupportedMediaType},
+				{tc.unknown, "application/grpc", false, http.StatusNotFound},
+			} {
 				if route.path == "" {
 					continue
 				}
@@ -519,14 +524,16 @@ func TestGRPCListenerRoutes(t *testing.T) {
 				want := bytes.Clone(wire.Bytes())
 				r := httptest.NewRequest(http.MethodPost, "http://route.test"+route.path, &wire)
 				r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
-				r.Header.Set("Content-Type", "application/grpc")
+				r.Header.Set("Content-Type", route.contentType)
 				ctx := context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{})
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, r.WithContext(ctx))
 				if w.Code != route.code {
 					t.Errorf("%s: status %d, want %d", route.path, w.Code, route.code)
-				} else if w.Code == http.StatusOK && !bytes.Equal(w.Body.Bytes(), want) {
-					t.Errorf("%s: unexpected framing or payload in %d-byte response", route.path, w.Body.Len())
+				} else if w.Code == http.StatusOK {
+					if w.Header().Get("Content-Type") != route.contentType || !bytes.Equal(w.Body.Bytes(), want) {
+						t.Errorf("%s: unexpected media type, framing or payload in %d-byte response", route.path, w.Body.Len())
+					}
 				}
 			}
 		})

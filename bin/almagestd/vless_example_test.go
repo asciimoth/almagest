@@ -372,5 +372,20 @@ func TestVlessShareAdminAPI(t *testing.T) {
 		if got := action(session, exportDialog, "export", "canceled", exportValues); got.Status != formular.StatusError {
 			t.Fatal("canceled dialog still accepts actions")
 		}
+		exportDialog = open(session, "exportShare")
+		engine.RemoveNode(almagest.MainWorkspace, node)
+		engine.Undo(almagest.MainWorkspace)
+		restored, ok := engine.NodeByName(almagest.MainWorkspace, "client")
+		if !ok || restored != node {
+			t.Fatalf("Undo restored node %d, want %d", restored, node)
+		}
+		if got := action(session, exportDialog, "export", "stale", exportValues); got.Status != formular.StatusError ||
+			!strings.Contains(got.Text, "dialog is no longer active") {
+			t.Fatal("a dialog remained active after Undo restored the node")
+		}
+		if got := action(session, open(session, "exportShare"), "export", "restored", exportValues); got.Status != formular.StatusOK ||
+			got.Text != uri {
+			t.Fatal("the restored client could not export from a new dialog")
+		}
 	})
 }

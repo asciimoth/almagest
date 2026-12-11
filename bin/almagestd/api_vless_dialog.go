@@ -19,6 +19,7 @@ type vlessShareDialog struct {
 	node       uint64
 	generation uint64
 	importing  bool
+	target     vless.ShareTarget
 	preview    [2][sha256.Size]byte
 	previewed  bool
 }
@@ -53,22 +54,17 @@ func (s *apiSession) openVlessShareDialog(workspace string, node uint64, m formu
 		m.BlockID != "config" || (!importing && m.ButtonID != "exportShare") {
 		return formular.DialogCreateMessage{}, false
 	}
-	snapshot, ok := s.engine.NodeSnapshot(workspace, node)
-	if !ok || snapshot.Placeholder {
+	target, err := vless.BindShareTarget(s.engine, node)
+	if err != nil {
 		return formular.DialogCreateMessage{}, false
 	}
-	d := &vlessShareDialog{id: rand.Text(), node: node, generation: m.MenuGeneration, importing: importing}
-	switch snapshot.Class {
-	case vless.NodeTypeVlessClient:
-		if len(m.ElementPath) != 0 {
-			return formular.DialogCreateMessage{}, false
-		}
-	case vless.NodeTypeVlessServer:
+	d := &vlessShareDialog{id: rand.Text(), node: node, generation: m.MenuGeneration, importing: importing, target: target}
+	if target.Server {
 		if importing || len(m.ElementPath) != 1 || m.ElementPath[0].ArrayFieldID != "users" || m.ElementPath[0].ElementID == "" {
 			return formular.DialogCreateMessage{}, false
 		}
 		d.row = m.ElementPath[0].ElementID
-	default:
+	} else if len(m.ElementPath) != 0 {
 		return formular.DialogCreateMessage{}, false
 	}
 	s.vlessDialog = d
@@ -131,7 +127,7 @@ func (s *apiSession) runVlessDialogAction(workspace string, node uint64, m formu
 	}
 
 	input := vlessDialogInput(m.Values)
-	action := vless.ShareAction{Node: node}
+	var action vless.ShareAction
 	var method api.SecretsMethod
 	if d.importing {
 		action.URI, action.LocalEndpoint = input.text("uri"), input.text("localEndpoint")
@@ -150,7 +146,7 @@ func (s *apiSession) runVlessDialogAction(workspace string, node uint64, m formu
 			result.Text = "Unknown import action."
 			return result
 		}
-		value, err := vless.RunShareAction(s.engine, string(method), action)
+		value, err := d.target.Run(string(method), action)
 		if err != nil {
 			result.Text = err.Error()
 			return result
@@ -170,7 +166,7 @@ func (s *apiSession) runVlessDialogAction(workspace string, node uint64, m formu
 		return result
 	}
 	action.ShareOptions = d.exportOptions(input)
-	value, err := vless.RunShareAction(s.engine, string(api.MethodVLESSExport), action)
+	value, err := d.target.Run(string(api.MethodVLESSExport), action)
 	if err != nil {
 		result.Text = err.Error()
 		return result

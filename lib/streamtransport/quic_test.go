@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,52 @@ type latePacketListener struct {
 func (n latePacketListener) ListenPacket(context.Context, string, string) (gonnect.PacketConn, error) {
 	n.cancel()
 	return n.socket, nil
+}
+
+func TestQUICRejectsIncompatibleTLSBeforeOpeningSockets(t *testing.T) {
+	ctx := t.Context()
+	cfg := &tls.Config{MaxVersion: tls.VersionTLS12}
+	route := &countedPacketRoute{Network: new(gonnect.RejectNetwork)}
+	profile := Profile{Network: "xhttp", Mode: "stream-one", Host: "test.example", Path: "/", HTTP3: true}
+	const address = "127.0.0.1:0"
+	check := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "TLS 1.3") {
+			t.Fatalf("TLS 1.2 policy returned %v", err)
+		}
+	}
+	client, err := NewV2RayQUICClient(route, address, cfg)
+	if client != nil {
+		t.Cleanup(client.Close)
+	}
+	check(err)
+	pool, err := NewHTTP3Pool(profile, false, route, address, cfg)
+	if pool != nil {
+		t.Cleanup(pool.Close)
+	}
+	check(err)
+
+	resolve := func(context.Context) (*tls.Config, error) { return cfg, nil }
+	client, err = (Profile{}).NewV2RayQUICClientWithTLS(route, address, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	_, err = client.Open(ctx)
+	check(err)
+	pool, err = NewHTTP3PoolWithTLS(profile, false, route, address, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	_, err = pool.Open(ctx, nil)
+	check(err)
+	if n := route.packets.Load(); n != 0 {
+		t.Fatalf("opened %d packet sockets with an incompatible TLS policy", n)
+	}
+
+	check(ServeV2RayQUIC(ctx, route, address, cfg, 1, time.Second, nil, nil))
+	check(profile.ServeHTTP3(ctx, route, address, cfg, 1, time.Second, nil, nil))
 }
 
 func TestQUICServersCloseLatePacketListener(t *testing.T) {

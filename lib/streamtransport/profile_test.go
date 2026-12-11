@@ -466,19 +466,21 @@ func TestGRPCPartialWrite(t *testing.T) {
 
 func TestGRPCResponseStatus(t *testing.T) {
 	for _, tc := range []struct {
-		name, status, body, want string
-		trailer, wantError       bool
+		name, status, body, want, contentType string
+		trailer, wantError                    bool
 	}{
-		{"empty success", "0", "", "", false, false},
-		{"empty failure", "13", "", "", false, true},
-		{"missing status", "", "", "", false, true},
-		{"payload after final status", "0", "reply", "", false, true},
-		{"payload and success", "0", "reply", "reply", true, false},
-		{"payload and failure", "13", "reply", "reply", true, true},
+		{"empty success", "0", "", "", "application/grpc", false, false},
+		{"empty failure", "13", "", "", "application/grpc", false, true},
+		{"missing status", "", "", "", "application/grpc", false, true},
+		{"payload after final status", "0", "reply", "", "application/grpc", false, true},
+		{"payload and success", "0", "reply", "reply", "application/grpc", true, false},
+		{"payload and failure", "13", "reply", "reply", "application/grpc", true, true},
+		{"explicit protobuf content type", "0", "reply", "reply", "application/grpc+proto", true, false},
+		{"unsupported gRPC encoding", "0", "reply", "", "application/grpc+json", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/grpc")
+				w.Header().Set("Content-Type", tc.contentType)
 				if tc.trailer {
 					w.Header().Set("Trailer", "Grpc-Status")
 				} else if tc.status != "" {

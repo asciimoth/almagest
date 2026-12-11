@@ -55,6 +55,13 @@ type quicCarrier struct {
 	closeTransport func()
 }
 
+func requireQUICVersion(cfg *tls.Config) error {
+	if cfg.MinVersion > tls.VersionTLS13 || (cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS13) {
+		return errors.New("QUIC requires a TLS policy that permits TLS 1.3")
+	}
+	return nil
+}
+
 func (c *quicCarrier) close(code quic.ApplicationErrorCode) error {
 	timer := time.AfterFunc(quicCloseGrace, c.closeTransport)
 	defer timer.Stop()
@@ -64,6 +71,12 @@ func (c *quicCarrier) close(code quic.ApplicationErrorCode) error {
 }
 
 func dialQUIC(ctx context.Context, network gonnect.Network, address string, cfg *tls.Config, options *quic.Config, packet quicPacketCodec) (*quicCarrier, error) {
+	if err := requireQUICVersion(cfg); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	socket, err := network.PacketDial(ctx, "udp", address)
 	if err != nil {
 		return nil, err
@@ -119,6 +132,9 @@ func NewV2RayQUICClient(network gonnect.Network, address string, cfg *tls.Config
 func (p Profile) NewV2RayQUICClient(network gonnect.Network, address string, cfg *tls.Config) (*V2RayQUICClient, error) {
 	if network == nil || cfg == nil {
 		return nil, errors.New("V2Ray QUIC requires a graph network and TLS")
+	}
+	if err := requireQUICVersion(cfg); err != nil {
+		return nil, err
 	}
 	cfg = cfg.Clone()
 	return p.NewV2RayQUICClientWithTLS(network, address, func(context.Context) (*tls.Config, error) { return cfg, nil })
@@ -261,6 +277,9 @@ func ServeV2RayQUIC(ctx context.Context, network gonnect.Network, address string
 func (p Profile) ServeV2RayQUIC(ctx context.Context, network gonnect.Network, address string, cfg *tls.Config, limit int, timeout time.Duration, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
 	if network == nil || cfg == nil || limit <= 0 {
 		return errors.New("V2Ray QUIC requires a graph network, TLS and a positive session limit")
+	}
+	if err := requireQUICVersion(cfg); err != nil {
+		return err
 	}
 	packet, err := p.QUICPacket.codec()
 	if err != nil {

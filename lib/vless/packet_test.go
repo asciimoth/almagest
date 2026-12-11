@@ -36,6 +36,35 @@ func (p packetProxy) LookupNetIP(ctx context.Context, network, host string) ([]n
 	return p.LoopbackNetwork.LookupNetIP(ctx, network, host)
 }
 
+type latePacketResolver struct {
+	gonnect.Network
+	listens int
+}
+
+func (p *latePacketResolver) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr, error) {
+	<-ctx.Done()
+	return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+}
+
+func (p *latePacketResolver) ListenPacket(context.Context, string, string) (gonnect.PacketConn, error) {
+	p.listens++
+	return nil, gonnect.ErrUnsupported
+}
+
+func TestPacketRelayDiscardsDestinationResolvedAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		route := new(latePacketResolver)
+		relay := packetRelay{ctx: t.Context(), proxy: route, encoding: "xudp"}
+		frame := packetFrame{destination: M.ParseSocksaddr("target.test:53"), payload: []byte("query")}
+		binding := newPacketAssociation(t.Context(), &relay, frame, nil)
+		defer binding.release(false)
+		err := relay.forward(binding, frame)
+		if !errors.Is(err, context.DeadlineExceeded) || route.listens != 0 {
+			t.Fatalf("late destination returned %v after opening %d sockets", err, route.listens)
+		}
+	})
+}
+
 // The two graphs have separate socket registries. The carrier Network exposes
 // only TCP Dial. The targets can only receive packets sent on the proxy graph.
 func packetFixture(t *testing.T, encoding string) (*clientNetwork, *gonnect.LoopbackNetwork, context.CancelFunc) {
