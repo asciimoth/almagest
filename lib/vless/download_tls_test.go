@@ -132,6 +132,34 @@ type pinnedTestPolicy struct {
 
 func (p pinnedTestPolicy) VerifyPinnedPeer(state tls.ConnectionState) error { return p.verify(state) }
 
+type missingNamedPolicy struct{ storage.TlsConfigStorage }
+
+func (missingNamedPolicy) GetClientConfigForServer(name, _, _ string) (tls.Config, error) {
+	if name == nodekit.DefaultTLSConfigName {
+		return tls.Config{}, nil
+	}
+	return tls.Config{}, storage.ErrTlsConfigNotFound
+}
+
+func TestVLESSRejectsMissingNamedTLSPolicy(t *testing.T) {
+	base := &nodekit.Base{Runtime: downloadTLSRuntime{store: missingNamedPolicy{}}}
+	c := defaults(false)
+	if cfg, _, err := c.tlsSettings(base); err != nil || cfg == nil {
+		t.Fatalf("default policy unavailable: %v", err)
+	}
+	c.tlsConfig = "required-policy"
+	if cfg, _, err := c.tlsSettings(base); err == nil || cfg != nil {
+		t.Fatalf("missing upload policy returned TLS config: %v", err)
+	}
+	c.tlsConfig = ""
+	c.stream.Network, c.stream.Mode = "xhttp", "stream-up"
+	c.downloadSecurity, c.downloadTLSConfig = "tls", "required-policy"
+	c.downloadAddress = "download.test:443"
+	if cfg, _, err := c.downloadTLSSettings(base); err == nil || cfg != nil {
+		t.Fatalf("missing download policy returned TLS config: %v", err)
+	}
+}
+
 func TestDownloadTLSVerification(t *testing.T) {
 	site := httptest.NewUnstartedServer(nil)
 	site.EnableHTTP2 = true
@@ -393,14 +421,14 @@ func TestIndependentDownloadPolicyEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := settings{config: c}
-	var warned bool
+	var markedUnavailable bool
 	for _, item := range n.block().Items {
 		if item.ID == "downloadTLSConfig" {
-			warned = item.Status == formular.StatusWarn && item.Value == "private"
+			markedUnavailable = item.Status == formular.StatusError && item.Value == "private"
 		}
 	}
-	if !warned {
-		t.Fatal("missing download policy selection was lost or lacked a warning")
+	if !markedUnavailable {
+		t.Fatal("missing download policy selection was lost or did not show an error")
 	}
 	if !n.changed(storage.TlsConfigChanged{NamePrev: "private", NameNew: "renamed"}) || n.config.downloadTLSConfig != "renamed" {
 		t.Fatal("active download policy did not follow its rename")

@@ -419,7 +419,7 @@ func (p *realityProfile) clientHello(ctx context.Context, raw net.Conn, version 
 		InsecureSkipVerify:     true, // REALITY verifies the server with the X25519 key.
 		VerifyConnection: func(state utls.ConnectionState) error {
 			hello := conn.HandshakeState
-			if len(state.PeerCertificates) != 0 && hello.ServerHello != nil &&
+			if state.Version == utls.VersionTLS13 && len(state.PeerCertificates) != 0 && hello.ServerHello != nil &&
 				p.verifyCertificate(state.PeerCertificates[0], authKey, hello.Hello.Raw, hello.ServerHello.Raw) {
 				return nil
 			}

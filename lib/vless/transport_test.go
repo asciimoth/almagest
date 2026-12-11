@@ -192,6 +192,24 @@ func TestServerChecksBeforeDial(t *testing.T) {
 	}
 }
 
+func TestVisionDirectReadRequiresTCP(t *testing.T) {
+	header := []byte{visionPaddingDirect, 0, 0, 0, 0}
+	for _, allow := range []bool{false, true} {
+		p := &visionPeerConn{
+			Conn:            prefixConn{reader: bytes.NewReader(header)},
+			allowDirectRead: allow,
+		}
+		var got [5]byte
+		n, err := io.ReadFull(p, got[:])
+		if allow && (err != nil || !bytes.Equal(got[:], header)) {
+			t.Fatalf("TCP direct transfer header: %x, %v", got, err)
+		}
+		if !allow && (err == nil || n != 0) {
+			t.Fatalf("non-TCP direct transfer header returned %d, %v", n, err)
+		}
+	}
+}
+
 func TestVisionTLSVersionOnSharedListener(t *testing.T) {
 	serverTLS, clientTLS := testTLSConfigs(t)
 	plain, vision := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())

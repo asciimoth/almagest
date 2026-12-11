@@ -82,7 +82,7 @@ func (c config) applyShareTLSIdentity(base *nodekit.Base, cfg *tls.Config) error
 			verification.policies = append(verification.policies, cfg.Clone())
 			continue
 		}
-		policy, err := nodekit.ResolveTLSClientConfigForServer(base, c.tlsConfig, name)
+		policy, err := c.resolveClientTLSPolicy(base, name)
 		if err != nil {
 			return err
 		}

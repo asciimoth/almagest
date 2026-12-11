@@ -562,7 +562,7 @@ func TestServerRejectsPacketCommand(t *testing.T) {
 			c := wire.NewConn(secure, id, command, dst, tt.requestFlow)
 			var upload net.Conn = c
 			if tt.requestFlow == visionFlow {
-				vision, err := newVisionStream(c, secure, id)
+				vision, err := newVisionStream(c, secure, id, false)
 				if err != nil {
 					t.Fatal(err)
 				}

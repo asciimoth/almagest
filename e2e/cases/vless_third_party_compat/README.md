@@ -159,12 +159,12 @@ download.
 The `encrypted-ws-vision-wrong-key` and `encrypted-ws-vision-wrong-flow`
 fixtures check rejection in both directions.
 `TestEncryptedVisionRejectsBeforeDial` checks that neither failure opens a
-destination connection. `TestEncryptedVisionDirectTransfer` checks the
-direct-mode switch in both directions during a TLS echo over gRPC, XHTTP
-stream-up, and XHTTP packet-up. `TestStreamProfileReplacement` rotates the key
-on an active XHTTP Vision connection and checks ticket recovery. The isolated
-Xray compatibility case and the race-enabled VLESS package tests passed on
-2026-11-24.
+destination connection. `TestEncryptedVisionKeepsCarrierProtection` checks that
+both Almagest endpoints keep the carrier encrypted after Vision padding ends
+during a TLS echo over gRPC, XHTTP stream-up, and XHTTP packet-up.
+`TestStreamProfileReplacement` rotates the key on an active XHTTP Vision
+connection and checks ticket recovery. The isolated Xray compatibility case and
+the race-enabled VLESS package tests passed on 2026-11-24.
 
 ## XHTTP automatic mode
 

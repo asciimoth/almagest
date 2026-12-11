@@ -131,7 +131,7 @@ func TestVisionRejectsHiddenTLS(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close() //nolint:errcheck
 	defer b.Close() //nolint:errcheck
-	if _, err := newVisionStream(a, struct{ net.Conn }{tls.Client(a, &tls.Config{})}, uuid.Nil); err == nil {
+	if _, err := newVisionStream(a, struct{ net.Conn }{tls.Client(a, &tls.Config{})}, uuid.Nil, true); err == nil {
 		t.Fatal("accepted hidden TLS connection")
 	}
 }

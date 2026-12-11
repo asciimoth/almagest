@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"golang.org/x/net/http/httpguts"
@@ -98,7 +99,45 @@ func decodeXHTTPJSON(value string, dst any) error {
 	if err := dec.Decode(dst); err != nil || dec.Decode(new(any)) != io.EOF {
 		return errors.New("unsupported XHTTP settings")
 	}
-	return nil
+	return checkXHTTPJSONFields(json.NewDecoder(strings.NewReader(value)))
+}
+
+// encoding/json accepts case-insensitive field names and silently replaces
+// earlier values. Reject ambiguous objects before applying any route settings.
+func checkXHTTPJSONFields(dec *json.Decoder) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := make(map[string]bool)
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			field := key.(string)
+			name := strings.ToLower(field)
+			if seen[name] || strings.ContainsFunc(field, func(r rune) bool { return r > unicode.MaxASCII }) {
+				return errors.New("invalid or repeated XHTTP field")
+			}
+			seen[name] = true
+			if err := checkXHTTPJSONFields(dec); err != nil {
+				return err
+			}
+		}
+	case json.Delim('['):
+		for dec.More() {
+			if err := checkXHTTPJSONFields(dec); err != nil {
+				return err
+			}
+		}
+	default:
+		return nil
+	}
+	_, err = dec.Token()
+	return err
 }
 
 func parseXHTTPLayout(value string) (streamtransport.XHTTPLayout, error) {
@@ -185,6 +224,9 @@ func (c *config) parseXHTTPQuery(q url.Values) error {
 	}
 	if (d.Network != "xhttp" && d.Network != "splithttp") || d.Port < 1 || d.Port > 65535 || d.Address == "" {
 		return errors.New("extra: specify an XHTTP download endpoint")
+	}
+	if d.Security == "" && c.tlsEnabled {
+		return errors.New("extra: specify download security for a protected XHTTP link")
 	}
 	httpSettings := d.HTTP
 	if d.SplitHTTP != nil {

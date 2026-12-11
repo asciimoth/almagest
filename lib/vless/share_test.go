@@ -510,7 +510,7 @@ func TestShareHTTPAuthorityWithSNI(t *testing.T) {
 func TestShareSplitDownloadDefaults(t *testing.T) {
 	for _, tc := range []struct{ download, address, host, alpn string }{
 		{`{"network":"xhttp","address":"2001:db8::1","port":8443,"security":"tls"}`, "[2001:db8::1]:8443", "[2001:db8::1]", "h2"},
-		{`{"network":"xhttp","address":"fe80::1%eth0","port":8443}`, "[fe80::1%eth0]:8443", "[fe80::1]", "http/1.1"},
+		{`{"network":"xhttp","address":"fe80::1%eth0","port":8443,"security":"none"}`, "[fe80::1%eth0]:8443", "[fe80::1]", "http/1.1"},
 	} {
 		extra := url.QueryEscape(`{"downloadSettings":` + tc.download + `}`)
 		p, err := parseShare(shareBase + "type=xhttp&mode=stream-up&security=tls&extra=" + extra)
@@ -537,6 +537,20 @@ func TestShareSplitDownloadDefaults(t *testing.T) {
 			if err != nil || !next.sameRuntime(p.config) || next.downloadProfile().effectiveALPN() != "h2" {
 				t.Fatalf("export changed the cleartext HTTP/2 download: %v", err)
 			}
+		}
+	}
+}
+
+func TestShareSplitDownloadRequiresUnambiguousSecurity(t *testing.T) {
+	for _, fields := range []string{
+		``,
+		`,"security":""`,
+		`,"security":"tls","Security":"none"`,
+		`,"security":"tls","tlsSettings":{"serverName":"first.test","serverName":"second.test"}`,
+	} {
+		extra := url.QueryEscape(`{"downloadSettings":{"network":"xhttp","address":"down.test","port":443` + fields + `}}`)
+		if _, err := parseShare(shareBase + "type=xhttp&mode=stream-up&security=tls&extra=" + extra); err == nil {
+			t.Errorf("accepted ambiguous download protection: %s", fields)
 		}
 	}
 }

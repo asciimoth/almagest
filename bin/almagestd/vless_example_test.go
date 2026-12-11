@@ -160,11 +160,15 @@ func exerciseVlessTLSChanges(t *testing.T, e *e2etest.NodeE2E, manager *bboltKVM
 		t.Fatal(err)
 	}
 	session.sendTLSMutationInbox(result)
-	menuPolicy("renamed", formular.StatusWarn)
+	menuPolicy("renamed", formular.StatusError)
+	e.WaitNodeLabel(client, "invalid TLS config")
+	ops.SendClientRequest(http)
+	ops.WaitClientAnyFailure(http)
 	// The panel includes the displayed policy when the user edits ALPN.
 	selected, _ := e.MenuItem(client, "config", "tlsConfig")
 	applyVlessExampleConfig(e, client, map[string]any{"tlsConfig": selected.Value, "alpn": "vless-test\nhttp/1.1"})
-	ops.AssertClientRequestReturns(http, "VLESS example response", 5*time.Second)
+	menuPolicy("renamed", formular.StatusError)
+	e.WaitNodeLabel(client, "invalid TLS config")
 	result, err = manager.setTLSPolicy("renamed", policy)
 	if err != nil {
 		t.Fatal(err)

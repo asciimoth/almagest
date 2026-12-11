@@ -269,14 +269,15 @@ header and select **Enable UDP**. The tested Xray profiles use empty flow,
 native UDP and XUDP from the authenticated request.
 
 For TCP destinations, leave the flow empty or select `xtls-rprx-vision` on both
-endpoints. Vision keeps the HTTP stream open when it switches to direct
-transfer. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`. Both
-endpoints must use the same mode (`native`, `xorpub`, or `random`). Each key can
-be an X25519 private key or an ML-KEM-768 seed in unpadded base64url. Store the
-key or dot-separated sequence in one secret. Grant the node access and select it
-in **VLESS decryption key secret**. Give the client the corresponding public
-keys in the same order. A key change closes existing connections and clears
-server tickets.
+endpoints. Almagest ends Vision padding inside the protected carrier and keeps
+encrypting its writes. A compatible Vision peer can use direct transfer in its
+own direction. Set **VLESS decryption** to `mlkem768x25519plus.MODE.LIFETIME`.
+Both endpoints must use the same mode (`native`, `xorpub`, or `random`). Each
+key can be an X25519 private key or an ML-KEM-768 seed in unpadded base64url.
+Store the key or dot-separated sequence in one secret. Grant the node access and
+select it in **VLESS decryption key secret**. Give the client the corresponding
+public keys in the same order. A key change closes existing connections and
+clears server tickets.
 
 Use `0s` to disable tickets. Set a lifetime range in seconds, for example
 `30-60s`, to allow session resumption. The maximum is 65535 seconds. A single

@@ -280,9 +280,11 @@ independent settings, set **Download security** to `tls`, `reality`, or `none`.
 For TLS, select the certificate name and local TLS policy. You can also specify
 certificate SHA-256 fingerprints or verification names as comma-separated lists.
 For REALITY, set the server name, public key, short ID, and fingerprint. Share
-links store the remote settings in `extra.downloadSettings`. The local TLS
+links store the remote settings in `extra.downloadSettings`. A separate download
+in a TLS or REALITY share link must state its security mode. The local TLS
 policy must trust the certificate chain even when a share link includes a pin.
-Local TLS policy names belong to the workspace.
+Local TLS policy names belong to the workspace. A missing named policy prevents
+the client from opening the tunnel.
 
 The XHTTP connection pool belongs to the current graph route and security
 configuration. Set `maxConcurrency` for concurrent sessions per connection or
@@ -309,13 +311,14 @@ enable UDP on both endpoints. The tested Xray profiles use empty flow and
 destination or `xudp` for addressed datagrams.
 
 For TCP destinations, leave the flow empty or select `xtls-rprx-vision` on both
-endpoints. Vision keeps the HTTP stream open when it switches to direct
-transfer. Set **VLESS encryption** to `mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`.
-Match the server's mode (`native`, `xorpub`, or `random`). Each key can be an
-X25519 public key or an ML-KEM-768 encapsulation key in unpadded base64url. Use
-dots between keys and keep the same order as the server. For example, an X25519
-key followed by an ML-KEM-768 key uses
-`mlkem768x25519plus.native.0rtt.X25519_KEY.ML_KEM_768_KEY`. The encryption
+endpoints. Almagest ends Vision padding inside the protected carrier and keeps
+encrypting its writes. A compatible Vision peer can use direct transfer in its
+own direction. Set **VLESS encryption** to
+`mlkem768x25519plus.MODE.RTT.PUBLIC_KEY`. Match the server's mode (`native`,
+`xorpub`, or `random`). Each key can be an X25519 public key or an ML-KEM-768
+encapsulation key in unpadded base64url. Use dots between keys and keep the same
+order as the server. For example, an X25519 key followed by an ML-KEM-768 key
+uses `mlkem768x25519plus.native.0rtt.X25519_KEY.ML_KEM_768_KEY`. The encryption
 handshake runs inside the selected transport before UUID authentication.
 
 Use `1rtt` for a full handshake on every connection. Use `0rtt` to resume after

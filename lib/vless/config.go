@@ -918,6 +918,14 @@ func (c config) tlsSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	return cfg, name, err
 }
 
+func (c config) resolveClientTLSPolicy(base *nodekit.Base, peer string) (nodekit.TLSConfigResult, error) {
+	result, err := nodekit.ResolveTLSClientConfigForServer(base, c.tlsConfig, peer)
+	if err == nil && result.MissingSelected {
+		return nodekit.TLSConfigResult{EffectiveName: c.tlsConfig}, fmt.Errorf("selected TLS policy %q is unavailable", c.tlsConfig)
+	}
+	return result, err
+}
+
 func (c config) resolveTLSSettings(base *nodekit.Base) (*tls.Config, string, error) {
 	if !c.tlsEnabled || c.security == "reality" {
 		return nil, "", nil
@@ -945,7 +953,7 @@ func (c config) resolveTLSSettings(base *nodekit.Base) (*tls.Config, string, err
 	if c.echConfigList != "" {
 		peer = strings.TrimSuffix(peer, ".")
 	}
-	result, err := nodekit.ResolveTLSClientConfigForServer(base, c.tlsConfig, peer)
+	result, err := c.resolveClientTLSPolicy(base, peer)
 	if err != nil {
 		return nil, result.EffectiveName, err
 	}

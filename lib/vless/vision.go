@@ -17,40 +17,43 @@ import (
 	"github.com/xtls/reality"
 )
 
-// The backend's TLS detector is mutable in both directions. Give the reader
-// and writer separate state so blocking uploads cannot stall downloads.
+const (
+	visionPaddingContinue = 0
+	visionPaddingEnd      = 1
+	visionPaddingDirect   = 2
+	visionInitialFrames   = 8
+)
+
 type visionStream struct {
 	net.Conn
-	reader, writer       *vision.Conn
-	secure, directCloser net.Conn
-	randomWriter         *visionXORWriter
-	writeMu              sync.Mutex
-	writeClosed          bool
+	reader        *vision.Conn
+	secure, abort net.Conn
+	writeMu       sync.Mutex
+	writeUUID     []byte
+	paddingFrames int
+	longPadding   bool
+	writeClosed   bool
 }
 
-func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, error) {
+func newVisionStream(protocol, secure net.Conn, id uuid.UUID, allowDirectRead bool) (*visionStream, error) {
 	// An ordinary TLS listener can also serve users with an empty flow,
 	// so enforce the Vision version requirement on the negotiated stream.
 	if conn, ok := secure.(*tls.Conn); ok && conn.ConnectionState().Version != tls.VersionTLS13 {
 		return nil, errors.New("raw TLS requires TLS 1.3 for Vision")
 	}
-	v := &visionStream{Conn: protocol, secure: secure}
+	v := &visionStream{Conn: protocol, secure: secure, writeUUID: id[:], paddingFrames: visionInitialFrames}
 	descriptor := secure
 	switch carrier := secure.(type) {
 	case *encryptedStream:
-		// Direct mode removes the encryption records. CommonConn retains
+		// A peer's direct transfer removes the encryption records. CommonConn retains
 		// any buffered input and selects the stream below those records,
 		// including HTTP framing, outer TLS and optional XOR processing.
 		descriptor = carrier.CommonConn
 		// Local close and half-close still belong to the encryption layer.
 		// It owns the resumption ticket until the first peer response.
-		v.directCloser = carrier
-		if xor, ok := carrier.Conn.(*encryption.XorConn); ok {
-			v.randomWriter = &visionXORWriter{Conn: xor.Conn, xor: xor}
-			xor.Conn = v.randomWriter
-		}
+		v.abort = carrier
 	case interface{ NetConn() net.Conn }:
-		v.directCloser = carrier.NetConn()
+		v.abort = carrier.NetConn()
 	default:
 		return nil, errors.New("use TLS or VLESS Encryption for Vision")
 	}
@@ -62,11 +65,7 @@ func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, er
 		}
 	}
 	var err error
-	v.reader, err = vision.NewConn(&visionPeerConn{Conn: protocol, prefix: id[:]}, descriptor, id)
-	if err != nil {
-		return nil, err
-	}
-	v.writer, err = vision.NewConn(protocol, descriptor, id)
+	v.reader, err = vision.NewConn(&visionPeerConn{Conn: protocol, prefix: id[:], allowDirectRead: allowDirectRead}, descriptor, id)
 	if err != nil {
 		return nil, err
 	}
@@ -93,13 +92,14 @@ func signedVisionCarrier(conn *reality.Conn) (net.Conn, error) {
 // before the decoder sees it so a peer credential cannot enter a log or error.
 type visionPeerConn struct {
 	net.Conn
-	prefix    []byte
-	header    [5]byte
-	pending   []byte
-	bodyLeft  int
-	started   bool
-	lastFrame bool
-	err       error
+	prefix          []byte
+	header          [5]byte
+	pending         []byte
+	bodyLeft        int
+	started         bool
+	lastFrame       bool
+	allowDirectRead bool
+	err             error
 }
 
 func (c *visionPeerConn) Read(p []byte) (int, error) {
@@ -122,9 +122,13 @@ func (c *visionPeerConn) Read(p []byte) (int, error) {
 		if _, c.err = io.ReadFull(c.Conn, c.header[:]); c.err != nil {
 			return 0, c.err
 		}
+		if c.header[0] == visionPaddingDirect && !c.allowDirectRead {
+			c.err = errors.New("direct Vision transfer requires a TCP stream")
+			return 0, c.err
+		}
 		content := int(binary.BigEndian.Uint16(c.header[1:3]))
 		padding := int(binary.BigEndian.Uint16(c.header[3:5]))
-		c.lastFrame = c.header[0] != 0 // Only Continue has another frame header.
+		c.lastFrame = c.header[0] != visionPaddingContinue
 		if c.started && content == 0 && !c.lastFrame {
 			// The backend recurses for each empty Continue frame. Consume
 			// these here without reading ahead across a direct-mode switch.
@@ -152,14 +156,7 @@ func (c *visionStream) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	n, err := c.reader.Read(p)
-	// A ServerHello in the other direction can enable direct writes. If an
-	// upload is already blocked, it can continue using padded records.
-	if n > 0 && c.writeMu.TryLock() {
-		c.writer.FilterTLS(p[:n])
-		c.writeMu.Unlock()
-	}
-	return n, err
+	return c.reader.Read(p)
 }
 
 func (c *visionStream) Write(p []byte) (int, error) {
@@ -171,19 +168,33 @@ func (c *visionStream) Write(p []byte) (int, error) {
 	if c.writeClosed {
 		return 0, net.ErrClosed
 	}
+	// Vision payload is opaque. A TLS-looking prefix cannot prove that the
+	// rest of the stream is encrypted, so end padding on the protected carrier.
 	written := 0
-	for written < len(p) && c.writer.WriterPossiblyReplaceable() {
-		// Keep each padded frame below the backend's 8 KiB split threshold.
-		// It extends the supplied buffer for padding without clearing it.
+	for written < len(p) && c.paddingFrames > 0 {
 		n := min(8192-vision.PaddingHeaderLen-1, len(p)-written)
-		front := c.writer.FrontHeadroom()
-		frame := buf.NewSize(front + n + c.writer.RearHeadroom())
-		frame.Resize(front, 0)
-		copy(frame.Extend(n), p[written:written+n])
+		chunk := p[written : written+n]
+		if len(chunk) >= 2 && chunk[0] == 0x16 && chunk[1] == 0x03 {
+			c.longPadding = true
+		}
+		frame := buf.NewSize(vision.PaddingHeaderLen + max(n, 1400))
+		frame.Resize(vision.PaddingHeaderLen, 0)
+		copy(frame.Extend(n), chunk)
 		clear(frame.FreeBytes())
-		if err := c.writer.WriteBuffer(frame); err != nil {
-			// The encoder has already advanced past this frame.
+		c.paddingFrames--
+		command := byte(visionPaddingContinue)
+		if c.paddingFrames == 0 {
+			command = visionPaddingEnd
+		}
+		vision.ApplyPadding(frame, command, &c.writeUUID, c.longPadding)
+		size := frame.Len()
+		count, err := c.Conn.Write(frame.Bytes())
+		frame.Release()
+		if err != nil || count != size {
 			_ = c.Close()
+			if err == nil {
+				err = io.ErrShortWrite
+			}
 			return written, err
 		}
 		written += n
@@ -191,64 +202,18 @@ func (c *visionStream) Write(p []byte) (int, error) {
 	if written == len(p) {
 		return written, nil
 	}
-	remaining := p[written:]
-	if c.randomWriter != nil && c.writer.WriterReplaceable() {
-		n, err := c.randomWriter.writeDirect(remaining)
-		return written + n, err
-	}
-	n, err := c.writer.Write(remaining)
+	n, err := c.Conn.Write(p[written:])
 	return written + n, err
-}
-
-// XorConn changes the caller's buffer and drops the byte count on a write
-// error. Capture the count below XOR, where it still refers to the direct
-// payload. Vision serializes all writes on this carrier.
-type visionXORWriter struct {
-	net.Conn
-	xor *encryption.XorConn
-	n   int
-}
-
-func (w *visionXORWriter) Write(p []byte) (int, error) {
-	n, err := w.Conn.Write(p)
-	w.n = n
-	if n != len(p) && err == nil {
-		err = io.ErrShortWrite
-	}
-	return n, err
-}
-
-func (w *visionXORWriter) CloseWrite() error { return closeWrite(w.Conn) }
-
-func (w *visionXORWriter) writeDirect(p []byte) (int, error) {
-	scratch := make([]byte, min(len(p), 32*1024))
-	written := 0
-	for written < len(p) {
-		size := copy(scratch, p[written:])
-		_, err := w.xor.Write(scratch[:size])
-		written += w.n
-		if err != nil {
-			// The XOR stream advanced through the whole buffer. A retry
-			// would corrupt the next TLS record.
-			_ = w.Close()
-			return written, err
-		}
-	}
-	return written, nil
 }
 
 func (c *visionStream) CloseWrite() error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	carrier := c.secure
-	if c.writer.WriterReplaceable() {
-		carrier = c.directCloser
-	}
-	if err := closeWrite(carrier); err != nil {
+	if err := closeWrite(c.secure); err != nil {
 		return err
 	}
 	c.writeClosed = true
 	return nil
 }
 
-func (c *visionStream) Close() error { return c.directCloser.Close() }
+func (c *visionStream) Close() error { return c.abort.Close() }

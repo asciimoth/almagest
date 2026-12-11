@@ -2,6 +2,7 @@ package vless
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -268,11 +269,13 @@ func (n *settings) securityFields() (basic, advanced []formular.Item) {
 
 func (n *settings) policySelector(name string) formular.Item {
 	policy := nodekit.TLSConfigSelectorItem(&n.Base, name, "")
-	// Apply submits every field. Preserve a missing selection while the
-	// runtime uses the default policy.
+	// Apply submits every field. Keep the missing selection visible until
+	// the operator restores that policy or deliberately selects another.
 	if policy.Status == formular.StatusWarn {
 		policy.Value = name
 		policy.AllowedValues = append(policy.AllowedValues, name)
+		policy.Status = formular.StatusError
+		policy.StatusText = fmt.Sprintf("Selected TLS policy %q is unavailable", name)
 	}
 	return policy
 }

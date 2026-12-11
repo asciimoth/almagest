@@ -223,7 +223,7 @@ func TestClosingResumedStreamKeepsTicket(t *testing.T) {
 			var conn net.Conn = stream
 			if flow == "vision" {
 				var err error
-				conn, err = newVisionStream(stream, stream, uuid.Must(uuid.NewV4()))
+				conn, err = newVisionStream(stream, stream, uuid.Must(uuid.NewV4()), true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -599,8 +599,7 @@ func TestEncryptedVisionRejectsBeforeDial(t *testing.T) {
 	}
 }
 
-func TestEncryptedVisionDirectTransfer(t *testing.T) {
-	// Exercise the random-mode XOR stream after Vision removes the AEAD layer.
+func TestEncryptedVisionKeepsCarrierProtection(t *testing.T) {
 	private, public, _, err := encryption.GenX25519("")
 	if err != nil {
 		t.Fatal(err)
@@ -655,7 +654,7 @@ func TestEncryptedVisionDirectTransfer(t *testing.T) {
 				if err := req.Write(inner); err != nil {
 					t.Fatal(err)
 				}
-				// End the direct upload while the echo response is still unread.
+				// End the upload while the echo response is still unread.
 				if err := conn.(*tcpStream).CloseWrite(); profile.Mode == "packet-up" {
 					// Numbered POSTs have no end-of-upload marker.
 					if !errors.Is(err, errors.ErrUnsupported) {
@@ -675,51 +674,11 @@ func TestEncryptedVisionDirectTransfer(t *testing.T) {
 				if err != nil || !bytes.Equal(got, data) {
 					t.Fatal("incomplete inner TLS echo", err)
 				}
-				if !v.reader.ReaderReplaceable() || !v.writer.WriterReplaceable() {
-					t.Fatal("Vision did not switch both directions to direct transfer")
+				if v.reader.ReaderReplaceable() || v.paddingFrames != 0 {
+					t.Fatal("Vision did not finish padding on the encrypted carrier")
 				}
 				_ = conn.Close()
 			}
 		})
-	}
-}
-
-func TestVisionInterruptedDirectXORWrite(t *testing.T) {
-	raw, peer := net.Pipe()
-	t.Cleanup(func() { _ = raw.Close(); _ = peer.Close() })
-	key := make([]byte, 32)
-	xor := encryption.NewXorConn(raw, encryption.NewCTR(key, key[:16]), nil, 0, 0)
-	stream := &encryptedStream{CommonConn: &encryption.CommonConn{Conn: xor}}
-	v, err := newVisionStream(stream, stream, uuid.Must(uuid.NewV4()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	record := []byte{23, 3, 3, 0, 32}
-	data := bytes.Repeat(append(record, make([]byte, 32)...), 1024)
-	want := bytes.Clone(data)
-	// Time out partway through a multi-record write.
-	const accepted = 32*1024 + 3
-	done := make(chan error, 1)
-	go func() {
-		_, err := io.CopyN(io.Discard, peer, accepted)
-		if err == nil {
-			err = raw.SetWriteDeadline(time.Now())
-		}
-		done <- err
-	}()
-	_ = raw.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	n, err := v.randomWriter.writeDirect(data)
-	if n != accepted || !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("direct write returned %d, %v after peer accepted %d bytes", n, err, accepted)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(data, want) {
-		t.Fatal("direct write changed the caller's buffer")
-	}
-	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
-		t.Fatalf("carrier remained open after the XOR stream advanced: %v", err)
 	}
 }

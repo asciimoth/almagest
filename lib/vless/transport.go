@@ -90,7 +90,7 @@ func (n *clientNetwork) Dial(ctx context.Context, network, address string) (net.
 
 func (n *clientNetwork) openVision(stream net.Conn, response *responseConn, command byte, dst M.Socksaddr) (*visionStream, error) {
 	protocol := wire.NewConn(response, n.credential, command, dst, visionFlow)
-	v, err := newVisionStream(protocol, stream, n.credential)
+	v, err := newVisionStream(protocol, stream, n.credential, command == vmess.CommandTCP)
 	if err != nil {
 		return nil, err
 	}
@@ -573,7 +573,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 		}
 		var payload net.Conn = &muxResponse{Conn: conn}
 		if flow == visionFlow {
-			payload, err = newVisionStream(payload, carrier, req.UUID)
+			payload, err = newVisionStream(payload, carrier, req.UUID, false)
 			if err != nil {
 				return
 			}
@@ -639,7 +639,7 @@ func (s inbound) serve(ctx context.Context, raw net.Conn, timeout time.Duration)
 	}
 	payload := conn
 	if flow == visionFlow {
-		payload, err = newVisionStream(conn, carrier, req.UUID)
+		payload, err = newVisionStream(conn, carrier, req.UUID, req.Command == vmess.CommandTCP)
 		if err != nil {
 			return
 		}

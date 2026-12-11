@@ -116,7 +116,7 @@ func (n *clientNetwork) openReverse(ctx context.Context) (net.Conn, error) {
 			return nil, err
 		}
 		if n.flow == visionFlow {
-			v, err := newVisionStream(response, stream, n.credential)
+			v, err := newVisionStream(response, stream, n.credential, false)
 			if err != nil {
 				return nil, err
 			}
