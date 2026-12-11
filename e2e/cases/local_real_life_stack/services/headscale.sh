@@ -314,7 +314,11 @@ retry 30 node_label_is "Tailnet Firewall Peer" "filtering 4 rules" || {
 	peer_cli graph menu --name "Tailnet Firewall Peer" >&2 || true
 	exit 1
 }
-retry 30 grep -F "listening on 0.0.0.0:18080" "$runtime/peer.log" >/dev/null
+# Wait for the listener on the tailnet address assigned by Headscale.
+if ! retry 30 grep -F "listening on 100.64.0.1:18080" "$runtime/peer.log" >/dev/null; then
+	echo "timed out waiting for the tailnet HTTP listener on 100.64.0.1:18080" >&2
+	exit 1
+fi
 
 # shellcheck disable=SC2329 # Invoked by retry through its command arguments.
 standalone_dns_ready() {

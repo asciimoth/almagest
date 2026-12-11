@@ -213,15 +213,19 @@ mkdir -p "$interrupt_state"
 (
 	cd "$repo_root"
 	E2E_INTERRUPT_TEST_STATE="$interrupt_state" E2E_JOBS=1 E2E_RANDOM_SEED=1 \
-		./e2e/run.sh admin_api_transports
+		exec ./e2e/run.sh admin_api_transports
 ) >"$interrupt_state/output" 2>&1 &
 harness_pid=$!
-for _ in {1..500}; do
-	[[ -e "$interrupt_state/started" ]] && break
-	sleep 0.01
+startup_deadline=$((SECONDS + 60))
+while [[ ! -e "$interrupt_state/started" ]] && ((SECONDS < startup_deadline)); do
+	kill -0 "$harness_pid" 2>/dev/null || break
+	sleep 0.05
 done
 if [[ ! -e "$interrupt_state/started" ]]; then
+	kill -TERM "$harness_pid" 2>/dev/null || true
+	wait "$harness_pid" || true
 	echo "interrupted harness did not start its container" >&2
+	cat "$interrupt_state/output" >&2
 	exit 1
 fi
 kill -TERM "$harness_pid"
