@@ -15,6 +15,9 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 )
 
+// XrayMaxMetadataSize is the Mux.Cool metadata limit, excluding its length prefix.
+const XrayMaxMetadataSize = 512
+
 type xraySession struct {
 	conn              net.Conn
 	reverse, draining bool
@@ -292,7 +295,7 @@ func (s *xraySession) accept() (net.Conn, M.Socksaddr, error) {
 func (s *xraySession) receive() {
 	defer s.Close() //nolint:errcheck
 	r := bufio.NewReader(s.conn)
-	var meta [512]byte
+	var meta [XrayMaxMetadataSize]byte
 	var controlID uint16
 	var control bool
 	for {
@@ -385,6 +388,9 @@ func (s *xraySession) receive() {
 				return
 			}
 		case vmess.StatusKeep:
+			if data == nil {
+				continue
+			}
 			if st == nil {
 				_ = s.send(context.Background(), id, vmess.StatusEnd, vmess.OptionError, 0, M.Socksaddr{}, nil)
 				continue
@@ -411,10 +417,10 @@ func (s *xraySession) receive() {
 		}
 		if data != nil && st.packets() {
 			dst := st.dst
-			if status == vmess.StatusKeep && size > 4 {
+			if status == vmess.StatusKeep && size > 4 && meta[4] == vmess.NetworkUDP {
 				var err error
 				dst, err = vmess.AddressSerializer.ReadAddrPort(bytes.NewReader(meta[5:size]))
-				if meta[4] != vmess.NetworkUDP || err != nil || !validXrayPacketAddress(dst) {
+				if err != nil || !validXrayPacketAddress(dst) {
 					st.abort()
 					_ = st.pump.Close()
 					continue

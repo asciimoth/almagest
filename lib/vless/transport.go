@@ -212,6 +212,12 @@ func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReal
 	if n.stream.Network != "xhttp" {
 		return nil
 	}
+	uploadHTTPS := n.tls != nil || n.reality != nil
+	downloadHTTPS := uploadHTTPS
+	if n.downloadAddress != "" {
+		downloadHTTPS = downloadTLS != nil || downloadReality != nil
+	}
+	profile := n.stream.WithXHTTPSecurity(uploadHTTPS, downloadHTTPS)
 	var err error
 	makePool := func(down bool, address string, cfg *tls.Config, r *realityProfile) (*streamtransport.Pool, error) {
 		h3 := n.stream.HTTP3
@@ -224,13 +230,13 @@ func (n *clientNetwork) initTransportPools(downloadTLS *tls.Config, downloadReal
 		}
 		if h3 {
 			if ech == nil {
-				return streamtransport.NewHTTP3Pool(n.stream, down, n.upstream, address, cfg)
+				return streamtransport.NewHTTP3Pool(profile, down, n.upstream, address, cfg)
 			}
-			return streamtransport.NewHTTP3PoolWithTLS(n.stream, down, n.upstream, address, func(ctx context.Context) (*tls.Config, error) {
+			return streamtransport.NewHTTP3PoolWithTLS(profile, down, n.upstream, address, func(ctx context.Context) (*tls.Config, error) {
 				return ech.tlsConfig(ctx, n.upstream, cfg)
 			})
 		}
-		return streamtransport.NewPool(n.stream, down, func(ctx context.Context) (net.Conn, error) {
+		return streamtransport.NewPool(profile, down, func(ctx context.Context) (net.Conn, error) {
 			return n.dialHTTP(ctx, address, cfg, r, hello, ech)
 		})
 	}

@@ -29,6 +29,14 @@ type Profile struct {
 	PostBytesRange, PostIntervalMSRange               LimitRange
 	RawHTTPPaths, RawHTTPResponseHeaders              string
 	RawHTTPStatus                                     int
+	xhttpHTTPS, downloadHTTPS                         bool
+}
+
+// WithXHTTPSecurity sets the request schemes for the already configured
+// carriers. Either TLS or REALITY selects HTTPS for that leg.
+func (p Profile) WithXHTTPSecurity(upload, download bool) Profile {
+	p.xhttpHTTPS, p.downloadHTTPS = upload, download
+	return p
 }
 
 func (p Profile) Raw() bool     { return p.Network == "" || p.Network == "raw" || p.Network == "tcp" }
@@ -183,7 +191,7 @@ func (p Profile) endpoint() (*url.URL, error) {
 	u.Host = strings.TrimSuffix(host, ":")
 	// The graph carrier already owns TLS. Keep the scheme in the HTTP/2
 	// request consistent with the sing-box TLS transport.
-	if p.HTTP3 || p.Network == "http" && p.HTTP2 {
+	if p.HTTP3 || p.Network == "xhttp" && p.xhttpHTTPS || p.Network == "http" && p.HTTP2 {
 		u.Scheme = "https"
 	}
 	target := p.Path
@@ -372,6 +380,7 @@ func (p Profile) downloadProfile() Profile {
 	// A separate Xray route reads xmux from its own xhttpSettings. A
 	// download route without nested xmux settings uses the defaults.
 	p.Xmux = Xmux{}
+	p.xhttpHTTPS = p.downloadHTTPS
 	if p.IndependentDownloadLayout {
 		p.XHTTP = p.DownloadXHTTP
 	}

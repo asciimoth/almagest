@@ -2,23 +2,112 @@ package vless
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 )
+
+func TestXHTTPSplitRequestSchemes(t *testing.T) {
+	for _, uploadTLS := range []bool{false, true} {
+		t.Run(fmt.Sprintf("upload TLS %t", uploadTLS), func(t *testing.T) {
+			referrers := make(chan string, 2)
+			uploaded := make(chan struct{})
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				referrers <- r.Method + " " + r.Header.Get("Referer")
+				if r.Method == http.MethodPost {
+					if data, err := io.ReadAll(r.Body); err != nil || string(data) != "upload" {
+						t.Errorf("upload = %q, %v", data, err)
+					}
+					close(uploaded)
+					return
+				}
+				select {
+				case <-uploaded:
+					_, _ = io.WriteString(w, "download")
+				case <-r.Context().Done():
+				}
+			})
+			peer := func(secure bool) (string, *tls.Config) {
+				s := httptest.NewUnstartedServer(handler)
+				t.Cleanup(s.Close)
+				if secure {
+					s.EnableHTTP2 = true
+					s.StartTLS()
+					cfg := s.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+					cfg.ServerName = "127.0.0.1"
+					cfg.NextProtos = []string{"h2"}
+					return s.Listener.Addr().String(), cfg
+				}
+				s.Config.Protocols = new(http.Protocols)
+				s.Config.Protocols.SetUnencryptedHTTP2(true)
+				s.Start()
+				return s.Listener.Addr().String(), nil
+			}
+			up, upTLS := peer(uploadTLS)
+			down, downTLS := peer(!uploadTLS)
+			dialer := new(net.Dialer)
+			n := &clientNetwork{
+				stream: streamtransport.Profile{
+					Network: "xhttp", Mode: "stream-up", Host: "upload.test", Path: "/up",
+					DownloadHost: "download.test", DownloadPath: "/down",
+				},
+				address: up, downloadAddress: down, tls: upTLS, upstream: &dialNetwork{dial: dialer.DialContext},
+			}
+			if err := n.initTransportPools(downTLS, nil); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(n.httpPool.Close)
+			t.Cleanup(n.downloadPool.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			stream, abort, err := n.openTransport(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer abort()
+			_ = stream.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err := io.WriteString(stream, "upload"); err != nil {
+				t.Fatal(err)
+			}
+			if err := closeWrite(stream); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := io.ReadAll(stream); err != nil || string(data) != "download" {
+				t.Fatalf("download = %q, %v", data, err)
+			}
+			upScheme, downScheme := "http", "https"
+			if uploadTLS {
+				upScheme, downScheme = downScheme, upScheme
+			}
+			got := []string{<-referrers, <-referrers}
+			slices.Sort(got)
+			want := []string{"GET " + downScheme + "://download.test/down/?x_padding=", "POST " + upScheme + "://upload.test/up/?x_padding="}
+			for i, prefix := range want {
+				if !strings.HasPrefix(got[i], prefix) {
+					t.Errorf("request Referer %q does not start with %q", got[i], prefix)
+				}
+			}
+		})
+	}
+}
 
 type downloadTLSRuntime struct {
 	nodekit.Runtime

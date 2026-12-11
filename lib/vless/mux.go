@@ -47,7 +47,7 @@ func muxCarrier(conn net.Conn) (net.Conn, bool, error) {
 			return nil, false, err
 		}
 		size := binary.BigEndian.Uint16(prefix)
-		if size < 4 {
+		if size < 4 || size > streammux.XrayMaxMetadataSize {
 			return nil, false, errPacketFrame
 		}
 		header, err := peekFull(reader, 6)

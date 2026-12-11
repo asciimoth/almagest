@@ -3,6 +3,7 @@ package vless
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -223,7 +224,11 @@ func testTCPMuxAlongsideXUDP(t *testing.T, encrypt *encryption.ClientInstance, d
 }
 
 func TestMuxCarrierPreservesFragmentedNewFrame(t *testing.T) {
-	keepalive := []byte{0, 4, 0, 0, vmess.StatusKeepAlive, 0}
+	const referenceMaxMetadata = 512
+	keepalive := make([]byte, 2+referenceMaxMetadata)
+	binary.BigEndian.PutUint16(keepalive, referenceMaxMetadata)
+	keepalive[4], keepalive[5] = vmess.StatusKeepAlive, vmess.OptionData
+	keepalive = append(keepalive, 0, 1, 'x')
 	for _, tc := range []struct {
 		name    string
 		network byte
@@ -301,6 +306,17 @@ func TestXrayMuxMixedTraffic(t *testing.T) {
 				openUDP()
 			}
 			src := receive(t, udp, "UDP upload")
+			// An address-free Keep still uses the opening destination
+			// when the peer pads its metadata.
+			keep := []byte{0, 5, 0, 2, vmess.StatusKeep, vmess.OptionData, 0, 0, 1, 'k'}
+			if _, err := carrier.Write(keep); err != nil {
+				t.Fatal(err)
+			}
+			receive(t, udp, "k")
+			// Xray ignores a Keep without data, even for an unknown substream.
+			if _, err := carrier.Write([]byte{0, 4, 0, 3, vmess.StatusKeep, 0}); err != nil {
+				t.Fatal(err)
+			}
 			send(t, udp, src, "UDP reply")
 			reader := packetReader(carrier)
 			frame, err := readFrame(reader, "xudp")

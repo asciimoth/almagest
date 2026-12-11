@@ -386,6 +386,32 @@ func TestXUDPRejectsMuxTCP(t *testing.T) {
 	}
 }
 
+func TestXUDPReadPaddedReply(t *testing.T) {
+	// The reply inherits the destination from New. The padded End has
+	// its own data, which must be consumed before reading another frame.
+	reader := packetReader(bytes.NewReader([]byte{
+		0, 6, 0, 0, vmess.StatusKeep, vmess.OptionData, 0, 0, 0, 1, 'x',
+		0, 5, 0, 0, vmess.StatusEnd, vmess.OptionData, 0, 0, 1, 'y',
+		0, 4, 0, 0, vmess.StatusKeepAlive, 0,
+	}))
+	dst := M.ParseSocksaddr("192.0.2.1:53")
+	carrier := &packetCarrier{reader: reader}
+	carrier.first.Store(&dst)
+	socket := packetSocket{encoding: "xudp"}
+	var data [1]byte
+	n, source, err := socket.readDatagram(carrier, data[:])
+	if err != nil || n != 1 || data[0] != 'x' || source.String() != dst.String() {
+		t.Fatalf("padded reply = %q from %v, %v", data[:n], source, err)
+	}
+	if _, _, err = socket.readDatagram(carrier, data[:]); !errors.Is(err, errXUDPPeerEnd) {
+		t.Fatalf("padded End = %v", err)
+	}
+	frame, err := readFrame(reader, "xudp")
+	if err != nil || frame.status != vmess.StatusKeepAlive {
+		t.Fatalf("frame after End = %+v, %v", frame, err)
+	}
+}
+
 func TestPacketEncodingConfig(t *testing.T) {
 	t.Run("form", func(t *testing.T) {
 		for _, server := range []bool{false, true} {
@@ -739,6 +765,10 @@ func TestXUDPLatePacketKeepsOtherAssociation(t *testing.T) {
 		sendFrame(2, vmess.StatusNew, "second")
 		receive(t, target, "second")
 		time.Sleep(packetIdleTimeout * 2 / 3)
+		// A Keep without data is a no-op even after its association expires.
+		if _, err := peer.Write([]byte{0, 4, 0, 1, vmess.StatusKeep, 0}); err != nil {
+			t.Fatal(err)
+		}
 		sendFrame(1, vmess.StatusKeep, "late")
 		if err := wire.ReadResponse(peer); err != nil {
 			t.Fatal("late packet closed the carrier", err)

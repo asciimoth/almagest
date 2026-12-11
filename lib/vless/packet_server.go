@@ -212,6 +212,9 @@ func (r *packetRelay) handleFrame(f packetFrame) error {
 				return r.end(f.id, true)
 			}
 		case vmess.StatusKeep:
+			if f.payload == nil {
+				return nil
+			}
 			if b == nil || b.association.ctx.Err() != nil {
 				return r.end(f.id, true)
 			}

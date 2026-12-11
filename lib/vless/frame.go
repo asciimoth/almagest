@@ -9,6 +9,7 @@ import (
 	"net"
 	"unicode/utf8"
 
+	"github.com/asciimoth/almagest/lib/streammux"
 	vmess "github.com/sagernet/sing-vmess"
 	"github.com/sagernet/sing-vmess/packetaddr"
 	wire "github.com/sagernet/sing-vmess/vless"
@@ -87,9 +88,6 @@ var packetAddrEndpoint = M.Socksaddr{Fqdn: packetaddr.SeqPacketMagicAddress}
 
 const maxDatagram = 65535
 
-// The longest XUDP header contains a domain address and an eight-byte global ID.
-const maxMuxHeader = 4 + 1 + 1 + 2 + 1 + 255 + 8
-
 type packetFrame struct {
 	id          uint16
 	globalID    [8]byte
@@ -146,7 +144,7 @@ func packetDestination(network string, addr net.Addr) (M.Socksaddr, error) {
 }
 
 func packetReader(r io.Reader) *bufio.Reader {
-	return bufio.NewReaderSize(r, 2+maxMuxHeader+2+maxDatagram)
+	return bufio.NewReaderSize(r, 2+streammux.XrayMaxMetadataSize+2+maxDatagram)
 }
 
 // Peek keeps partial data across deadlines. EOF is clean only between frames.
@@ -210,7 +208,7 @@ func readFrame(r *bufio.Reader, encoding string) (packetFrame, error) {
 			return f, err
 		}
 		size := int(binary.BigEndian.Uint16(prefix))
-		if size < 4 || size > maxMuxHeader {
+		if size < 4 || size > streammux.XrayMaxMetadataSize {
 			return f, errPacketFrame
 		}
 		offset = 2 + size
@@ -221,8 +219,10 @@ func readFrame(r *bufio.Reader, encoding string) (packetFrame, error) {
 		f.id = binary.BigEndian.Uint16(header[2:])
 		f.status = header[4]
 		flags := header[5]
-		if size > 4 {
-			if header[6] != vmess.NetworkUDP {
+		// Keep may use the destination from New and carry only padding
+		// after its flags. End and KeepAlive have no address fields.
+		if f.status == vmess.StatusNew || f.status == vmess.StatusKeep && size > 4 && header[6] == vmess.NetworkUDP {
+			if size < 5 || header[6] != vmess.NetworkUDP {
 				return f, errPacketFrame
 			}
 			address := bytes.NewReader(header[7:])
