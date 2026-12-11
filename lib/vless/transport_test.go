@@ -192,6 +192,50 @@ func TestServerChecksBeforeDial(t *testing.T) {
 	}
 }
 
+func TestVisionTLSVersionOnSharedListener(t *testing.T) {
+	serverTLS, clientTLS := testTLSConfigs(t)
+	plain, vision := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+	for _, tc := range []struct {
+		name     string
+		version  uint16
+		request  wire.Request
+		wantDial bool
+	}{
+		{"plain TLS 1.2", tls.VersionTLS12, wire.Request{UUID: plain}, true},
+		{"Vision TLS 1.2", tls.VersionTLS12, wire.Request{UUID: vision, Flow: visionFlow}, false},
+		{"Vision TLS 1.3", tls.VersionTLS13, wire.Request{UUID: vision, Flow: visionFlow}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer a.Close() //nolint:errcheck
+			dialed := false
+			s := inbound{tls: serverTLS, users: map[uuid.UUID]account{plain: {}, vision: {Flow: visionFlow}},
+				proxy: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+					dialed = true
+					return nil, gonnect.ErrUnsupported
+				}}}
+			done := make(chan struct{})
+			go func() { defer close(done); s.serve(t.Context(), b, time.Second) }()
+			cfg := clientTLS.Clone()
+			cfg.MinVersion, cfg.MaxVersion = tc.version, tc.version
+			client := tls.Client(a, cfg)
+			_ = client.SetDeadline(time.Now().Add(time.Second))
+			if err := client.Handshake(); err != nil {
+				t.Fatal(err)
+			}
+			req := tc.request
+			req.Command, req.Destination = vmess.CommandTCP, M.ParseSocksaddr("target.test:443")
+			if err := wire.WriteRequest(client, req, nil); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if dialed != tc.wantDial {
+				t.Errorf("destination dialed = %v, want %v", dialed, tc.wantDial)
+			}
+		})
+	}
+}
+
 func TestServerChecksRawHTTPRouteBeforeDial(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	profile := streamtransport.Profile{Network: "raw", HeaderType: "http", Host: "route.test", Path: "/relay"}

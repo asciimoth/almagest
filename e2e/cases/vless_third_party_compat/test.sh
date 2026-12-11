@@ -601,6 +601,11 @@ for entry in '20200 packet-up cleartext' '20210 packet-up tls' '20220 packet-up 
  fi
  check_xhttp_transfer "$((base+3))" "Xray $label client"
 done
+for port in 21045 21046; do
+ wait_socks_listener "$port"
+ check_xhttp_transfer "$port" "Xray stream-one client against stream-up listener on $port"
+done
+python3 xhttp_transfer.py upload-before-download 20190 20200 20201
 for entry in 'header 20250' 'cookie 20270'; do
  read -r placement base <<< "$entry"
  label="xhttp-$placement-layout"

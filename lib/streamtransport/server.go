@@ -89,7 +89,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 	}
 	var split http.Handler
 	if p.Network == "xhttp" {
-		split = p.splitHandler(ctx, timeout, handle)
+		split = p.splitHandler(ctx, cap(slots), timeout, handle)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {

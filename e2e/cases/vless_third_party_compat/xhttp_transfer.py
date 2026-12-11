@@ -7,11 +7,13 @@ import socketserver
 import ssl
 import struct
 import sys
+from contextlib import closing
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID, uuid4
 
 CANCEL_BYTE = b"\xff"
 CANCEL_REPLY = CANCEL_BYTE * 1024
@@ -222,6 +224,26 @@ def transfer(port, target):
         assert read(client, len(CANCEL_REPLY)) == CANCEL_REPLY
 
 
+def upload_before_download(port, target):
+    links = json.loads(Path("routing-links.json").read_text())
+    identity = UUID(urlsplit(links["xhttp1-cleartext"]).username)
+    path = f"/packet/{uuid4()}"
+    request = b"\x00" + identity.bytes + b"\x00\x01" + struct.pack("!H", target) + b"\x01\x7f\x00\x00\x01"
+    headers = {"Host": "vless.test", "Referer": "http://vless.test/?x_padding=" + "X" * 128}
+
+    # Both uploads must receive an acknowledgement before the GET is issued.
+    with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as peer:
+        for sequence, data in ((1, b"second"), (0, request + b"first")):
+            peer.request("POST", f"{path}/{sequence}", body=data, headers=headers)
+            reply = peer.getresponse()
+            assert reply.status == 200, (port, sequence, reply.status)
+            reply.read()
+        peer.request("GET", path, headers=headers)
+        reply = peer.getresponse()
+        assert reply.status == 200, (port, reply.status)
+        assert reply.read(13) == b"\x00\x00firstsecond"
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "serve":
         with Server(("127.0.0.1", int(sys.argv[2])), Echo) as server:
@@ -256,6 +278,9 @@ if __name__ == "__main__":
         reject_layout(int(sys.argv[2]))
     elif sys.argv[1] == "verify-layout":
         verify_layout(Path(sys.argv[2]))
+    elif sys.argv[1] == "upload-before-download":
+        for port in map(int, sys.argv[3:]):
+            upload_before_download(port, int(sys.argv[2]))
     else:
         for port in map(int, sys.argv[2:]):
             for _ in range(2):

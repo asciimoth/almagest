@@ -571,6 +571,12 @@ peer that flushes its POST response before reading the request body. Other Go
 tests cover split sessions with one HTTP/2 or HTTP/3 leg and replacement of
 HTTP/1.1 upload connections after a `Connection: close` response.
 
+The Xray clients on SOCKS ports 21045 and 21046 use `stream-one` against the
+Almagest and Xray TLS `stream-up` listeners, respectively. A separate probe
+sends numbered uploads 1 and 0 to each cleartext listener before opening the
+download. It requires both acknowledgments before sending the GET and checks
+that the tunnel returns both payloads in order.
+
 The isolated compatibility case and the VLESS and stream transport race tests
 passed on 2026-11-27.
 

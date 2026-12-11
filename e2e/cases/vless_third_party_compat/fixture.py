@@ -1049,9 +1049,14 @@ for base, mode, security, variant in (
     }
     server = f"Server XHTTP HTTP/1.1 {name}"
     allowed.append(server)
+    listener_mode = mode if mode == "stream-one" and tls or base == 21030 else "auto"
     node(server, "VlessServer", ["listen -> [Transport] Network", "proxy -> [Profile egress] Network"],
-         address=f"127.0.0.1:{base}", xhttpMode=mode if mode == "stream-one" and tls else "auto",
+         address=f"127.0.0.1:{base}", xhttpMode=listener_mode,
          users=[{"id": "peer", "uuidSecret": "peer"}], **fields)
+    if base == 21030:
+        single = dict(xhttp_client, xhttpSettings=dict(xhttp, mode="stream-one"))
+        routing_client("XHTTP stream-one to Almagest stream-up", 21045, base, single)
+        routing_client("XHTTP stream-one to Xray stream-up", 21046, base + 1, single)
     if security == "proxy":
         continue
     xhttp_server = dict(transport)

@@ -231,13 +231,14 @@ For XHTTP with `packetaddr`, use Almagest at both ends. The server completes
 TLS, checks the HTTP request, then authenticates VLESS on that stream. For XHTTP
 `stream-up` or `packet-up`, route the upload requests and the download GET to
 the same node. Set **Download HTTP host** and **Download HTTP path** when the
-GET uses a different route. Each request occupies an HTTP request slot. Numbered
-packet uploads wait for earlier uploads. Set **Maximum bytes per POST** to the
-peer's packet size limit (up to 1,000,000 bytes, also the default). Unpaired
-uploads and uploads waiting for a missing sequence number expire after 30
-seconds. Set **Maximum pending POSTs per session** to bound the queue for
-out-of-order requests (default 30). The listener accepts up to 256 carriers and
-256 active HTTP requests.
+GET uses a different route. A `stream-up` listener also accepts `stream-one`.
+The listener acknowledges numbered uploads when it queues them, including
+uploads that arrive before the GET, and delivers them in sequence. Set **Maximum
+bytes per POST** to the peer's packet size limit (up to 1,000,000 bytes, also
+the default). Uploads without a matching GET expire after 30 seconds. Set
+**Maximum pending POSTs per session** to bound the queue for out-of-order
+requests (default 30). The listener accepts up to 256 carriers, 256 active HTTP
+requests, and 256 split sessions.
 
 Set **XHTTP request layout (JSON)** to match the peer's upload method, session
 and sequence fields, upload data placement, and padding. Use Xray's layout keys

@@ -98,7 +98,7 @@ func TestXHTTP1StreamingPeer(t *testing.T) {
 
 func TestXHTTP1StreamOneServerClosesOpenUpload(t *testing.T) {
 	p := Profile{Network: "xhttp", Mode: "stream-one", HTTP1: true, Host: "relay.test", Path: "/relay"}
-	peer := httptest.NewServer(p.splitHandler(t.Context(), time.Second, func(_ context.Context, stream net.Conn) {
+	peer := httptest.NewServer(p.splitHandler(t.Context(), 16, time.Second, func(_ context.Context, stream net.Conn) {
 		_, _ = io.CopyN(stream, stream, 1)
 	}))
 	defer peer.Close()

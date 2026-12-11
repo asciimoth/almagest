@@ -637,19 +637,59 @@ func TestSplitUploadRejectionClosesDownload(t *testing.T) {
 
 func TestPacketUploadQueueCapacity(t *testing.T) {
 	for _, order := range [][]uint64{{0, 2}, {2, 0}} {
-		ss := splitSessions{sessions: make(map[string]*splitSession)}
+		ss := splitSessions{sessions: make(map[string]*splitSession), limit: 2}
+		post := func(seq uint64) int { return ss.enqueue(t.Context(), t.Context(), "session", seq, nil, 1) }
 		for _, seq := range order {
-			if ss.acquire(t.Context(), "session", false, seq, 1) == nil {
-				t.Fatalf("rejected POST %d with arrival order %v", seq, order)
+			if got := post(seq); got != http.StatusOK {
+				t.Fatalf("POST %d with arrival order %v returned %d", seq, order, got)
 			}
 		}
-		for _, seq := range []uint64{0, 1, 2} {
-			if ss.acquire(t.Context(), "session", false, seq, 1) != nil {
-				t.Fatalf("accepted duplicate or excess POST %d", seq)
+		for seq, want := range map[uint64]int{0: http.StatusConflict, 1: http.StatusServiceUnavailable, 2: http.StatusConflict} {
+			if got := post(seq); got != want {
+				t.Fatalf("duplicate or excess POST %d returned %d, want %d", seq, got, want)
 			}
 		}
 		ss.finish("session", ss.sessions["session"])
 	}
+}
+
+func TestPacketUploadQueueBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ss := splitSessions{sessions: make(map[string]*splitSession), limit: 2}
+		s := ss.attach(t.Context(), "session", true)
+		defer ss.finish("session", s)
+		post := func(seq uint64) int {
+			return ss.enqueue(t.Context(), t.Context(), "session", seq, []byte{byte(seq)}, 1)
+		}
+		for _, seq := range []uint64{0, 3} {
+			if status := post(seq); status != http.StatusOK {
+				t.Fatalf("POST %d returned %d", seq, status)
+			}
+		}
+		result := make(chan int, 1)
+		go func() { result <- post(1) }()
+		synctest.Wait()
+		select {
+		case status := <-result:
+			t.Fatalf("POST 1 completed before the queue drained: %d", status)
+		default:
+		}
+		go ss.pump(s)
+		var first [2]byte
+		if _, err := io.ReadFull(s.input, first[:]); err != nil || first != [2]byte{0, 1} {
+			t.Fatalf("initial upload = %v, %v", first, err)
+		}
+		if status := <-result; status != http.StatusOK {
+			t.Fatalf("POST 1 returned %d after the queue drained", status)
+		}
+		if status := post(2); status != http.StatusOK {
+			t.Fatalf("POST 2 returned %d", status)
+		}
+		var rest [2]byte
+		if _, err := io.ReadFull(s.input, rest[:]); err != nil || rest != [2]byte{2, 3} {
+			t.Fatalf("remaining upload = %v, %v", rest, err)
+		}
+	})
 }
 
 func TestUnpairedUploadExpiresAndReleasesSlot(t *testing.T) {
@@ -662,26 +702,23 @@ func TestUnpairedUploadExpiresAndReleasesSlot(t *testing.T) {
 		h := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(context.Context, net.Conn) {
 			t.Error("opened a stream without a download")
 		})
-		post := func() int {
-			req := httptest.NewRequest(http.MethodPost, "http://relay.test/00112233-4455-4677-8899-aabbccddeeff/0", nil)
+		post := func(id string) int {
+			req := httptest.NewRequest(http.MethodPost, "http://relay.test/"+id+"/0", nil)
 			req.ProtoMajor = 2
 			setDefaultXHTTPTestPadding(req)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			return w.Code
 		}
-		first := make(chan int, 1)
-		start := time.Now()
-		go func() { first <- post() }()
+		if got := post("first"); got != http.StatusOK {
+			t.Fatalf("unpaired POST was not acknowledged: %d", got)
+		}
+		if got := post("second"); got != http.StatusServiceUnavailable {
+			t.Fatalf("unpaired POST did not hold its session slot: %d", got)
+		}
+		time.Sleep(splitPairingTimeout)
 		synctest.Wait()
-		if got := post(); got != http.StatusServiceUnavailable {
-			t.Fatalf("unpaired POST did not hold its slot: %d", got)
-		}
-		if got := <-first; got != http.StatusRequestTimeout || time.Since(start) != 30*time.Second {
-			t.Fatalf("unpaired POST returned %d after %s", got, time.Since(start))
-		}
-		// Reusing the ID and sequence requires both the slot and session to be free.
-		if got := post(); got != http.StatusRequestTimeout {
+		if got := post("first"); got != http.StatusOK {
 			t.Fatalf("retry after expiry returned %d", got)
 		}
 	})
@@ -716,7 +753,7 @@ func TestXHTTP1RequiresTwoCarriers(t *testing.T) {
 
 func TestHTTP1CanceledUploadWaitWithIncompleteBody(t *testing.T) {
 	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/", HTTP1: true}
-	handler := p.splitHandler(t.Context(), time.Second, func(context.Context, net.Conn) {
+	handler := p.splitHandler(t.Context(), 16, time.Second, func(context.Context, net.Conn) {
 		t.Error("opened a stream without a download")
 	})
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -780,14 +817,6 @@ func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
 	}
 	getCtx, closeGET := context.WithCancel(ctx)
 	defer closeGET()
-	get, err := peer.Client().Do(request(getCtx, http.MethodGet, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer get.Body.Close() //nolint:errcheck
-	if get.StatusCode != http.StatusOK {
-		t.Fatalf("GET: %s", get.Status)
-	}
 	body, write := io.Pipe()
 	defer write.Close() //nolint:errcheck
 	post, err := peer.Client().Do(request(ctx, http.MethodPost, body))
@@ -797,6 +826,14 @@ func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
 	defer post.Body.Close() //nolint:errcheck
 	if post.StatusCode != http.StatusOK {
 		t.Fatalf("POST: %s", post.Status)
+	}
+	get, err := peer.Client().Do(request(getCtx, http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer get.Body.Close() //nolint:errcheck
+	if get.StatusCode != http.StatusOK {
+		t.Fatalf("GET: %s", get.Status)
 	}
 	if _, err := io.WriteString(write, "upload remains open"); err != nil {
 		t.Fatal(err)
@@ -812,14 +849,15 @@ func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
 func TestPacketUploadOrderAndLimit(t *testing.T) {
 	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/write", DownloadPath: "/read", MaxPostBytes: 4}
 	received := make(chan string, 1)
-	handler := p.splitHandler(t.Context(), time.Second, func(ctx context.Context, c net.Conn) {
-		var data [6]byte
-		if _, err := io.ReadFull(c, data[:]); err != nil {
-			t.Error(err)
-			return
+	handler := p.splitHandler(t.Context(), 16, time.Second, func(ctx context.Context, c net.Conn) {
+		for _, size := range []int{6, 3} {
+			data := make([]byte, size)
+			if _, err := io.ReadFull(c, data); err != nil {
+				t.Error(err)
+				return
+			}
+			received <- string(data)
 		}
-		received <- string(data[:])
-		<-ctx.Done()
 	})
 	peer := httptest.NewUnstartedServer(handler)
 	peer.EnableHTTP2 = true
@@ -850,22 +888,19 @@ func TestPacketUploadOrderAndLimit(t *testing.T) {
 	for range 2 {
 		go func() { second <- post("1", "def") }()
 	}
-	// One conflict proves the other request is already queued before the
-	// download and sequence zero arrive. Either duplicate may win.
-	if code := <-second; code != http.StatusConflict {
-		t.Fatalf("queued duplicate returned %d", code)
+	// Both requests complete before the download connects.
+	statuses := map[int]bool{<-second: true, <-second: true}
+	if !statuses[http.StatusOK] || !statuses[http.StatusConflict] {
+		t.Fatalf("queued duplicate returned %v", statuses)
+	}
+	if code := post("0", "abc"); code != http.StatusOK {
+		t.Fatalf("first POST returned %d", code)
 	}
 	get, err := request(http.MethodGet, "/read/"+id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer get.Body.Close() //nolint:errcheck
-	if code := post("0", "abc"); code != http.StatusOK {
-		t.Fatalf("first POST returned %d", code)
-	}
-	if code := <-second; code != http.StatusOK {
-		t.Fatalf("queued POST returned %d", code)
-	}
 	select {
 	case got := <-received:
 		if got != "abcdef" {
@@ -883,6 +918,17 @@ func TestPacketUploadOrderAndLimit(t *testing.T) {
 	}
 	if code := post("3", "large"); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized POST returned %d", code)
+	}
+	if code := post("3", "ghi"); code != http.StatusOK {
+		t.Fatalf("retried POST returned %d", code)
+	}
+	select {
+	case got := <-received:
+		if got != "ghi" {
+			t.Fatalf("retried data = %q", got)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 	if _, err := io.ReadAll(get.Body); err != nil {
 		t.Fatal(err)

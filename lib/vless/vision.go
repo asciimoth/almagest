@@ -2,6 +2,7 @@ package vless
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -28,6 +29,11 @@ type visionStream struct {
 }
 
 func newVisionStream(protocol, secure net.Conn, id uuid.UUID) (*visionStream, error) {
+	// An ordinary TLS listener can also serve users with an empty flow,
+	// so enforce the Vision version requirement on the negotiated stream.
+	if conn, ok := secure.(*tls.Conn); ok && conn.ConnectionState().Version != tls.VersionTLS13 {
+		return nil, errors.New("raw TLS requires TLS 1.3 for Vision")
+	}
 	v := &visionStream{Conn: protocol, secure: secure}
 	descriptor := secure
 	switch carrier := secure.(type) {
