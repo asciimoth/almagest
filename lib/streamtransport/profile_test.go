@@ -659,7 +659,7 @@ func TestUnpairedUploadExpiresAndReleasesSlot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(context.Context, net.Conn) {
+		h := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(context.Context, net.Conn) {
 			t.Error("opened a stream without a download")
 		})
 		post := func() int {
@@ -716,7 +716,7 @@ func TestXHTTP1RequiresTwoCarriers(t *testing.T) {
 
 func TestHTTP1CanceledUploadWaitWithIncompleteBody(t *testing.T) {
 	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/", HTTP1: true}
-	handler := p.splitHandler(t.Context(), func(context.Context, net.Conn) {
+	handler := p.splitHandler(t.Context(), time.Second, func(context.Context, net.Conn) {
 		t.Error("opened a stream without a download")
 	})
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -757,7 +757,7 @@ func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 2), func(_ context.Context, conn net.Conn) {
+	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 2), time.Second, func(_ context.Context, conn net.Conn) {
 		_, _ = io.Copy(io.Discard, conn)
 	})
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -812,7 +812,7 @@ func TestHTTP1CanceledDownloadStopsActiveUpload(t *testing.T) {
 func TestPacketUploadOrderAndLimit(t *testing.T) {
 	p := Profile{Network: "xhttp", Mode: "packet-up", Host: "relay.test", Path: "/write", DownloadPath: "/read", MaxPostBytes: 4}
 	received := make(chan string, 1)
-	handler := p.splitHandler(t.Context(), func(ctx context.Context, c net.Conn) {
+	handler := p.splitHandler(t.Context(), time.Second, func(ctx context.Context, c net.Conn) {
 		var data [6]byte
 		if _, err := io.ReadFull(c, data[:]); err != nil {
 			t.Error(err)

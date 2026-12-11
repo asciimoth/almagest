@@ -182,7 +182,7 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 			requests <- struct{}{}
 		}
 	}()
-	handler := p.handler(ctx, endpoint, requests, handle)
+	handler := p.handler(ctx, endpoint, requests, timeout, handle)
 	srv := &http3.Server{Handler: handler, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
 	if tcp != nil {
 		tcpTLS := cfg.Clone()
@@ -194,7 +194,7 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 		tcpServer := &http.Server{
 			// Serve calls BaseContext once, after TLS setup and listener registration.
 			BaseContext: func(net.Listener) context.Context {
-				if ctx.Err() == nil {
+				if ready != nil && ctx.Err() == nil {
 					ready(socket.LocalAddr())
 				}
 				return ctx
@@ -209,7 +209,7 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 			cancel(err)
 			_ = tcpServer.Close()
 		})
-	} else if ctx.Err() == nil {
+	} else if ready != nil && ctx.Err() == nil {
 		ready(socket.LocalAddr())
 	}
 	for {
@@ -233,6 +233,9 @@ func (p Profile) ServeHTTP3(ctx context.Context, network gonnect.Network, addres
 func listenHTTP3Sockets(ctx context.Context, network gonnect.Network, address string, mixed bool) (gonnect.PacketConn, net.Listener, error) {
 	host, port, _ := net.SplitHostPort(address)
 	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		socket, err := network.ListenPacket(ctx, "udp", address)
 		if err != nil || !mixed {
 			return socket, nil, err

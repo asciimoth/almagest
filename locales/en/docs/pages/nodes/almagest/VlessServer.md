@@ -140,13 +140,14 @@ For gRPC over REALITY, use an HTTP/2 handshake target, set VLESS decryption to
 `none`, and use empty user flows. Almagest completes REALITY before it reads the
 HTTP/2 preface. For the published Xray example, leave the gRPC service name
 empty and set **HTTP host** to the address and port that the Xray client dials.
-If the client sets an authority, use that value for **HTTP host**.
+If the client sets an authority, use that value for **HTTP host**. With the
+standard method names, the gRPC listener accepts both `Tun` and `TunMulti`.
 
 Set **Minimum REALITY client version** and **Maximum REALITY client version** to
 limit the accepted handshake versions. The bounds are inclusive. Each component
 of `major.minor.patch` is 0 to 255. Leave either bound empty to omit it.
 **Maximum clock difference (ms)** applies to clocks ahead of or behind the
-server. Zero disables this check. Almagest clients send version `1.8.2`.
+server. Zero disables this check. Almagest clients send version `1.8.4`.
 
 For an additional certificate signature, generate a key pair with
 `xray mldsa65`. Put the unpadded base64url **Seed** in Secrets, grant the node

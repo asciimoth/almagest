@@ -260,6 +260,9 @@ func (n *clientNetwork) dialHTTP(ctx context.Context, address string, cfg *tls.C
 // Keep the graph connection so failed setup can abort it without waiting for
 // a TLS close notification on a peer that has stopped reading.
 func (n *clientNetwork) dialCarrier(ctx context.Context, address string, cfg *tls.Config, r *realityProfile, hello utls.ClientHelloID, ech *echDiscovery) (net.Conn, net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	cfg, err := ech.tlsConfig(ctx, n.upstream, cfg)
 	if err != nil {
 		return nil, nil, err

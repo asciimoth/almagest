@@ -31,6 +31,36 @@ func (n latePacketListener) ListenPacket(context.Context, string, string) (gonne
 	return n.socket, nil
 }
 
+func TestPacketCarriersSkipCanceledSetup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const address = "127.0.0.1:0"
+	// Any attempted packet bind would call a method on the embedded nil Network.
+	route := struct{ gonnect.Network }{}
+	client, err := (Profile{}).NewV2RayQUICClientWithTLS(route, address, func(context.Context) (*tls.Config, error) {
+		t.Error("resolved TLS on a canceled dial")
+		return nil, context.Canceled
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	if _, err := client.Open(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("QUIC Open returned %v", err)
+	}
+	cfg := &tls.Config{}
+	h3 := Profile{Network: "xhttp", Mode: "stream-one", Host: "test.example", Path: "/", HTTP3: true}
+	for _, serve := range []func() error{
+		func() error { return ServeV2RayQUIC(ctx, route, address, cfg, 1, time.Second, nil, nil) },
+		func() error { return h3.ServeHTTP3(ctx, route, address, cfg, 1, time.Second, nil, nil) },
+		func() error { return (Profile{}).ServeMKCP(ctx, route, address, 1, nil, nil) },
+	} {
+		if err := serve(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("serve returned %v", err)
+		}
+	}
+}
+
 func TestQUICRejectsIncompatibleTLSBeforeOpeningSockets(t *testing.T) {
 	ctx := t.Context()
 	cfg := &tls.Config{MaxVersion: tls.VersionTLS12}

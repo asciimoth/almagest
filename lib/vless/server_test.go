@@ -21,6 +21,26 @@ func (n listenNetwork) Listen(ctx context.Context, network, address string) (net
 	return n.listen(ctx, network, address)
 }
 
+func TestCanceledVLESSSkipsGraphSetup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	address := "127.0.0.1:1234"
+	route := listenNetwork{listen: func(context.Context, string, string) (net.Listener, error) {
+		t.Error("opened a listener on a canceled context")
+		return nil, context.Canceled
+	}}
+	if err := (inbound{}).listen(ctx, route, address, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("listen returned %v", err)
+	}
+	client := clientNetwork{address: address, upstream: &dialNetwork{dial: func(context.Context, string, string) (net.Conn, error) {
+		t.Error("dialed a carrier on a canceled context")
+		return nil, context.Canceled
+	}}}
+	if _, err := client.Dial(ctx, "tcp", address); !errors.Is(err, context.Canceled) {
+		t.Fatalf("dial returned %v", err)
+	}
+}
+
 func TestServerClosesLateListenerBeforeReportingReady(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

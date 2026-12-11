@@ -60,11 +60,11 @@
       pkgs = import nixpkgs {
         inherit system;
       };
-      go12611 = pkgs.go.overrideAttrs (_: rec {
-        version = "1.26.11";
+      go12612 = pkgs.go.overrideAttrs (_: rec {
+        version = "1.26.12";
         src = pkgs.fetchurl {
           url = "https://go.dev/dl/go${version}.src.tar.gz";
-          hash = "sha256-1EEBsP8n7SpMda1GwXucdDWSCeLrLKfJ32y0/baOGWk=";
+          hash = "sha256-e6hJwtfQxIXHm+RGcKNpMQbmwWrbNz2NUPkvW9EAPAE=";
         };
       });
       staticLibseccomp = pkgs.libseccomp.overrideAttrs (_: {
@@ -147,7 +147,7 @@
         npmRoot = "panel";
         npmDeps = pkgs.fetchNpmDeps {
           src = ./panel;
-          hash = "sha256-+Qsk+Yjau7wCgWzCEIz4ysZZFr1/kpAh+bhfO5Di7j4=";
+          hash = "sha256-Js3xXlCDv3dX/GzSxitD7rqFtYWrNO7k6MWDgNkiOrQ=";
         };
         buildPhase = ''
           runHook preBuild
@@ -163,13 +163,13 @@
         '';
       };
 
-      almagest = (pkgs.buildGoModule.override {go = go12611;}) {
+      almagest = (pkgs.buildGoModule.override {go = go12612;}) {
         pname = "almagest";
         version = self.shortRev or self.dirtyShortRev or "dev";
         src = ./.;
         modRoot = "bin";
         env.CGO_ENABLED = 0;
-        vendorHash = "sha256-IMRavfH3f89PFxKi8mFRx+DhcpIko/EBNjpLKtWeVNc=";
+        vendorHash = "sha256-j0kV/1AeCXLOfywAq1E65KsGZHk7cqY1Uv70et+77Nk=";
         subPackages = [
           "almagestd"
           "almagest-cli"
@@ -323,13 +323,13 @@
       gofmtHook = pkgs.writeShellScript "gofmt-hook" ''
         if printf '%s\n' "$@" | ${pkgs.gnugrep}/bin/grep -q '^flake\.'; then
           ${pkgs.git}/bin/git ls-files -z -- '*.go' \
-            | ${pkgs.findutils}/bin/xargs -0 -r ${go12611}/bin/gofmt -w
+            | ${pkgs.findutils}/bin/xargs -0 -r ${go12612}/bin/gofmt -w
           exit
         fi
 
         for file in "$@"; do
           if [[ "$file" == *.go ]]; then
-            ${go12611}/bin/gofmt -w "$file"
+            ${go12612}/bin/gofmt -w "$file"
           fi
         done
       '';
@@ -349,7 +349,7 @@
       '';
 
       golangciLintHook = goDirectoryHook "golangci-lint-hook" "${pkgs.golangci-lint}/bin/golangci-lint run ./...";
-      govetHook = goDirectoryHook "govet-hook" "${go12611}/bin/go vet ./...";
+      govetHook = goDirectoryHook "govet-hook" "${go12612}/bin/go vet ./...";
 
       checks = {
         pre-commit-check = pre-commit-hooks.lib.${system}.run {
@@ -506,7 +506,7 @@
         WINVM_OVMF_VARS = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd";
         buildInputs = with pkgs; [
           actionlint
-          go12611
+          go12612
           golangci-lint
           govulncheck
           gopls

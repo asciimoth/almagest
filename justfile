@@ -118,7 +118,7 @@ tidy: repair-go-work
 repair-go-work:
 	@if [ ! -f go.work ]; then go work init; fi
 	go work use ./lib ./bin ./certcat
-	go work edit -go=1.26.11
+	go work edit -go=1.26.12
 
 certcat-tidy:
 	go -C certcat mod tidy

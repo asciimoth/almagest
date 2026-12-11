@@ -21,6 +21,35 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
+type handshakeResponseWriter struct {
+	http.ResponseWriter
+	deadline     time.Time
+	flushErr     error
+	flushBounded bool
+}
+
+func (w *handshakeResponseWriter) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
+}
+
+func (w *handshakeResponseWriter) FlushError() error {
+	w.flushBounded = !w.deadline.IsZero()
+	return w.flushErr
+}
+
+func TestHandshakeFlushClearsWriteDeadline(t *testing.T) {
+	for _, writeErr := range []error{nil, os.ErrDeadlineExceeded} {
+		w := &handshakeResponseWriter{flushErr: writeErr}
+		if err := flushHandshake(http.NewResponseController(w), time.Second); !errors.Is(err, writeErr) {
+			t.Fatalf("flush returned %v, want %v", err, writeErr)
+		}
+		if !w.flushBounded || !w.deadline.IsZero() {
+			t.Fatal("write deadline did not cover only the handshake")
+		}
+	}
+}
+
 func TestWebSocketEarlyData(t *testing.T) {
 	for _, header := range []string{"", "X-Early", "Sec-WebSocket-Protocol", "User-Agent", "Accept-Encoding"} {
 		for _, size := range []int{0, 32, 33} {
@@ -29,7 +58,7 @@ func TestWebSocketEarlyData(t *testing.T) {
 				first := bytes.Repeat([]byte{0xfb}, size)
 				want := append(bytes.Clone(first), []byte("tail")...)
 				endpoint, _ := p.endpoint()
-				handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(_ context.Context, c net.Conn) {
+				handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(_ context.Context, c net.Conn) {
 					got := make([]byte, len(want))
 					if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, want) {
 						t.Errorf("stream = %x, %v", got, err)
@@ -112,7 +141,7 @@ func TestWebSocketEarlyReadDeadlineReset(t *testing.T) {
 	p := Profile{Network: "ws", Host: "route.test", Path: "/socket", MaxEarlyData: 32}
 	endpoint, _ := p.endpoint()
 	seen, release := make(chan struct{}), make(chan struct{})
-	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(_ context.Context, c net.Conn) {
+	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(_ context.Context, c net.Conn) {
 		_, _ = io.WriteString(c, "ok")
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +360,7 @@ func TestV2RayHTTP2Request(t *testing.T) {
 func TestWebSocketEarlyDataRejected(t *testing.T) {
 	p := Profile{Network: "ws", Path: "/graph/", Host: "route.test", MaxEarlyData: 3}
 	endpoint, _ := p.endpoint()
-	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(context.Context, net.Conn) { t.Error("accepted invalid handshake") })
+	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(context.Context, net.Conn) { t.Error("accepted invalid handshake") })
 	for _, suffix := range []string{"AAAAAA", "A!"} {
 		req := httptest.NewRequest("GET", "http://route.test/graph/"+suffix, nil)
 		w := httptest.NewRecorder()
@@ -394,7 +423,7 @@ func TestHTTPUpgradeRejectsInvalidRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(context.Context, net.Conn) {
+	handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(context.Context, net.Conn) {
 		t.Error("accepted invalid upgrade")
 	})
 	for _, minor := range []int{0, 1} {
@@ -419,7 +448,7 @@ func TestHTTPUpgradeKeyAndBufferedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(p.handler(t.Context(), endpoint, make(chan struct{}, 2), func(_ context.Context, conn net.Conn) {
+	server := httptest.NewServer(p.handler(t.Context(), endpoint, make(chan struct{}, 2), time.Second, func(_ context.Context, conn net.Conn) {
 		var buf [7]byte
 		if _, err := io.ReadFull(conn, buf[:]); err != nil || string(buf[:]) != "request" {
 			t.Errorf("first request = %q, %v", buf, err)
@@ -499,7 +528,7 @@ func TestGRPCListenerRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := bytes.Repeat([]byte("grpc"), 4096)
-			handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(_ context.Context, conn net.Conn) {
+			handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(_ context.Context, conn net.Conn) {
 				if _, err := io.Copy(conn, conn); err != nil {
 					t.Error(err)
 				}
@@ -568,7 +597,7 @@ func TestHTTPVersionMismatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), func(context.Context, net.Conn) {
+		handler := p.handler(t.Context(), endpoint, make(chan struct{}, 1), time.Second, func(context.Context, net.Conn) {
 			t.Error("accepted wrong HTTP version")
 		})
 		req := httptest.NewRequest(http.MethodPut, "http://route.test/rpc", nil)

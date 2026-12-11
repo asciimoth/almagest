@@ -45,7 +45,7 @@ func (p Profile) ServeReady(ctx context.Context, listener net.Listener, cfg *tls
 			}
 			return ctx
 		},
-		Handler: p.handler(ctx, endpoint, slots, handle),
+		Handler: p.handler(ctx, endpoint, slots, timeout, handle),
 	}
 	limited := netutil.LimitListener(listener, limit)
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
@@ -77,7 +77,7 @@ func (p Profile) tcpProtocols(tlsEnabled bool) *http.Protocols {
 	return protocols
 }
 
-func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, handle func(context.Context, net.Conn)) http.Handler {
+func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan struct{}, timeout time.Duration, handle func(context.Context, net.Conn)) http.Handler {
 	path := endpoint.EscapedPath()
 	var alternatePath string
 	if p.Network == "grpc" {
@@ -89,7 +89,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 	}
 	var split http.Handler
 	if p.Network == "xhttp" {
-		split = p.splitHandler(ctx, handle)
+		split = p.splitHandler(ctx, timeout, handle)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -112,7 +112,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			return
 		}
 		if p.Network == "ws" {
-			p.serveWebSocket(ctx, w, r, path, handle)
+			p.serveWebSocket(ctx, w, r, path, timeout, handle)
 			return
 		}
 		grpcMulti := p.GRPCMode == "multi"
@@ -124,7 +124,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			grpcMulti = !grpcMulti
 		}
 		if p.Network == "httpupgrade" || p.Network == "http" && !p.HTTP2 {
-			p.serveHTTP1(ctx, w, r, handle)
+			p.serveHTTP1(ctx, w, r, timeout, handle)
 			return
 		}
 		method := http.MethodPost
@@ -145,7 +145,7 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			w.Header().Set("Trailer", "Grpc-Status")
 		}
 		ctrl := http.NewResponseController(w)
-		if ctrl.Flush() != nil {
+		if flushHandshake(ctrl, timeout) != nil {
 			return
 		}
 		stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl, local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
@@ -158,6 +158,20 @@ func (p Profile) handler(ctx context.Context, endpoint *url.URL, slots chan stru
 			w.Header().Set("Grpc-Status", "0")
 		}
 	})
+}
+
+// The request header timeout ends before the handler writes its response.
+// Bound that write independently and clear the deadline before relaying data.
+func handshakeWriteDeadline(setDeadline func(time.Time) error, timeout time.Duration) func() {
+	if timeout <= 0 || setDeadline(time.Now().Add(timeout)) != nil {
+		return func() {}
+	}
+	return func() { _ = setDeadline(time.Time{}) }
+}
+
+func flushHandshake(ctrl *http.ResponseController, timeout time.Duration) error {
+	defer handshakeWriteDeadline(ctrl.SetWriteDeadline, timeout)()
+	return ctrl.Flush()
 }
 
 type httpAddr string

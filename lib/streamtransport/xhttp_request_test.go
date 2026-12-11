@@ -40,7 +40,7 @@ func TestXHTTPIndependentRequestLayout(t *testing.T) {
 		DownloadXHTTP: XHTTPLayout{Session: "cookie", SessionKey: "session", Sequence: "query",
 			PaddingObfs: true, PaddingWhere: "query", Padding: LimitRange{241, 241}, Headers: "X-Route: download"},
 	}
-	handler := p.splitHandler(t.Context(), func(_ context.Context, c net.Conn) { _, _ = io.Copy(c, c) })
+	handler := p.splitHandler(t.Context(), time.Second, func(_ context.Context, c net.Conn) { _, _ = io.Copy(c, c) })
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/read" && r.Header.Get("X-Route") != "download" {
 			t.Error("download request omitted the independent header")
@@ -89,7 +89,7 @@ func TestXHTTPOverlappingDownloadRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := false
-	handler := p.splitHandler(t.Context(), func(context.Context, net.Conn) { opened = true })
+	handler := p.splitHandler(t.Context(), time.Second, func(context.Context, net.Conn) { opened = true })
 	ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, new(net.TCPAddr))
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://relay.test/packet/12345", nil)
 	r.Header.Set("Referer", "http://relay.test/packet/?x_padding="+strings.Repeat("X", 128))
@@ -211,7 +211,7 @@ func TestXHTTPRejectsWrongPaddingAndLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := p.splitHandler(t.Context(), func(context.Context, net.Conn) { t.Error("unexpected stream") })
+	handler := p.splitHandler(t.Context(), time.Second, func(context.Context, net.Conn) { t.Error("unexpected stream") })
 	for _, tc := range []struct {
 		name   string
 		change func(*http.Request)
@@ -308,7 +308,7 @@ func TestXHTTPTokenishPaddingAndStreamMethod(t *testing.T) {
 	r := p.xhttpRequest(ctx, x.Method, endpoint, "", "", strings.NewReader("data"), nil)
 	r.ProtoMajor = 2
 	w := httptest.NewRecorder()
-	handler := p.splitHandler(ctx, func(_ context.Context, c net.Conn) { _, _ = io.Copy(c, c) })
+	handler := p.splitHandler(ctx, time.Second, func(_ context.Context, c net.Conn) { _, _ = io.Copy(c, c) })
 	handler.ServeHTTP(w, r)
 	if w.Code != http.StatusOK || w.Body.String() != "data" || w.Header().Get("Content-Type") != "" ||
 		w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Accel-Buffering") != "no" {

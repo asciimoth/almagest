@@ -163,6 +163,9 @@ func (c *V2RayQUICClient) carrier(ctx context.Context, failed *quic.Conn) (*quic
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if c.lifetime.Err() != nil {
 		return nil, net.ErrClosed
 	}
@@ -192,6 +195,10 @@ func (c *V2RayQUICClient) carrier(ctx context.Context, failed *quic.Conn) (*quic
 	if err != nil {
 		return nil, err
 	}
+	if c.lifetime.Err() != nil {
+		carrier.closeTransport()
+		return nil, net.ErrClosed
+	}
 	c.active = carrier
 	return carrier.Conn, nil
 }
@@ -205,6 +212,15 @@ func (c *V2RayQUICClient) Open(ctx context.Context) (net.Conn, error) {
 		}
 		stream, err := conn.OpenStreamSync(ctx)
 		if err == nil {
+			err = ctx.Err()
+			if err == nil && c.lifetime.Err() != nil {
+				err = net.ErrClosed
+			}
+			if err != nil {
+				stream.CancelRead(0)
+				stream.CancelWrite(0)
+				return nil, err
+			}
 			return &quicStream{Stream: stream, conn: conn}, nil
 		}
 		// Stream creation can observe carrier loss before Conn.Context is canceled.
@@ -281,6 +297,9 @@ func (p Profile) ServeV2RayQUIC(ctx context.Context, network gonnect.Network, ad
 	if err := requireQUICVersion(cfg); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	packet, err := p.QUICPacket.codec()
 	if err != nil {
 		return err
@@ -318,7 +337,9 @@ func (p Profile) ServeV2RayQUIC(ctx context.Context, network gonnect.Network, ad
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ready(socket.LocalAddr())
+	if ready != nil {
+		ready(socket.LocalAddr())
+	}
 	for {
 		conn, err := listener.Accept(ctx)
 		if err != nil {

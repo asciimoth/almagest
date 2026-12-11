@@ -132,8 +132,8 @@ for export. It closes the connection if REALITY authentication fails.
 
 Choose one DNS name and one short ID from the server's lists. The short ID
 accepts zero to eight bytes in hexadecimal. Almagest sends handshake version
-`1.8.2` and the current Unix time in whole seconds. The server's version range
-must include `1.8.2`.
+`1.8.4` and the current Unix time in whole seconds. The server's version range
+must include `1.8.4`.
 
 For gRPC over REALITY, use empty flow and set VLESS encryption to `none`.
 Almagest starts HTTP/2 after the REALITY handshake, as Xray does. Leave the
@@ -205,9 +205,12 @@ share links with a positive `ed`, set `eh=` to put early bytes in the path.
 Omitting `eh` uses `Sec-WebSocket-Protocol`.
 
 The gRPC mode `gun` uses `/SERVICE/Tun` by default. Select `multi` for
-`/SERVICE/TunMulti`. An empty service name uses `//Tun` or `//TunMulti`. The
-client escapes a service name as one path segment. For a custom method, enter
-the full path in **gRPC service name**, for example `/graph/rpc/Batch`.
+`/SERVICE/TunMulti`. An Almagest listener accepts both standard methods for the
+configured service. An empty service name uses `//Tun` or `//TunMulti`. The
+client escapes a service name as one path segment. For custom methods, enter a
+full path in **gRPC service name**. Use `/graph/rpc/Batch|BatchMulti` to give
+each mode its own method, or `/graph/rpc/Batch` and match the mode on both
+peers.
 
 For `httpupgrade`, match the HTTP host and path. For sing-box `http`, also match
 **HTTP method** (default `PUT`). Built-in TLS defaults to HTTP/2. External TLS
@@ -224,18 +227,19 @@ XHTTP with `packetaddr`, use Almagest at both ends. The client first connects
 through **out**, completes TLS, then opens the HTTP stream and sends the VLESS
 request. The HTTP host can differ from the dial address and certificate name.
 
-| Transport | Peer settings                                                                  |
-| --------- | ------------------------------------------------------------------------------ |
-| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages.          |
-| `grpc`    | Match the HTTP authority and service name. Use HTTP/2 and match the gRPC mode. |
-| `xhttp`   | Match the host, path, mode, and HTTP version.                                  |
+| Transport | Peer settings                                                         |
+| --------- | --------------------------------------------------------------------- |
+| `ws`      | Match the host and path. Use HTTP/1.1 with binary WebSocket messages. |
+| `grpc`    | Match the HTTP authority and service name. Use HTTP/2.                |
+| `xhttp`   | Match the host, path, mode, and HTTP version.                         |
 
 XHTTP uses HTTP/2 by default. Set **ALPN** to `http/1.1` to use `packet-up` with
 a cleartext Xray peer or with ordinary TLS. When you import a cleartext Xray
 link without an `alpn` field, add `alpn=http%2F1.1` to the link to select
-HTTP/1.1. To use `stream-up` with an HTTP/1.1 Xray 26.11.9 server, set
-`scStreamUpServerSecs` to `-1` on the server. `stream-one` requires HTTP/2 or
-HTTP/3.
+HTTP/1.1. With an HTTP/1.1 Xray 26.11.9 `stream-up` server, set
+`scStreamUpServerSecs` to `-1` if you want to disable upload-response
+keepalives. Almagest also supports direct HTTP/1.1 `stream-one` connections with
+cleartext or ordinary TLS.
 
 For HTTP/3, set **ALPN** to `h3` and use built-in TLS. The **out** network must
 support UDP to the peer. For a split profile, set **Download ALPN** to

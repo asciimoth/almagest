@@ -96,7 +96,7 @@ func (ss *splitSessions) waitUpload(ctx context.Context, s *splitSession, seq ui
 	}
 }
 
-func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, net.Conn)) http.Handler {
+func (p Profile) splitHandler(ctx context.Context, timeout time.Duration, handle func(context.Context, net.Conn)) http.Handler {
 	ss := &splitSessions{sessions: make(map[string]*splitSession)}
 	up, _ := p.endpoint()
 	downProfile := p.downloadProfile()
@@ -155,7 +155,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			if p.HTTP1 {
 				w.Header().Set("Connection", "close")
 			}
-			if ctrl.Flush() == nil {
+			if flushHandshake(ctrl, timeout) == nil {
 				stream := &serverStream{body: r.Body, reader: r.Body, writer: w, ctrl: ctrl,
 					local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr),
 					interruptBodyRead: p.HTTP1}
@@ -171,7 +171,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 		finish := func() { ss.finish(id, s) }
 		if download {
 			defer finish()
-			if ctrl.Flush() != nil {
+			if flushHandshake(ctrl, timeout) != nil {
 				return
 			}
 			conn := &serverStream{body: s.input, reader: s.input, writer: w, ctrl: ctrl, local: r.Context().Value(http.LocalAddrContextKey).(net.Addr), remote: httpAddr(r.RemoteAddr)}
@@ -208,7 +208,7 @@ func (p Profile) splitHandler(ctx context.Context, handle func(context.Context, 
 			}
 		}()
 		if sequence == "" {
-			if ctrl.Flush() != nil {
+			if flushHandshake(ctrl, timeout) != nil {
 				finish()
 				return
 			}

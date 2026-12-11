@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/net/http/httpguts"
 )
@@ -131,7 +132,7 @@ func (p Profile) http1Client(endpoint *url.URL, c net.Conn) (net.Conn, error) {
 	}
 }
 
-func (p Profile) serveHTTP1(ctx context.Context, w http.ResponseWriter, r *http.Request, handle func(context.Context, net.Conn)) {
+func (p Profile) serveHTTP1(ctx context.Context, w http.ResponseWriter, r *http.Request, timeout time.Duration, handle func(context.Context, net.Conn)) {
 	if r.Method != p.httpMethod() || r.ProtoMajor != 1 || len(r.TransferEncoding) != 0 || p.Network == "httpupgrade" && (r.ProtoMinor != 1 || !upgradeHeaders(r.Header) || r.ContentLength > 0) {
 		http.NotFound(w, r)
 		return
@@ -156,7 +157,10 @@ func (p Profile) serveHTTP1(ctx context.Context, w http.ResponseWriter, r *http.
 	defer conn.Close() //nolint:errcheck
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if _, err = io.WriteString(conn, response+"\r\n"); err == nil {
+	clear := handshakeWriteDeadline(conn.SetWriteDeadline, timeout)
+	_, err = io.WriteString(conn, response+"\r\n")
+	clear()
+	if err == nil {
 		handle(ctx, &bufferedConn{Conn: conn, reader: rw.Reader})
 	}
 }

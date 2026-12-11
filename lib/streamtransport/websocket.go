@@ -182,7 +182,7 @@ func (c *earlyWebSocket) Close() error {
 	return err
 }
 
-func (p Profile) serveWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, path string, handle func(context.Context, net.Conn)) {
+func (p Profile) serveWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, path string, timeout time.Duration, handle func(context.Context, net.Conn)) {
 	actual := r.URL.EscapedPath()
 	encoded := ""
 	if p.MaxEarlyData > 0 && p.EarlyDataHeaderName == "" && strings.HasPrefix(actual, path) {
@@ -202,7 +202,9 @@ func (p Profile) serveWebSocket(ctx context.Context, w http.ResponseWriter, r *h
 		http.Error(w, "invalid early data", http.StatusBadRequest)
 		return
 	}
+	clear := handshakeWriteDeadline(http.NewResponseController(w).SetWriteDeadline, timeout)
 	ws, err := websocket.Accept(w, r, nil)
+	clear()
 	if err != nil {
 		return
 	}

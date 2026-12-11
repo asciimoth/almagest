@@ -340,7 +340,7 @@ uses `mlkem768x25519plus.native.1rtt.PUBLIC_KEY` on its outbound and
 private key in a node-scoped secret. TLS completes before the encryption
 handshake, then VLESS authenticates the UUID. The node uses the Xray-derived
 encryption package in the existing Mihomo dependency. The upstream Xray 26.3.27
-encryption package also compiles with the project's Go 1.26.11.
+encryption package also compiles with the project's Go 1.26.12.
 
 The following encryption fixtures also run Xray 26.3.27 in both roles. Each runs
 over built-in TLS and over a separate TLS wrapper (the `-external` suffix).

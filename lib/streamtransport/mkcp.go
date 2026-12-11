@@ -414,6 +414,9 @@ func ServeMKCP(ctx context.Context, route gonnect.Network, address, seed string,
 
 // ServeMKCP accepts graph UDP streams with the profile's packet masks.
 func (p Profile) ServeMKCP(ctx context.Context, route gonnect.Network, address string, limit int, ready func(net.Addr), handle func(context.Context, net.Conn)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	masks, err := p.mkcpPacketMasks()
 	if err != nil {
 		return err
@@ -451,7 +454,9 @@ func (p Profile) ServeMKCP(ctx context.Context, route gonnect.Network, address s
 	// Each send owns the listener's write deadline until it finishes.
 	var sendMu sync.Mutex
 	packet := make([]byte, mkcpMaxDatagram)
-	ready(socket.LocalAddr())
+	if ready != nil {
+		ready(socket.LocalAddr())
+	}
 	for {
 		n, peer, err := readPacket(packet)
 		if err != nil {

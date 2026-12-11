@@ -81,7 +81,7 @@ func TestXmuxRequestAndSessionLimits(t *testing.T) {
 			counts := map[string]int{}
 			var mu sync.Mutex
 			endpoint, _ := p.endpoint()
-			handler := p.handler(t.Context(), endpoint, make(chan struct{}, 16), func(_ context.Context, c net.Conn) {
+			handler := p.handler(t.Context(), endpoint, make(chan struct{}, 16), time.Second, func(_ context.Context, c net.Conn) {
 				defer c.Close() //nolint:errcheck
 				_, _ = io.Copy(c, c)
 			})
@@ -220,7 +220,7 @@ func TestXHTTP1SplitPool(t *testing.T) {
 					}
 				}()
 			} else {
-				handler := p.handler(t.Context(), endpoint, make(chan struct{}, 16), handle)
+				handler := p.handler(t.Context(), endpoint, make(chan struct{}, 16), time.Second, handle)
 				peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if tc.mode == "packet-up" && r.Method == http.MethodPost && r.ProtoMajor == 1 {
 						w.Header().Set("Connection", "close")
