@@ -125,10 +125,10 @@ func TestECHInnerCertificate(t *testing.T) {
 	}
 }
 
-func newECHTestKey(t *testing.T) tls.EncryptedClientHelloKey {
+func newECHTestKey(t testing.TB) tls.EncryptedClientHelloKey {
 	t.Helper()
 	kem := hpke.DHKEM(ecdh.X25519())
-	key, err := kem.GenerateKey()
+	key, err := kem.DeriveKeyPair(make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

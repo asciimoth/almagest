@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/asciimoth/almagest/lib/logging"
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/testkit/e2etest"
+	"github.com/asciimoth/almagest/lib/testkit/httpe2etest"
 	"github.com/asciimoth/almagest/lib/testkit/networktest"
 	"github.com/asciimoth/almagest/lib/vless"
 	"github.com/asciimoth/formular"
@@ -199,4 +201,80 @@ func TestVLESSNodeLifecycle(t *testing.T) {
 		assertDeleted()
 		undoDelete()
 	}
+}
+
+func TestVLESSNodesRejectInvalidLiveEdits(t *testing.T) {
+	graph := newVLESSStack()
+	address := graph.addVLESS(t, "carrier", "carrier", "service", stackLoopback, "raw", "")
+	target := graph.addHTTP("VLESS client", "service", stackLoopback, t.Name())
+	e := graph.start(t)
+	client, server := stackNode(e, "VLESS client"), stackNode(e, "VLESS server")
+	httpClient, httpServer := stackNode(e, "HTTP client"), stackNode(e, "HTTP server")
+	e.SubscribeMenus(client, server, httpClient, httpServer)
+	waitVLESSStack(e, address)
+	httpOps := httpe2etest.NewHTTPOps(e)
+	httpOps.WaitServerListening(httpServer, target)
+	httpOps.WaitClientReady(httpClient)
+	probe := func() {
+		t.Helper()
+		previous := httpOps.ServerLogCount(httpServer, "GET /stack")
+		httpOps.AssertClientRequestReturns(httpClient, t.Name(), 3*time.Second)
+		httpOps.WaitServerLogCountAbove(httpServer, "GET /stack", previous)
+	}
+	probe()
+
+	for _, validation := range []struct {
+		node              uint64
+		field, value, err string
+	}{
+		{client, "address", "bad-address", "host and numeric port"},
+		{client, "echConfigList", "invalid base64", "base64 ECHConfigList"},
+		{server, "echKeySecret", "missing", "ECH key secret unavailable"},
+	} {
+		e.SendNodeFormularMsg(almagest.MainWorkspace, validation.node, formular.FieldValidateMessage{
+			MessageBase: e2etest.FormMessageBase(formular.MessageFieldValidate, validation.node),
+			Field:       formular.FieldRef{BlockID: "config", FieldID: validation.field},
+			Value:       validation.value,
+		})
+		e2etest.Eventually(t, func() bool {
+			item, ok := e.MenuItem(validation.node, "config", validation.field)
+			return ok && item.Field != nil && strings.Contains(item.StatusText, validation.err)
+		}, "validation error for %s containing %q", validation.field, validation.err)
+	}
+
+	for _, edit := range []struct {
+		name   string
+		node   uint64
+		values map[string]any
+		want   string
+	}{
+		{"client recipient", client, map[string]any{"address": "bad-address"}, "host and numeric port"},
+		{"client UUID", client, map[string]any{"uuidSecret": "missing"}, "UUID secret unavailable"},
+		{"server UUID", server, map[string]any{"users": []formular.ArrayElementValue{{
+			ID: "peer", Template: "user", Values: map[string]any{"uuidSecret": "missing"},
+		}}}, "check the UUID secret"},
+		{"server decryption key", server, map[string]any{
+			"decryption": "mlkem768x25519plus.native.0s", "decryptionSecret": "missing",
+		}, "VLESS decryption key unavailable"},
+	} {
+		applyConfig(e, edit.node, edit.values)
+		e2etest.Eventually(t, func() bool {
+			item, ok := e.MenuItem(edit.node, "config", "configError")
+			return ok && strings.Contains(item.Text, edit.want)
+		}, "%s config error containing %q", edit.name, edit.want)
+		waitVLESSStack(e, address)
+		probe()
+	}
+
+	applyConfig(e, client, map[string]any{"shareLabel": "updated client"})
+	applyConfig(e, server, map[string]any{"users": []formular.ArrayElementValue{{
+		ID: "peer", Template: "user", Values: map[string]any{"name": "Updated peer", "uuidSecret": "vless-stack-uuid"},
+	}}})
+	for _, node := range []uint64{client, server} {
+		e2etest.Eventually(t, func() bool {
+			_, found := e.MenuItem(node, "config", "configError")
+			return !found
+		}, "config error to clear for node %d", node)
+	}
+	probe()
 }
