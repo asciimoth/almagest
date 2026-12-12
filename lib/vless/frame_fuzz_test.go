@@ -3,8 +3,10 @@ package vless
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -128,6 +130,109 @@ func samePacketFrame(a, b packetFrame) bool {
 		a.destination == b.destination && bytes.Equal(a.payload, b.payload)
 }
 
+func FuzzVLESSPacketRoundTrip(f *testing.F) {
+	for i := range vlessPacketEncodings {
+		f.Add(uint8(i), "192.0.2.1:53", []byte("query"), uint16(3), uint64(1), uint8(0), uint32(1), uint32(0))
+		f.Add(uint8(i), "[2001:db8::1]:65535", []byte{}, uint16(0), uint64(0), uint8(1), uint32(13), uint32(0))
+	}
+	f.Add(uint8(2), "backend.test:53", []byte("query"), uint16(65535), uint64(42), uint8(0), uint32(25), uint32(0))
+	f.Add(uint8(2), "", []byte{}, uint16(1), uint64(0), uint8(2), uint32(5), uint32(0))
+	f.Add(uint8(2), "", []byte{}, uint16(2), uint64(0), uint8(3), uint32(0), uint32(0))
+	f.Add(uint8(3), "backend.test:443", []byte("query"), uint16(0), uint64(0), uint8(0), uint32(10), uint32(0))
+	f.Add(uint8(1), "backend.test:53", []byte("query"), uint16(0), uint64(0), uint8(0), uint32(0), uint32(0))
+	f.Add(uint8(1), "192.0.2.1:53", []byte{'x'}, uint16(0), uint64(0), uint8(0), uint32(0), uint32(maxDatagram))
+
+	f.Fuzz(func(t *testing.T, kind uint8, address string, payload []byte, id uint16, globalID uint64, mode uint8, split, minSize uint32) {
+		if len(address) > 512 || len(payload) > maxDatagram+1 {
+			return
+		}
+		payload = repeatFuzzPayload(payload, int(minSize%(maxDatagram+2)))
+		encoding := vlessPacketEncodings[int(kind)%len(vlessPacketEncodings)]
+		want := packetFrame{payload: payload}
+		if encoding == "xudp" {
+			want.id = id
+			switch mode % 4 {
+			case 0:
+				want.status = vmess.StatusNew
+				binary.BigEndian.PutUint64(want.globalID[:], globalID)
+			case 1:
+				want.status = vmess.StatusKeep
+			default:
+				want.status = vmess.StatusEnd
+				want.failed = mode%4 == 3
+				want.payload = nil
+			}
+		}
+		if encoding != "none" && want.status != vmess.StatusEnd {
+			var err error
+			want.destination, err = parseDestination("udp", address)
+			if err != nil {
+				return
+			}
+		}
+		limit := maxDatagram
+		if encoding == "packetaddr" {
+			limit -= packetaddr.AddressSerializer.AddrPortLen(want.destination)
+		}
+		var encoded bytes.Buffer
+		n, err := writeFrame(&encoded, encoding, want)
+		if len(want.payload) > limit || (encoding == "packetaddr" && !want.destination.IsIP()) {
+			if !errors.Is(err, errPacketFrame) || n != 0 || encoded.Len() != 0 {
+				t.Fatalf("%s: rejected datagram wrote %d bytes, got %v", encoding, n, err)
+			}
+			return
+		}
+		if err != nil || n == 0 || n != int64(encoded.Len()) {
+			t.Fatalf("%s: wrote %d bytes (buffer has %d), got %v", encoding, n, encoded.Len(), err)
+		}
+
+		// Follow the frame with a sentinel to detect a read that consumes
+		// bytes from the next frame, including after a deadline.
+		const suffix = "next frame"
+		encoded.WriteString(suffix)
+		carrier := &interruptedReader{source: bytes.NewReader(encoded.Bytes()), beforeTimeout: int(split % uint32(n))}
+		reader := packetReader(carrier)
+		if _, err := readFrame(reader, encoding); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("%s: interrupted frame returned %v", encoding, err)
+		}
+		got, err := readFrame(reader, encoding)
+		if err != nil || !samePacketFrame(got, want) {
+			t.Fatalf("%s: frame changed after deadline (status %d, id %d, destination %v, payload size %d): %v",
+				encoding, got.status, got.id, got.destination, len(got.payload), err)
+		}
+		if remaining, err := io.ReadAll(reader); err != nil || string(remaining) != suffix {
+			t.Fatalf("%s: frame decoder did not preserve the suffix: %v", encoding, err)
+		}
+	})
+}
+
+// repeatFuzzPayload lets small corpus entries exercise large frame boundaries.
+func repeatFuzzPayload(payload []byte, size int) []byte {
+	if len(payload) == 0 || len(payload) >= size {
+		return payload
+	}
+	return bytes.Repeat(payload, 1+(size-1)/len(payload))[:size]
+}
+
+// interruptedReader injects one deadline after beforeTimeout bytes.
+type interruptedReader struct {
+	source        io.Reader
+	beforeTimeout int
+}
+
+func (r *interruptedReader) Read(p []byte) (int, error) {
+	if r.beforeTimeout < 0 {
+		return r.source.Read(p)
+	}
+	if r.beforeTimeout == 0 {
+		r.beforeTimeout = -1
+		return 0, os.ErrDeadlineExceeded
+	}
+	n, err := r.source.Read(p[:min(len(p), r.beforeTimeout)])
+	r.beforeTimeout -= n
+	return n, err
+}
+
 func TestVLESSPacketFrameLengthBoundary(t *testing.T) {
 	for _, encoding := range vlessPacketEncodings {
 		t.Run(encoding, func(t *testing.T) {
@@ -175,9 +280,12 @@ func FuzzVLESSResponse(f *testing.F) {
 		{wire.Version + 1, 0},
 		{},
 	} {
-		f.Add(seed)
+		f.Add(seed, uint16(1))
 	}
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Add([]byte{wire.Version, 3, 0x0a, 1, 'f', 'o', 'k'}, uint16(4))
+	addons := protowire.AppendBytes(protowire.AppendTag(nil, 2, protowire.BytesType), make([]byte, 252))
+	f.Add(append([]byte{wire.Version, uint8(len(addons))}, addons...), uint16(1+len(addons)))
+	f.Fuzz(func(t *testing.T, data []byte, split uint16) {
 		conn := &responseConn{reader: bufio.NewReader(iotest.OneByteReader(bytes.NewReader(data)))}
 		err := wire.ReadResponse(conn)
 		if len(data) > 0 && data[0] != wire.Version && !errors.Is(err, errInvalidResponseVersion) {
@@ -193,12 +301,29 @@ func FuzzVLESSResponse(f *testing.F) {
 		if err != nil || len(data) < 2 || len(data) < 2+int(data[1]) || !bytes.Equal(got, data[2+int(data[1]):]) {
 			t.Fatalf("response decoder returned the wrong application bytes: %v", err)
 		}
+		carrier := &interruptedReader{source: bytes.NewReader(data), beforeTimeout: int(split) % (2 + int(data[1]))}
+		conn = &responseConn{reader: bufio.NewReader(carrier)}
+		if err := wire.ReadResponse(conn); !errors.Is(err, os.ErrDeadlineExceeded) || conn.headerReady {
+			t.Fatalf("interrupted response returned %v, header ready = %t", err, conn.headerReady)
+		}
+		if err := wire.ReadResponse(conn); err != nil {
+			t.Fatalf("response could not be retried: %v", err)
+		}
+		if retried, err := io.ReadAll(conn); err != nil || !bytes.Equal(got, retried) {
+			t.Fatalf("response retry changed application bytes: %v", err)
+		}
 	})
 }
 
 func FuzzVLESSMuxCarrier(f *testing.F) {
-	f.Add([]byte{0, 5, 0, 0, vmess.StatusNew, vmess.OptionData, vmess.NetworkUDP})
-	f.Add([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, 0, 0, 5, 0, 1, vmess.StatusNew, 0, vmess.NetworkTCP})
+	udp := []byte{0, 5, 0, 0, vmess.StatusNew, vmess.OptionData, vmess.NetworkUDP}
+	tcp := []byte{0, 5, 0, 0, vmess.StatusNew, 0, vmess.NetworkTCP}
+	f.Add(udp)
+	f.Add(tcp)
+	pooledUDP := bytes.Clone(udp)
+	pooledUDP[3] = 1
+	f.Add(append([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, 0}, pooledUDP...))
+	f.Add(append([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, vmess.OptionData, 0, 1, 'p'}, tcp...))
 	f.Add([]byte{0, 5, 0, 1, vmess.StatusNew})
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -218,6 +343,23 @@ func FuzzVLESSMuxCarrier(f *testing.F) {
 		got, err := io.ReadAll(parsed)
 		if err != nil || !bytes.HasSuffix(data, got) || len(got) < 7 || got[4] != vmess.StatusNew {
 			t.Fatalf("mux sniffing failed to preserve the opening frame: %v", err)
+		}
+		wantPooled := got[6] == vmess.NetworkTCP || binary.BigEndian.Uint16(got[2:4]) != 0
+		if pooled != wantPooled {
+			t.Fatalf("mux carrier pooled = %t, want %t", pooled, wantPooled)
+		}
+		// Only complete keepalives can be discarded before replaying New.
+		if offset := len(data) - len(got); offset > 0 {
+			skipped := packetReader(bytes.NewReader(data[:offset]))
+			for {
+				frame, err := readFrame(skipped, "xudp")
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil || frame.status != vmess.StatusKeepAlive {
+					t.Fatalf("mux sniffing discarded data other than a keepalive: %v", err)
+				}
+			}
 		}
 		replayed, err := io.ReadAll(next)
 		if err != nil || !bytes.Equal(got, replayed) {
