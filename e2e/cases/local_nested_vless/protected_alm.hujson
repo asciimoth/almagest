@@ -1,0 +1,16 @@
+{
+	"Admin": {
+		"Web": 0,
+		"Unix": "%E2E_ADMIN_SOCK%",
+	},
+	"Secrets": {
+		"outer-peer": {
+			"Value": "%OUTER_UUID%",
+			"Nodes": ["Outer Client", "Outer Server"],
+		},
+		"inner-peer": {
+			"Value": "%INNER_UUID%",
+			"Nodes": ["Inner Client", "Inner Server"],
+		},
+	},
+}

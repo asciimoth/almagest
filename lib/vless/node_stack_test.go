@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,30 @@ func TestHTTPOverVLESSNodes(t *testing.T) {
 			e := graph.start(t)
 			waitVLESSStack(e, address)
 			checkStackHTTP(e, target, t.Name())
+		})
+	}
+}
+
+func TestNestedVLESSNodes(t *testing.T) {
+	for _, tc := range []struct{ outer, outerEncoding, inner, innerEncoding string }{
+		{outer: "raw", inner: "raw", innerEncoding: "native"},
+		{outer: "ws", inner: "xhttp", innerEncoding: "xudp"},
+		// mKCP needs the outer pair to relay UDP even for the HTTP request.
+		{outer: "raw", outerEncoding: "xudp", inner: "kcp", innerEncoding: "packetaddr"},
+		{outer: "ws", outerEncoding: "packetaddr", inner: "kcp", innerEncoding: "native"},
+	} {
+		t.Run(tc.inner+"_over_"+tc.outer, func(t *testing.T) {
+			graph := newVLESSStack()
+			outer := graph.addVLESSPair(t, "outer", "carrier", "carrier", "transit", stackLoopback, tc.outer, tc.outerEncoding)
+			inner := graph.addVLESSPair(t, "inner", "outer client", "transit", "service", stackLoopback, tc.inner, tc.innerEncoding)
+			target := graph.addHTTP("inner client", "service", stackLoopback, t.Name())
+			udpPort := graph.addUDPPing("inner client", "service", t.Name())
+
+			e := graph.start(t)
+			waitVLESSPair(e, "outer", outer)
+			waitVLESSPair(e, "inner", inner)
+			checkStackHTTP(e, target, t.Name())
+			checkStackUDPPing(e, udpPort, t.Name())
 		})
 	}
 }
@@ -167,13 +192,19 @@ func (g *vlessStack) start(t *testing.T) *e2etest.NodeE2E {
 
 func (g *vlessStack) addVLESS(t *testing.T, clientCarrier, serverCarrier, proxy, host, transport, packetEncoding string) string {
 	t.Helper()
+	return g.addVLESSPair(t, "VLESS", clientCarrier, serverCarrier, proxy, host, transport, packetEncoding)
+}
+
+func (g *vlessStack) addVLESSPair(t *testing.T, name, clientCarrier, serverCarrier, proxy, host, transport, packetEncoding string) string {
+	t.Helper()
 	address := stackAddress(host, e2etest.TestPort())
 	id, err := uuid.NewV4()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const secret = "vless-stack-uuid"
-	g.secrets.SetSecret(secret, storage.Secret{Value: id.String()}, "VLESS client", "VLESS server")
+	clientName, serverName := name+" client", name+" server"
+	secret := strings.ToLower(name) + "-stack-uuid"
+	g.secrets.SetSecret(secret, storage.Secret{Value: id.String()}, clientName, serverName)
 	client := map[string]any{
 		"Class": vless.NodeTypeVlessClient, "Links": []string{stackNetworkLink("out", clientCarrier)},
 		"address": address, "network": transport, "tlsEnabled": false, "uuidSecret": secret,
@@ -192,8 +223,8 @@ func (g *vlessStack) addVLESS(t *testing.T, clientCarrier, serverCarrier, proxy,
 		client["udpEnabled"], server["udpEnabled"] = true, true
 		client["packetEncoding"] = packetEncoding
 	}
-	g.nodes["VLESS client"] = client
-	g.nodes["VLESS server"] = server
+	g.nodes[clientName] = client
+	g.nodes[serverName] = server
 	return address
 }
 
@@ -299,8 +330,13 @@ func stackNode(e *e2etest.NodeE2E, name string) uint64 {
 
 func waitVLESSStack(e *e2etest.NodeE2E, address string) {
 	e.T.Helper()
-	e.WaitNodeLabel(stackNode(e, "VLESS server"), address)
-	e.WaitNodeLabel(stackNode(e, "VLESS client"), address)
+	waitVLESSPair(e, "VLESS", address)
+}
+
+func waitVLESSPair(e *e2etest.NodeE2E, name, address string) {
+	e.T.Helper()
+	e.WaitNodeLabel(stackNode(e, name+" server"), address)
+	e.WaitNodeLabel(stackNode(e, name+" client"), address)
 }
 
 func waitStackSOCKS(e *e2etest.NodeE2E, port int) {
