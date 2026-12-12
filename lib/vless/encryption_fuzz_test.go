@@ -2,15 +2,86 @@ package vless
 
 import (
 	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/mlkem"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/logging"
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/pasta/pasta"
+	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
+	wire "github.com/sagernet/sing-vmess/vless"
 )
+
+func FuzzVLESSPeerEncryptionKeys(f *testing.F) {
+	const profile = encMethod + ".random.15-30s.100-35-35"
+	private := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	seed := base64.RawURLEncoding.EncodeToString(make([]byte, mlkem.SeedSize))
+	for _, tc := range []struct{ settings, keys string }{
+		{profile, private},
+		{profile, seed},
+		{profile, private + "." + seed},
+		{encMethod + ".native.0s", private},
+		{encMethod + ".xorpub.65535s", private},
+		{encMethod + ".random.30-15s", private},
+		{profile, ""},
+		{profile, private + ".invalid"},
+		{"invalid", private},
+	} {
+		f.Add(tc.settings, tc.keys)
+	}
+	f.Fuzz(func(t *testing.T, settings, keys string) {
+		if len(settings)+len(keys) > 4096 {
+			return
+		}
+		peer, err := peerEncryption(settings, keys)
+		if err != nil {
+			return
+		}
+		fields := strings.Split(peer, ".")
+		original := strings.Split(settings, ".")
+		privateKeys := strings.Split(keys, ".")
+		if len(fields) != 3+len(privateKeys) || fields[0] != encMethod || fields[1] != original[1] {
+			t.Fatalf("exported peer encryption profile has wrong framing: %q", peer)
+		}
+		if fields[2] != "0rtt" && fields[2] != "1rtt" {
+			t.Fatalf("exported invalid session mode: %q", fields[2])
+		}
+		for i, key := range privateKeys {
+			raw, err := encryptionKey(key, mlkem.SeedSize)
+			if err != nil {
+				t.Fatal("accepted invalid private key")
+			}
+			public, err := base64.RawURLEncoding.Strict().DecodeString(fields[i+3])
+			if err != nil {
+				t.Fatalf("exported invalid public key: %v", err)
+			}
+			if len(raw) == mlkem.SeedSize {
+				private, err := mlkem.NewDecapsulationKey768(raw)
+				if err != nil || !bytes.Equal(public, private.EncapsulationKey().Bytes()) {
+					t.Fatal("ML-KEM public key does not match its private seed")
+				}
+			} else {
+				private, err := ecdh.X25519().NewPrivateKey(raw)
+				if err != nil || !bytes.Equal(public, private.PublicKey().Bytes()) {
+					t.Fatal("X25519 public key does not match its private key")
+				}
+			}
+		}
+		if _, err := (config{encryption: peer}).encryptionClient(); err != nil {
+			t.Fatalf("exported peer profile cannot be used by client: %v", err)
+		}
+	})
+}
 
 type recordFuzzCarrier struct {
 	net.Conn
@@ -163,6 +234,186 @@ func FuzzVLESSEncryptedRecordAuthentication(f *testing.F) {
 		}
 		if !client.Expire.Equal(wantExpiry) || rx.pendingTicket.Load() != nil {
 			t.Fatal("record failure changed the wrong ticket or left the failed stream pending")
+		}
+	})
+}
+
+type helloFuzzReader struct {
+	data io.Reader
+	err  error
+}
+
+func (r *helloFuzzReader) Read(p []byte) (int, error) {
+	n, err := r.data.Read(p)
+	if errors.Is(err, io.EOF) && r.err != nil {
+		err, r.err = r.err, nil
+	}
+	return n, err
+}
+
+func FuzzVLESSEncryptionHelloBuffer(f *testing.F) {
+	const helloLimit = maxPaddingLength + 4096
+	f.Add([]byte{}, uint32(0), uint16(0), uint16(0), uint8(0), false)
+	f.Add([]byte("hello and payload"), uint32(0), uint16(5), uint16(0), uint8(1), true)
+	f.Add([]byte("hello and payload"), uint32(0), uint16(5), uint16(3), uint8(2), false)
+	f.Add([]byte("over limit"), uint32(helloLimit+10), uint16(32), uint16(10), uint8(3), true)
+	f.Add([]byte("at limit"), uint32(helloLimit), uint16(0), uint16(0), uint8(0), false)
+
+	f.Fuzz(func(t *testing.T, payload []byte, minSize uint32, finishAt, padding uint16, fragment uint8, fail bool) {
+		if len(payload) > 4096 {
+			return
+		}
+		payload = repeatFuzzPayload(payload, int(minSize%uint32(helloLimit+4097)))
+		var input io.Reader = bytes.NewReader(payload)
+		switch fragment % 4 {
+		case 1:
+			input = iotest.OneByteReader(input)
+		case 2:
+			input = iotest.HalfReader(input)
+		case 3:
+			input = iotest.DataErrReader(input)
+		}
+		source := &helloFuzzReader{data: input}
+		if fail {
+			source.err = io.ErrUnexpectedEOF
+		}
+		carrier := &inboundFuzzConn{input: source}
+		conn := newEncryptionHelloConn(carrier, 0)
+		if n, err := conn.Read(nil); n != 0 || err != nil {
+			t.Fatalf("zero-length read = %d, %v", n, err)
+		}
+		prefix := make([]byte, int(finishAt)%(len(payload)+1))
+		if _, err := io.ReadFull(conn, prefix); err != nil || !bytes.Equal(prefix, payload[:len(prefix)]) {
+			t.Fatalf("hello prefix = %d bytes, %v", len(prefix), err)
+		}
+		conn.finish(int(padding))
+		if err := conn.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		rest, err := io.ReadAll(conn)
+		if !bytes.Equal(rest, payload[len(prefix):]) || (fail && !errors.Is(err, io.ErrUnexpectedEOF)) || (!fail && err != nil) {
+			t.Fatalf("read after hello = %d bytes, %v, want %d bytes", len(rest), err, len(payload)-len(prefix))
+		}
+		var last [1]byte
+		if n, err := conn.Read(last[:]); n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("read after draining carrier = %d, %v, want EOF", n, err)
+		}
+	})
+}
+
+func FuzzVLESSEncryptedHandshakeRoundTrip(f *testing.F) {
+	for mode := range uint8(6) {
+		f.Add(mode, "upload", "download", uint16(0))
+	}
+	f.Add(uint8(0), "", "", uint16(0))
+	f.Add(uint8(2), "upload", "", uint16(0))
+	f.Add(uint8(5), "x", "y", uint16(16385))
+
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		f.Fatal(err)
+	}
+	seed, kem, _, err := encryption.GenMLKEM768("")
+	if err != nil {
+		f.Fatal(err)
+	}
+	w := pasta.NewWorkspace(logging.NewDebugLogFactory(8))
+	f.Cleanup(func() { w.Close() })
+	id, err := w.AddNode(&pasta.BasicNode{}, NodeTypeVlessServer, "server")
+	if err != nil {
+		f.Fatal(err)
+	}
+	user := uuid.UUID{1, 2, 3}
+	protocol, err := wire.NewClient(user.String(), "", nil)
+	if err != nil {
+		f.Fatal(err)
+	}
+
+	f.Fuzz(func(t *testing.T, mode uint8, request, response string, size uint16) {
+		if len(request)+len(response) > 4096 {
+			return
+		}
+		modes := [3]string{"native", "xorpub", "random"}
+		method := encMethod + "." + modes[mode%3]
+		clientKeys, serverKeys := public, private
+		if mode&1 != 0 {
+			clientKeys += "." + kem
+			serverKeys += "." + seed
+		}
+		const padding = ".100-35-35"
+		client := config{encryption: method + ".1rtt" + padding + "." + clientKeys}
+		tx, err := client.encryptionClient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener := config{decryption: method + ".0s" + padding, decryptionSecret: "private"}
+		base := nodekit.Base{W: w, ID: id, Runtime: encryptionTestRuntime{secrets: encryptionTestSecrets{privateKey: serverKeys}}}
+		w.Lock()
+		rx, keys, err := listener.decryptionServer(&base)
+		w.Unlock()
+		if err != nil || keys != serverKeys || rx == nil {
+			t.Fatalf("server encryption settings did not resolve the configured key sequence: %v", err)
+		}
+		defer rx.Close() //nolint:errcheck
+
+		up := repeatFuzzPayload([]byte(request), int(size)%32769)
+		down := repeatFuzzPayload([]byte(response), int(size)%32769)
+		target, origin := net.Pipe()
+		proxy := &dialNetwork{dial: func(_ context.Context, network, address string) (net.Conn, error) {
+			if network != "tcp" || address != "backend.test:80" {
+				return nil, errors.New("unexpected encryption test destination")
+			}
+			return target, nil
+		}}
+		server := inbound{decryption: rx, users: map[uuid.UUID]account{user: {}}, proxy: proxy}
+		raw, peer := net.Pipe()
+		deadline := time.Now().Add(3 * time.Second)
+		_ = raw.SetDeadline(deadline)
+		_ = peer.SetDeadline(deadline)
+		_ = origin.SetDeadline(deadline)
+		backend := make(chan error, 1)
+		go func() {
+			defer origin.Close() //nolint:errcheck
+			got := make([]byte, len(up))
+			if _, err := io.ReadFull(origin, got); err != nil {
+				backend <- err
+				return
+			}
+			if !bytes.Equal(got, up) {
+				backend <- errors.New("VLESS backend received different upload bytes")
+				return
+			}
+			_, err := origin.Write(down)
+			backend <- err
+		}()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			server.serve(t.Context(), peer, 3*time.Second)
+		}()
+		defer func() {
+			_ = raw.Close()
+			_ = target.Close()
+			<-done
+		}()
+
+		network := clientNetwork{client: protocol, encryption: tx, upstream: &dialNetwork{
+			dial: func(context.Context, string, string) (net.Conn, error) { return raw, nil },
+		}}
+		conn, err := network.Dial(t.Context(), "tcp", "backend.test:80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close() //nolint:errcheck
+		if n, err := conn.Write(up); n != len(up) || err != nil {
+			t.Fatalf("encrypted upload = %d, %v, want %d bytes", n, err, len(up))
+		}
+		got := make([]byte, len(down))
+		if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, down) {
+			t.Fatalf("encrypted download did not match %d response bytes: %v", len(down), err)
+		}
+		if err := <-backend; err != nil {
+			t.Fatal(err)
 		}
 	})
 }

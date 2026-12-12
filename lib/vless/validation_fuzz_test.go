@@ -3,6 +3,7 @@ package vless
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
 	M "github.com/sagernet/sing/common/metadata"
@@ -64,6 +66,9 @@ func FuzzVLESSDestination(f *testing.F) {
 		{"udp6", "[fe80::1%eth0]:53"},
 		{"udp6", "192.0.2.1:53"},
 		{"udp6", ":0"},
+		{"tcp4", "0.0.0.0:0"},
+		{"tcp6", "[::]:0"},
+		{"tcp", "example.test:bad-port"},
 		{"tcp", "relay.test:65536"},
 		{"tcp", strings.Repeat("a", 256) + ":80"},
 	} {
@@ -212,6 +217,10 @@ func FuzzVLESSEncryptionSettings(f *testing.F) {
 		{"random.1rtt.100-35-35.100-0-1001.0-0-1", "65536s"},
 		{"native.1rtt.99-35-35", "30-15s"},
 		{"native.1rtt.100-35-35.10-0-100", "15"},
+		{"native.1rtt.100-35-35.0-0-1.100-0-10", "15s"},
+		{"native.1rtt.100-35", "1s"},
+		{"native.1rtt.100-35-1", "1s"},
+		{encMethod + ".native.1rtt.100-35-35", "1s"},
 		{"bad.0rtt", ""},
 	} {
 		f.Add(seed.profile, seed.lifetime)
@@ -291,6 +300,69 @@ func FuzzVLESSRealityListenerPolicy(f *testing.F) {
 		}
 		if int64(policy.maxTimeDiff/time.Millisecond) != int64(clockMS) || policy.maxTimeDiff < 0 {
 			t.Fatalf("invalid clock tolerance %v from %d milliseconds", policy.maxTimeDiff, clockMS)
+		}
+	})
+}
+
+func FuzzVLESSRealityList(f *testing.F) {
+	for _, seed := range []string{
+		`[]`, `["relay.test", ""]`, `["relay.test", 1]`,
+		`[null]`, `{"name":"relay.test"}`, `null`, `"relay.test"`,
+		`["\u0061", false]`, `broken`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 4096 {
+			return
+		}
+		var value any
+		if json.Unmarshal([]byte(raw), &value) != nil {
+			return
+		}
+		got, err := realityList(value)
+		if form, ok := value.(string); ok {
+			want := nodekit.SplitListText(form)
+			for i, field := range want {
+				if field == `""` {
+					want[i] = ""
+				}
+			}
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("form conversion = %q, %v; want %q", got, err, want)
+			}
+			return
+		}
+		values, array := value.([]any)
+		if !array {
+			if err == nil {
+				t.Fatalf("accepted non-array JSON value %T", value)
+			}
+			return
+		}
+		want := make([]string, len(values))
+		for i, item := range values {
+			text, ok := item.(string)
+			if !ok {
+				if err == nil {
+					t.Fatalf("accepted non-string array item %T", item)
+				}
+				return
+			}
+			want[i] = text
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("list conversion = %q, %v; want %q", got, err, want)
+		}
+		fromStrings, err := realityList(want)
+		if err != nil || !slices.Equal(fromStrings, want) {
+			t.Fatalf("string slice conversion = %q, %v; want %q", fromStrings, err, want)
+		}
+		if len(want) > 0 {
+			fromStrings[0] = "changed"
+			if !slices.Equal(got, want) {
+				t.Fatal("list conversion retained a mutable input slice")
+			}
 		}
 	})
 }

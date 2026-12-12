@@ -99,6 +99,33 @@ func FuzzVLESSAddons(f *testing.F) {
 
 var vlessPacketEncodings = [...]string{"none", "packetaddr", "xudp", singPacketEncoding}
 
+func FuzzVLESSXUDPDestinationSerialization(f *testing.F) {
+	for _, host := range []string{"", "relay.test", strings.Repeat("a", 255), strings.Repeat("a", 256), "bad\x00host", "bad\xffhost"} {
+		f.Add(host)
+	}
+	f.Fuzz(func(t *testing.T, host string) {
+		if len(host) > 512 {
+			return
+		}
+		dst := M.Socksaddr{Fqdn: host, Port: 53}
+		var encoded bytes.Buffer
+		n, err := writeFrame(&encoded, "xudp", packetFrame{status: vmess.StatusNew, destination: dst, payload: []byte("query")})
+		if err != nil {
+			if n != 0 || encoded.Len() != 0 {
+				t.Fatalf("failed XUDP serialization wrote %d bytes, %v", n, err)
+			}
+			return
+		}
+		if n != int64(encoded.Len()) {
+			t.Fatalf("XUDP serialization length = %d, buffer length = %d", n, encoded.Len())
+		}
+		got, err := readFrame(packetReader(&encoded), "xudp")
+		if err != nil || got.destination != dst || !bytes.Equal(got.payload, []byte("query")) {
+			t.Fatalf("XUDP destination changed after serialization: %q, %v", got.destination, err)
+		}
+	})
+}
+
 func FuzzVLESSPacketFrame(f *testing.F) {
 	for i, encoding := range vlessPacketEncodings {
 		for _, destination := range []string{"192.0.2.1:53", "[2001:db8::1]:53", "backend.test:53"} {
@@ -424,6 +451,7 @@ func FuzzVLESSVisionPadding(f *testing.F) {
 	prefix := [16]byte{1, 2, 3}
 	for _, data := range [][]byte{
 		{visionPaddingContinue, 0, 0, 0, 1, 0, visionPaddingContinue, 0, 0, 0, 0, visionPaddingEnd, 0, 1, 0, 0, 'x', 'y'},
+		{visionPaddingContinue, 0, 0, 0, 0, visionPaddingContinue, 0, 0, 0, 2, 'x'},
 		{visionPaddingDirect, 0, 0, 0, 0, 'x'},
 		{visionPaddingEnd, 0, 1, 0},
 		{visionPaddingEnd, 0, 0, 0, 2, 0},

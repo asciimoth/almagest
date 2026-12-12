@@ -693,6 +693,9 @@ func (p shareProfile) export(o ShareOptions) (string, error) {
 			if o.Endpoint == "" || o.SNI == "" {
 				return "", errors.New("external TLS: enter the public endpoint and SNI")
 			}
+			if !utf8.ValidString(o.ALPN) {
+				return "", errors.New("alpn: invalid text")
+			}
 			p.tlsEnabled, p.serverName, p.alpn = true, o.SNI, nodekit.NormalizeListText(o.ALPN)
 			p.tlsFingerprint, p.certPins, p.verifyNames = "chrome", "", ""
 			if p.stream.Network == "http" {
