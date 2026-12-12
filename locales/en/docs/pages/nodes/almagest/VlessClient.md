@@ -328,12 +328,15 @@ tickets, the resumed request can fail. The next connection uses a full
 handshake. Set encryption to `none` for ordinary VLESS.
 
 To set client padding, insert blocks before the first public key. For example,
-`mlkem768x25519plus.xorpub.0rtt.100-64-128.50-0-10.100-35-64.PUBLIC_KEY` sends
-64 to 128 bytes, can wait up to 10 ms, then sends 35 to 64 bytes. Each block
-gives the probability in percent, minimum, and maximum. Alternate length and
-delay blocks. Start and end with a length. The first block requires 100 percent
-and a minimum of 35 bytes. Total maximum padding is 65553 bytes. Total maximum
-delay is 1000 ms. Omit all blocks for default padding.
+`mlkem768x25519plus.xorpub.0rtt.100-64-128.50-0-10.100-35-64.PUBLIC_KEY` adds
+64–127 bytes of padding to the first fragment, has a 50 percent chance of adding
+a delay of 0–9 ms, then sends 35–63 bytes of padding. Each block gives the
+probability in percent, lower bound, and upper bound. Almagest always skips
+blocks set to zero percent. Use equal bounds for a fixed value. With unequal
+bounds, sampling includes the lower bound and excludes the upper bound.
+Alternate length and delay blocks. Start and end with a length. The first block
+requires 100 percent and a minimum of 35 bytes. Total maximum padding is 65553
+bytes. Total maximum delay is 1000 ms. Omit all blocks for default padding.
 
 ## Reverse bridge
 

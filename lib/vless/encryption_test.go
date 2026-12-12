@@ -11,12 +11,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/asciimoth/almagest/lib/logging"
+	"github.com/asciimoth/almagest/lib/nodekit"
+	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/streamtransport"
 	"github.com/asciimoth/gonnect"
+	"github.com/asciimoth/pasta/pasta"
 	"github.com/gofrs/uuid/v5"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
 	wire "github.com/sagernet/sing-vmess/vless"
@@ -308,6 +313,78 @@ func TestEncryptionBounds(t *testing.T) {
 		} else if strings.Contains(err.Error(), seed) || strings.Contains(err.Error(), public) {
 			t.Errorf("%s: validation error disclosed key material", tc.name)
 		}
+	}
+}
+
+type encryptionTestRuntime struct {
+	nodekit.Runtime
+	secrets storage.SecretsStorage
+}
+
+func (r encryptionTestRuntime) SecretsStorage() storage.SecretsStorage { return r.secrets }
+
+type encryptionTestSecrets struct {
+	storage.SecretsStorage
+	privateKey string
+}
+
+func (s encryptionTestSecrets) GetSecret(key, node string) (storage.Secret, error) {
+	if key != "private" || node != "server" {
+		return storage.Secret{}, storage.ErrSecretAccessDenied
+	}
+	return storage.Secret{Value: s.privateKey}, nil
+}
+
+func TestEncryptionPaddingProbabilities(t *testing.T) {
+	private, public, _, err := encryption.GenX25519("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const padding = "100-64-65.0-50-50.0-220-220.99-100-100.1-40-40"
+	clientConfig := defaults(false)
+	clientConfig.encryption = encPrefix + padding + "." + public
+	client, err := clientConfig.encryptionClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := pasta.NewWorkspace(logging.NewDebugLogFactory(8))
+	t.Cleanup(func() { w.Close() })
+	id, err := w.AddNode(&pasta.BasicNode{}, NodeTypeVlessServer, "server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := nodekit.Base{W: w, ID: id, Runtime: encryptionTestRuntime{secrets: encryptionTestSecrets{privateKey: private}}}
+	serverConfig := defaults(true)
+	serverConfig.decryption = encMethod + ".native.0s." + padding
+	serverConfig.decryptionSecret = "private"
+	w.Lock()
+	server, _, err := serverConfig.decryptionServer(&base)
+	w.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+
+	for _, endpoint := range []struct {
+		name            string
+		lengths, delays [][3]int
+	}{
+		{"client", client.PaddingLens, client.PaddingGaps},
+		{"server", server.PaddingLens, server.PaddingGaps},
+	} {
+		t.Run(endpoint.name, func(t *testing.T) {
+			if want := [][3]int{{99, 64, 65}, {-1, 220, 220}, {0, 40, 40}}; !slices.Equal(endpoint.lengths, want) {
+				t.Fatalf("length thresholds = %v, want %v", endpoint.lengths, want)
+			}
+			if want := [][3]int{{-1, 50, 50}, {98, 100, 100}}; !slices.Equal(endpoint.delays, want) {
+				t.Fatalf("delay thresholds = %v, want %v", endpoint.delays, want)
+			}
+			length, fragments, delays := encryption.CreatPadding(endpoint.lengths[:2], endpoint.delays[:1])
+			if length != 64 || !slices.Equal(fragments, []int{64, 0}) || !slices.Equal(delays, []time.Duration{0}) {
+				t.Errorf("sampled %d bytes in fragments %v with delays %v", length, fragments, delays)
+			}
+		})
 	}
 }
 

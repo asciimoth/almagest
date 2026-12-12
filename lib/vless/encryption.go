@@ -101,6 +101,18 @@ func encryptionKey(key string, kemSize int) ([]byte, error) {
 	return raw, nil
 }
 
+// Mihomo compares each parsed threshold with a draw from 0 through 99 using
+// >=. Lower the threshold by one to give explicitly configured percentages
+// their exact meaning, including 0%. Empty slices still use backend defaults.
+func setPaddingProbabilityThresholds(lengths, delays [][3]int) {
+	for i := range lengths {
+		lengths[i][0]--
+	}
+	for i := range delays {
+		delays[i][0]--
+	}
+}
+
 func (c config) encryptionClient() (*encryption.ClientInstance, error) {
 	if c.encryption == "none" {
 		return nil, nil
@@ -129,6 +141,7 @@ func (c config) encryptionClient() (*encryption.ClientInstance, error) {
 	if err != nil {
 		return nil, errors.New("invalid VLESS encryption settings")
 	}
+	setPaddingProbabilityThresholds(instance.PaddingLens, instance.PaddingGaps)
 	return instance, nil
 }
 
@@ -157,6 +170,7 @@ func (c config) decryptionServer(base *nodekit.Base) (*encryption.ServerInstance
 	if err != nil {
 		return nil, "", errors.New("invalid VLESS decryption settings")
 	}
+	setPaddingProbabilityThresholds(instance.PaddingLens, instance.PaddingGaps)
 	return instance, keys, nil
 }
 
