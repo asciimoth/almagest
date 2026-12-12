@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/asciimoth/almagest/bin/api"
+	"github.com/gofrs/uuid/v5"
 	"github.com/tailscale/hujson"
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/ipc/namedpipe"
@@ -421,7 +422,13 @@ func readBatch1Fixture(t *testing.T, caseName, name string) string {
 
 func batch1ProtectedConfig(t *testing.T, caseName, pipe string) string {
 	t.Helper()
-	data, err := hujson.Standardize([]byte(readBatch1Fixture(t, caseName, "protected_alm.hujson")))
+	fixture := readBatch1Fixture(t, caseName, "protected_alm.hujson")
+	for _, marker := range []string{"%VLESS_UUID%", "%OUTER_UUID%", "%INNER_UUID%"} {
+		if strings.Contains(fixture, marker) {
+			fixture = strings.ReplaceAll(fixture, marker, uuid.Must(uuid.NewV4()).String())
+		}
+	}
+	data, err := hujson.Standardize([]byte(fixture))
 	if err != nil {
 		t.Fatalf("standardize %s protected config: %v", caseName, err)
 	}
@@ -433,7 +440,7 @@ func batch1ProtectedConfig(t *testing.T, caseName, pipe string) string {
 		"Admin":  map[string]any{"Pipe": `\\.\pipe\` + pipe},
 		"System": map[string]any{"Type": "debug"},
 	}
-	if caseName == "socks_chain_nested_mock_http" {
+	if caseName == "socks_chain_nested_mock_http" || caseName == "local_nested_vless" {
 		result["System"] = map[string]any{
 			"Type":  "debug",
 			"Debug": map[string]any{"NativeOutNetwork": true},

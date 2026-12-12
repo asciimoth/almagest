@@ -548,6 +548,9 @@
             "github.com/asciimoth/almagest/lib/http::TestHTTPServerThroughPlainSocksBindDoesNotStopBeforeFirstAccept",
             "github.com/asciimoth/almagest/lib/socks::TestSocksgoEmptyDefaultHostPreservesWildcardFamily",
             "github.com/asciimoth/almagest/lib/links::TestTunFailureObserverDoesNotReturnUpAfterTerminalFailure",
+            "github.com/asciimoth/almagest/lib/vless::TestVLESSNodeLifecycle",
+            "github.com/asciimoth/almagest/lib/vless::TestVLESSNodesHighLoad",
+            "github.com/asciimoth/almagest/lib/vless::TestNestedVLESSNodes",
             "github.com/asciimoth/almagest/lib/wireguard::TestWireGuardE2EOverSocksSymmetricGost"
           ]
         },
@@ -608,6 +611,8 @@
             "github.com/asciimoth/almagest/bin/almagestd/platform::TestWindowsRejectsUnixAdminFlags",
             "github.com/asciimoth/almagest/bin/almagestd::TestSnapshotImportRejectsWindowsPathAliases",
             "github.com/asciimoth/almagest/bin/almagestd::TestWindowsSnapshotRejectsSymlinkEntryWithoutPrivilege",
+            "github.com/asciimoth/almagest/bin/almagestd::TestVlessExamples",
+            "github.com/asciimoth/almagest/bin/almagestd::TestVlessShareAdminAPI",
             "github.com/asciimoth/almagest/bin/internal/durablefile::TestWindowsReplaceExistingFileAndRejectLockedDestination",
             "github.com/asciimoth/almagest/bin/internal/durablefile::TestWindowsReplaceRecoversInterruptedReplacement"
           ]
@@ -694,6 +699,16 @@
             "github.com/asciimoth/almagest/bin/integration::TestWindowsBatch1LocalProxyMockHTTP",
             "github.com/asciimoth/almagest/bin/integration::TestWindowsBatch1SocksChainNestedMockHTTP",
             "github.com/asciimoth/almagest/bin/integration::TestWindowsBatch1WireGuardSocksLocal"
+          ]
+        },
+        {
+          "id": "vless::nested-network-lifecycle",
+          "kind": "go",
+          "module": "bin",
+          "arguments": ["-tags=winintegration", "./integration", "-run", "^TestWindowsNestedVLESSLifecycle$"],
+          "eventFile": "vless-nested-network-lifecycle.jsonl",
+          "requiredTests": [
+            "github.com/asciimoth/almagest/bin/integration::TestWindowsNestedVLESSLifecycle"
           ]
         },
         {

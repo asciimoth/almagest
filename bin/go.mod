@@ -18,6 +18,7 @@ require (
 	github.com/asciimoth/sysnet-linux v0.10.1
 	github.com/asciimoth/sysnet-windows v0.5.0
 	github.com/coder/websocket v1.8.15
+	github.com/gofrs/uuid/v5 v5.4.0
 	github.com/kataras/golog v0.1.15
 	github.com/tailscale/hujson v0.0.0-20260302212456-ecc657c15afd
 	go.etcd.io/bbolt v1.5.0
@@ -39,7 +40,6 @@ require (
 	github.com/bits-and-blooms/bloom/v3 v3.7.1 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/dchest/siphash v1.2.3 // indirect
-	github.com/gofrs/uuid/v5 v5.4.0 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/hjson/hjson-go/v4 v4.6.0 // indirect
 	github.com/juju/ratelimit v1.0.2 // indirect
