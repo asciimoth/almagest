@@ -7,17 +7,18 @@ from `local/alm.hujson`.
 
 The graph exposes four local SOCKS listeners:
 
-- `LocalProxy 2013`: listens on `127.0.0.1:1081` and uses a nested SOCKS client
-  path.
+- `LocalProxy 2013`: listens on `127.0.0.1:1081` and forwards through the VLESS
+  client, which opens its carrier through the nested SOCKS client path.
 - `LocalProxy 2020`: listens on `127.0.0.1:1082` and chains through
   `127.0.0.1:1083`.
 - `LocalProxy 2027`: listens on `127.0.0.1:1083` and reaches the host
   `OutNetwork`.
 - `LocalProxy 2094`: listens on `127.0.0.1:1084` and reaches the isolated
-  `MockNetwork`.
+  `MockNetwork` where the VLESS server listens.
 
-The HTTP server binds `127.0.0.1:8080` inside the `MockNetwork`, so it is not
-reachable through ordinary host networking.
+The VLESS server forwards to the HTTP server at `127.0.0.1:8080` in a separate
+`MockNetwork`. The VLESS client and server start with XHTTP stream-one and
+authenticate using a UUID generated at setup.
 
 ## Expected Behavior
 
@@ -38,4 +39,7 @@ The test also changes the live chain:
   replacing it.
 - Removing and restoring the immediate and next-level upstream links propagates
   failure and recovery through the full chain.
-- The rebuilt chain works on its first request after daemon restart.
+- Moving the VLESS listener from XHTTP to gRPC breaks the old profile. The new
+  address rejects a mismatched gRPC service name, then serves the expected HTTP
+  response when the client uses the configured service.
+- The rebuilt chain uses the saved gRPC profile after daemon restart.

@@ -3,6 +3,35 @@
 		"DNS Transport Network": {
 			"Class": "almagest/MockNetwork",
 		},
+		"VLESS Carrier": {
+			"Class": "almagest/MockNetwork",
+		},
+		"VLESS Client": {
+			"Class": "almagest/VlessClient",
+			"Links": ["out -> [VLESS Carrier] Network"],
+			"address": "127.0.0.1:2443",
+			"network": "ws",
+			"host": "relay.stack.test",
+			"path": "/dns",
+			"tlsEnabled": false,
+			"uuidSecret": "dns-vless-peer",
+			"udpEnabled": true,
+			"packetEncoding": "xudp",
+		},
+		"VLESS Server": {
+			"Class": "almagest/VlessServer",
+			"Links": [
+				"listen -> [VLESS Carrier] Network",
+				"proxy -> [DNS Transport Network] Network",
+			],
+			"address": "127.0.0.1:2443",
+			"network": "ws",
+			"host": "relay.stack.test",
+			"path": "/dns",
+			"tlsEnabled": false,
+			"users": [{"id": "peer", "uuidSecret": "dns-vless-peer"}],
+			"udpEnabled": true,
+		},
 		"Application Network": {
 			"Class": "almagest/MockNetwork",
 		},
@@ -12,7 +41,7 @@
 		},
 		"DNS Client Network Log": {
 			"Class": "almagest/LogNetwork",
-			"Links": ["Network -> [DNS Transport Network] Network"],
+			"Links": ["Network -> [VLESS Client] Network"],
 		},
 		"Primary DNS": {
 			"Class": "almagest/StaticDns",
@@ -21,7 +50,7 @@
 		},
 		"Secondary DNS": {
 			"Class": "almagest/StaticDns",
-			"records": "cached.stack.test A 192.0.2.20\nsecondary.stack.test A 192.0.2.21\nclient-gap.stack.test A 192.0.2.22\ninvalid-config.stack.test A 192.0.2.23\nport-change.stack.test A 192.0.2.24\nrestart.stack.test A 192.0.2.25\nweb.stack.test A 127.0.0.1\nadapter.stack.test A 198.51.100.20\nadapter-switch.stack.test A 198.51.100.21",
+			"records": "cached.stack.test A 192.0.2.20\nsecondary.stack.test A 192.0.2.21\nclient-gap.stack.test A 192.0.2.22\ninvalid-config.stack.test A 192.0.2.23\nport-change.stack.test A 192.0.2.24\nrestart.stack.test A 192.0.2.25\nnative.stack.test A 192.0.2.26\npacketaddr.stack.test A 192.0.2.27\nweb.stack.test A 127.0.0.1\nadapter.stack.test A 198.51.100.20\nadapter-switch.stack.test A 198.51.100.21",
 			"ttl": 60,
 		},
 		"DNS Log": {
@@ -103,6 +132,18 @@
 			"Class": "almagest/DnsQuery",
 			"Links": ["DNS -> [DNS Cache] DNS"],
 			"name": "restart.stack.test.",
+			"type": "A",
+		},
+		"Native UDP Query": {
+			"Class": "almagest/DnsQuery",
+			"Links": ["DNS -> [DNS Client] DNS"],
+			"name": "native.stack.test.",
+			"type": "A",
+		},
+		"Packetaddr Query": {
+			"Class": "almagest/DnsQuery",
+			"Links": ["DNS -> [DNS Client] DNS"],
+			"name": "packetaddr.stack.test.",
 			"type": "A",
 		},
 		"Adapter Query": {

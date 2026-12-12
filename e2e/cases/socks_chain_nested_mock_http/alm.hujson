@@ -12,7 +12,7 @@
 		"LocalProxy 2013": {
 			"Class":     "almagest/LocalProxy",
 			"Pos":       "{\"x\":-22,\"y\":278}",
-			"Links":     ["proxy -> [SocksClient 2096] Network"],
+			"Links":     ["proxy -> [VLESS Client] Network"],
 			"socksHost": "127.0.0.1",
 			"socksPort": 1081,
 			"wsHost":    "",
@@ -85,6 +85,34 @@
 			"Class": "almagest/MockNetwork",
 			"Pos":   "{\"x\":468,\"y\":728}",
 		},
+		"VLESS Carrier": {
+			"Class": "almagest/MockNetwork",
+		},
+		"VLESS Client": {
+			"Class": "almagest/VlessClient",
+			"Links": ["out -> [SocksClient 2096] Network"],
+			"address": "127.0.0.1:2443",
+			"network": "xhttp",
+			"xhttpMode": "stream-one",
+			"host": "relay.stack.test",
+			"path": "/nested",
+			"tlsEnabled": false,
+			"uuidSecret": "nested-vless-peer",
+		},
+		"VLESS Server": {
+			"Class": "almagest/VlessServer",
+			"Links": [
+				"listen -> [VLESS Carrier] Network",
+				"proxy -> [MockNetwork 2035] Network",
+			],
+			"address": "127.0.0.1:2443",
+			"network": "xhttp",
+			"xhttpMode": "stream-one",
+			"host": "relay.stack.test",
+			"path": "/nested",
+			"tlsEnabled": false,
+			"users": [{"id": "peer", "uuidSecret": "nested-vless-peer"}],
+		},
 		"HttpServer 2043": {
 			"Class":    "almagest/HttpServer",
 			"Pos":      "{\"x\":217,\"y\":784}",
@@ -104,7 +132,7 @@
 		"LocalProxy 2094": {
 			"Class":     "almagest/LocalProxy",
 			"Pos":       "{\"x\":204,\"y\":681}",
-			"Links":     ["proxy -> [MockNetwork 2035] Network"],
+			"Links":     ["proxy -> [VLESS Carrier] Network"],
 			"socksHost": "127.0.0.1",
 			"socksPort": 1084,
 			"wsHost":    "",

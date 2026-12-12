@@ -19,6 +19,10 @@ nested_socks_request_fails() {
 	! nested_socks_request
 }
 
+nested_grpc_request_reaches_listener_and_fails() {
+	nested_socks_request_fails && log_contains "almagest/LocalProxy" "connect 127.0.0.1:2444"
+}
+
 assert_nested_request() {
 	local description="$1"
 	if ! retry "$ALMAGEST_E2E_TIMEOUT" "$description" nested_socks_request; then
@@ -66,6 +70,8 @@ wait_graph_node "LocalProxy 2027" || fail "second chain LocalProxy node missing"
 wait_graph_node "LocalProxy 2094" || fail "mock LocalProxy node missing"
 wait_graph_node "MockNetwork 2035" || fail "MockNetwork node missing"
 wait_graph_node "HttpServer 2043" || fail "HttpServer node missing"
+wait_graph_node "VLESS Client" || fail "VLESS Client node missing"
+wait_graph_node "VLESS Server" || fail "VLESS Server node missing"
 
 wait_log_contains "almagest/LocalProxy" "socks listening on 127.0.0.1:1081" \
 	|| fail "public local proxy did not start listening"
@@ -84,6 +90,8 @@ wait_log_contains "almagest/LocalProxy" "connect 127.0.0.1:8080" \
 	|| fail "local proxy did not log the final HTTP connect request"
 wait_log_contains "almagest/LocalProxy" "connect 127.0.0.1:1084" \
 	|| fail "local proxy did not log the nested SOCKS connect request"
+wait_log_contains "almagest/LocalProxy" "connect 127.0.0.1:2443" \
+	|| fail "nested SOCKS chain did not carry the VLESS connection"
 wait_log_contains "almagest/HttpServer" "GET /" \
 	|| fail "HTTP server did not log the proxied request"
 
@@ -144,12 +152,33 @@ wait_node_label "$chain_client" 'socks5://127.0.0.1:1082' \
 	|| fail "chain SocksClient did not attach its replacement upstream"
 assert_nested_request "first request after chained upstream replacement"
 
-# Saved URL values and restored graph edges must reconstruct the chain.
+# Move the server to a gRPC listener before changing the client. The old
+# XHTTP profile must fail, even though the SOCKS chain is still available.
+grpc_config='{"config":{"address":"127.0.0.1:2444","network":"grpc","serviceName":"NestedRelay","grpcMode":"multi"}}'
+cli graph apply-menu --name "VLESS Server" --json "$grpc_config" >/dev/null
+wait_node_label "$(node_id_by_name "VLESS Server")" "127.0.0.1:2444" \
+	|| fail "VLESS Server did not start its gRPC listener"
+assert_nested_failure "request with the old VLESS carrier profile"
+wrong_service="$(jq -c '.config.serviceName = "WrongRelay"' <<<"$grpc_config")"
+cli graph apply-menu --name "VLESS Client" --json "$wrong_service" >/dev/null
+wait_node_label "$(node_id_by_name "VLESS Client")" "127.0.0.1:2444" \
+	|| fail "VLESS Client did not accept the gRPC profile"
+retry "$ALMAGEST_E2E_TIMEOUT" "rejection at the new listener with the wrong gRPC service name" \
+	nested_grpc_request_reaches_listener_and_fails \
+	|| fail "the wrong gRPC service name did not produce a failure through the new carrier"
+cli graph apply-menu --name "VLESS Client" --json "$grpc_config" >/dev/null
+assert_nested_request "nested SOCKS request over the gRPC carrier"
+
+# Saved VLESS and SOCKS settings and restored edges must reconstruct the chain.
 stop_daemon
 start_daemon
 nested_client="$(node_id_by_name "SocksClient 2096")"
 wait_node_label "$nested_client" 'socks5://127.0.0.1:1084' \
 	|| fail "nested SocksClient did not restore its URL"
+wait_node_label "$(node_id_by_name "VLESS Server")" "127.0.0.1:2444" \
+	|| fail "restart did not restore the gRPC listener"
+wait_node_label "$(node_id_by_name "VLESS Client")" "127.0.0.1:2444" \
+	|| fail "restart did not restore the gRPC client profile"
 assert_nested_request "first nested SOCKS request after daemon restart"
 
 log "case passed"

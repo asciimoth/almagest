@@ -1,22 +1,28 @@
 # DNS Transport Stack Lifecycle
 
-This hermetic case runs a DNS request through a complete userspace stack:
+This hermetic case runs DNS and HTTP requests through a userspace stack.
 
 ```text
-StaticDns -> LogDNS -> DnsServer -> LogNetwork -> MockNetwork
-                                              -> LogNetwork -> DnsClient -> DnsCache
-                                                                            |
-MockNetwork -> DnsInject <---------------------------------------------------+
-                  |       |
-                  |       +-> Dns2Network -> DnsQuery
-                  +-> HttpClient and LocalProxy -> HttpServer
+DnsQuery -> DnsCache -> DnsClient -> LogNetwork -> VlessClient
+                                                       |
+                                          MockNetwork (WebSocket)
+                                                       |
+StaticDns <- LogDNS <- DnsServer <- LogNetwork <- VlessServer
+
+HttpClient / LocalProxy -> DnsInject -> MockNetwork -> HttpServer
+                               |
+                           DnsCache
+
+DnsQuery -> Dns2Network -> DnsInject -> DnsCache
 ```
 
-It uses two isolated `MockNetwork` instances. One carries UDP DNS traffic. The
-other carries HTTP traffic and receives DNS through `DnsInject`. No host DNS or
-privileged networking is required.
+The DNS client sends UDP queries through an authenticated WebSocket VLESS
+tunnel. Separate `MockNetwork` instances carry the WebSocket connection, the
+server-side DNS datagrams, and the HTTP traffic that uses `DnsInject`. The
+fixture generates a UUID for the two VLESS nodes at setup. The graph runs
+without host DNS or privileged networking.
 
-Assertions cover these situations:
+The assertions cover these situations.
 
 - the first DNS, HTTP, and SOCKS requests work after nodes report ready;
 - independent packet logging wrappers observe both sides of the UDP transport;
@@ -33,5 +39,8 @@ Assertions cover these situations:
 - replacing the client logger upstream publishes a usable packet wrapper;
 - removing one injector output affects only that consumer;
 - a live DNS server port change fails through the old client destination and
-  recovers after the client is updated; and
+  recovers after the client is updated;
+- uncached lookups work over XUDP, native UDP, and packetaddr after live edits;
+- disabling server UDP prevents an uncached query from reaching the upstream DNS
+  provider, and reenabling it restores the query; and
 - the edited stack and its runtime resources survive daemon restart.

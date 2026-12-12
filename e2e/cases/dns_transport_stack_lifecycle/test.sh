@@ -155,9 +155,28 @@ apply_dns_client() {
 		| cli graph apply-menu --name "DNS Client" >/dev/null
 }
 
+vless_config_is() {
+	local node="$1" field="$2" value="$3"
+	cli graph menu --name "$node" | jq -e --arg field "$field" --argjson value "$value" '
+		.blocks[] | select(.id == "config") | .items[]
+		| select(.id == $field and .value == $value)
+	' >/dev/null
+}
+
+apply_vless_config() {
+	local node="$1" field="$2" value="$3"
+	jq -nc --arg field "$field" --argjson value "$value" '{config:{($field):$value}}' \
+		| cli graph apply-menu --name "$node" >/dev/null
+	retry "$ALMAGEST_E2E_TIMEOUT" "$node $field set to $value" \
+		vless_config_is "$node" "$field" "$value" \
+		|| fail "$node did not accept $field=$value"
+}
+
 start_daemon
 
 for node in \
+	"VLESS Client" \
+	"VLESS Server" \
 	"DNS Transport Network" \
 	"Application Network" \
 	"DNS Server Network Log" \
@@ -177,6 +196,8 @@ for node in \
 	"Invalid Config Query" \
 	"Port Change Query" \
 	"Restart Query" \
+	"Native UDP Query" \
+	"Packetaddr Query" \
 	"Adapter Query" \
 	"Adapter After Switch Query" \
 	"HTTP Server" \
@@ -185,8 +206,9 @@ for node in \
 	wait_graph_node "$node" || fail "$node node missing"
 done
 
-transport_network="$(node_id_by_name "DNS Transport Network")"
 application_network="$(node_id_by_name "Application Network")"
+vless_client="$(node_id_by_name "VLESS Client")"
+vless_server="$(node_id_by_name "VLESS Server")"
 server_network_log="$(node_id_by_name "DNS Server Network Log")"
 client_network_log="$(node_id_by_name "DNS Client Network Log")"
 secondary="$(node_id_by_name "Secondary DNS")"
@@ -198,6 +220,8 @@ dns_inject="$(node_id_by_name "DNS Inject")"
 dns_adapter="$(node_id_by_name "DNS From Injected Network")"
 local_proxy="$(node_id_by_name "Local Proxy")"
 
+wait_node_label "$vless_server" "127.0.0.1:2443" || fail "VLESS Server did not listen"
+wait_node_label "$vless_client" "127.0.0.1:2443" || fail "VLESS Client did not become ready"
 wait_node_label "$dns_server" "listening 127.0.0.1:5353" \
 	|| fail "DNS Server did not become ready"
 wait_node_label "$dns_client" "1 DNS server" \
@@ -216,7 +240,7 @@ wait_log_contains "almagest/LocalProxy" "socks listening on 127.0.0.1:1184" \
 # Send one request after the graph advertises readiness. Retrying only observes
 # that request's result; it does not issue a replacement request.
 send_query_expect_answer_once "Cache Query" "192.0.2.10" \
-	"first DNS request through UDP transport"
+	"first DNS request through WebSocket VLESS with XUDP"
 retry "$ALMAGEST_E2E_TIMEOUT" "server packet-network read log" \
 	network_log_contains "$server_network_log" "ReadFrom" \
 	|| fail "server LogNetwork did not observe an incoming DNS packet"
@@ -313,13 +337,13 @@ send_query_expect_answer_once "Client Gap Query" "192.0.2.22" \
 
 # Replacing the logging node's upstream must invalidate the packet wrapper held
 # by the DNS client. The first request after relink must use the new wrapper.
-client_log_upstream="$(link_id_by_port_names "DNS Client Network Log" Network "DNS Transport Network" Network)"
+client_log_upstream="$(link_id_by_port_names "DNS Client Network Log" Network "VLESS Client" Network)"
 cli graph delete-link --id "$client_log_upstream" >/dev/null
 wait_node_label "$dns_client" "waiting for network" \
 	|| fail "DNS Client did not notice its logging upstream removal"
 send_query_expect_error_once "Client Gap Query" \
 	"request while the client network logger has no upstream"
-add_link_by_port_name "$client_network_log" right Network "$transport_network" left Network >/dev/null
+add_link_by_port_name "$client_network_log" right Network "$vless_client" left Network >/dev/null
 wait_node_label "$dns_client" "1 DNS server" \
 	|| fail "DNS Client did not accept the replacement logging wrapper"
 send_query_expect_answer_once "Client Gap Query" "192.0.2.22" \
@@ -376,6 +400,21 @@ send_query_expect_answer_once "Port Change Query" "192.0.2.24" \
 	"request after DNS client destination update"
 send_http_expect_success_once "HTTP request after DNS transport port migration"
 
+# Use a direct, uncached query to check the server UDP gate. The same DNS
+# listener and record remain available when VLESS UDP is reenabled.
+apply_vless_config "VLESS Client" packetEncoding '"native"'
+apply_vless_config "VLESS Server" udpEnabled false
+wait_node_label "$vless_server" "127.0.0.1:2443" || fail "VLESS Server did not restart with UDP disabled"
+send_query_expect_error_once "Native UDP Query" "DNS request with VLESS server UDP disabled"
+[[ "$(log_dns_request_count "native.stack.test.")" == 0 ]] \
+	|| fail "DNS upstream received a query with VLESS server UDP disabled"
+apply_vless_config "VLESS Server" udpEnabled true
+wait_node_label "$vless_server" "127.0.0.1:2443" || fail "VLESS Server did not restart with UDP enabled"
+send_query_expect_answer_once "Native UDP Query" "192.0.2.26" "DNS request over native VLESS UDP"
+
+apply_vless_config "VLESS Client" packetEncoding '"packetaddr"'
+send_query_expect_answer_once "Packetaddr Query" "192.0.2.27" "DNS request over VLESS packetaddr"
+
 # Form and graph edits are saved. A fresh process must reconstruct the complete
 # chain and make the first request usable at the new UDP destination.
 stop_daemon
@@ -383,6 +422,10 @@ start_daemon
 dns_server="$(node_id_by_name "DNS Server")"
 dns_client="$(node_id_by_name "DNS Client")"
 dns_inject="$(node_id_by_name "DNS Inject")"
+wait_node_label "$(node_id_by_name "VLESS Server")" "127.0.0.1:2443" \
+	|| fail "restart did not restore the VLESS listener"
+vless_config_is "VLESS Client" packetEncoding '"packetaddr"' \
+	|| fail "restart did not restore the VLESS client packet encoding"
 wait_node_label "$dns_server" "listening 127.0.0.1:5354" \
 	|| fail "restart did not restore DNS Server port 5354"
 wait_node_label "$dns_client" "1 DNS server" \
