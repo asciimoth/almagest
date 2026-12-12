@@ -2,7 +2,6 @@ package vless
 
 import (
 	"crypto/ecdh"
-	"crypto/rand"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -11,19 +10,23 @@ import (
 	"github.com/asciimoth/configer/configer"
 )
 
-func TestThirdPartyShareLinks(t *testing.T) {
-	const uuid = "12345678-abcd-abcd-abcd-123456789abc"
-	const exported = "vless://" + uuid + "@"
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+const thirdPartyShareUUID = "12345678-abcd-abcd-abcd-123456789abc"
+
+type thirdPartyShareFixture struct {
+	name, link, id, alpn string
+	fields               map[string]any
+	layout               streamtransport.XHTTPLayout
+}
+
+func thirdPartyShareFixtures(t testing.TB) []thirdPartyShareFixture {
+	t.Helper()
+	const exported = "vless://" + thirdPartyShareUUID + "@"
+	key, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
-	for _, tc := range []struct {
-		name, link, id, alpn string
-		fields               map[string]any
-		layout               streamtransport.XHTTPLayout
-	}{
+	return []thirdPartyShareFixture{
 		// 3x-ui genVlessLink at 342ec301453dca0923700f59f0c094c7d37e9664,
 		// run with test inbounds and documentation addresses.
 		// https://github.com/MHSanaei/3x-ui/blob/342ec301453dca0923700f59f0c094c7d37e9664/frontend/src/lib/xray/inbound-link.ts
@@ -134,7 +137,11 @@ func TestThirdPartyShareLinks(t *testing.T) {
 				"mkcpMasks": `[{"type":"mkcp-legacy","settings":{"value":"legacy-test"}},{"type":"mkcp-legacy","settings":{"header":"wechat"}}]`,
 			},
 		},
-	} {
+	}
+}
+
+func TestThirdPartyShareLinks(t *testing.T) {
+	for _, tc := range thirdPartyShareFixtures(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := parseShare(tc.link)
 			if err != nil {
@@ -142,7 +149,7 @@ func TestThirdPartyShareLinks(t *testing.T) {
 			}
 			wantID := tc.id
 			if wantID == "" {
-				wantID = uuid
+				wantID = thirdPartyShareUUID
 			}
 			if p.id.String() != wantID || p.effectiveALPN() != tc.alpn {
 				t.Fatalf("UUID = %s, effective ALPN = %q", p.id, p.effectiveALPN())

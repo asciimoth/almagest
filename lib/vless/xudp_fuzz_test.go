@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"slices"
 	"testing"
 	"testing/iotest"
 
 	vmess "github.com/sagernet/sing-vmess"
+	wire "github.com/sagernet/sing-vmess/vless"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
@@ -98,6 +100,125 @@ func FuzzVLESSXUDPReplies(f *testing.F) {
 		n, addr, err = socket.readDatagram(carrier, next[:])
 		if err != nil || addr == nil || addr.String() != bound.String() || n != len(next) || string(next[:]) != "next" {
 			t.Fatalf("following datagram returned (%d, %v, %v)", n, addr, err)
+		}
+	})
+}
+
+func FuzzVLESSXUDPAssociations(f *testing.F) {
+	const (
+		open byte = iota
+		openWithData
+		keep
+		keepWithData
+		end
+		fail
+		keepalive
+		unknown
+	)
+	f.Add([]byte{keepWithData, keep, keepalive, end}, []byte("query"))
+	f.Add([]byte{open, keepWithData, end, open, fail, keepWithData}, []byte("query"))
+	f.Add([]byte{open, open, keepWithData}, []byte("unreachable"))
+	f.Add([]byte{openWithData, keepWithData, unknown, keepWithData}, []byte{})
+	full := make([]byte, maxMuxAssociations+1)
+	for i := range full {
+		full[i] = byte(i) << 3
+	}
+	f.Add(append(full, end, byte(maxMuxAssociations)<<3|open, byte(maxMuxAssociations)<<3|keepWithData), []byte("next"))
+	f.Add([]byte{}, []byte{})
+
+	controlStatus := [8]byte{
+		keep: vmess.StatusKeep, end: vmess.StatusEnd, fail: vmess.StatusEnd,
+		keepalive: vmess.StatusKeepAlive, unknown: 0xff,
+	}
+	f.Fuzz(func(t *testing.T, steps, payload []byte) {
+		if len(steps) > 64 || len(payload) > 256 {
+			return
+		}
+		destination := M.ParseSocksaddr("192.0.2.1:53")
+		var request bytes.Buffer
+		for _, step := range steps {
+			id, operation := step>>3, step&7
+			switch operation {
+			case open, openWithData:
+				var frame bytes.Buffer
+				if _, err := writeFrame(&frame, "xudp", packetFrame{
+					id: uint16(id), status: vmess.StatusNew, destination: destination, payload: payload,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				data := frame.Bytes()
+				if operation == open {
+					data[5] = 0
+					data = data[:2+int(binary.BigEndian.Uint16(data))]
+				}
+				request.Write(data)
+			case keepWithData:
+				request.Write([]byte{0, 4, 0, id, vmess.StatusKeep, vmess.OptionData})
+				request.Write(binary.BigEndian.AppendUint16(nil, uint16(len(payload))))
+				request.Write(payload)
+			default:
+				var flags byte
+				if operation == fail {
+					flags = vmess.OptionError
+				}
+				request.Write([]byte{0, 4, 0, id, controlStatus[operation], flags})
+			}
+		}
+
+		// Every attempted datagram is rejected by the local packet network.
+		// An opening without data can still reserve an ID until End.
+		active := make(map[byte]bool)
+		var wantReply []byte
+		var wantCalls []inboundFuzzCall
+	expectReplies:
+		for _, step := range steps {
+			id, operation := step>>3, step&7
+			var flags byte
+			switch operation {
+			case open, openWithData:
+				if active[id] {
+					break expectReplies
+				}
+				if len(active) == maxMuxAssociations {
+					flags = vmess.OptionError
+					break
+				}
+				if operation == open {
+					active[id] = true
+					continue
+				}
+				wantCalls = append(wantCalls, inboundFuzzCall{"udp4", "0.0.0.0:0"})
+				flags = vmess.OptionError
+			case keepWithData:
+				if active[id] {
+					wantCalls = append(wantCalls, inboundFuzzCall{"udp4", "0.0.0.0:0"})
+					delete(active, id)
+				}
+				flags = vmess.OptionError
+			case end, fail:
+				if !active[id] {
+					continue
+				}
+				delete(active, id)
+			case keep, keepalive:
+				continue
+			case unknown:
+				break expectReplies
+			}
+			if len(wantReply) == 0 {
+				wantReply = append(wantReply, wire.Version, 0)
+			}
+			wantReply = append(wantReply, 0, 4, 0, id, vmess.StatusEnd, flags)
+		}
+
+		carrier := &inboundFuzzConn{input: iotest.OneByteReader(&request)}
+		proxy := &inboundFuzzProxy{}
+		inbound{proxy: proxy}.servePackets(t.Context(), carrier, carrier, "xudp", destination, [16]byte{}, 0, nil)
+		if !slices.Equal(proxy.calls, wantCalls) {
+			t.Fatalf("packet calls = %v, want %v", proxy.calls, wantCalls)
+		}
+		if got := carrier.output.Bytes(); !bytes.Equal(got, wantReply) {
+			t.Fatalf("association replies = %x, want %x", got, wantReply)
 		}
 	})
 }

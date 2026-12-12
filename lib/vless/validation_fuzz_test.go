@@ -11,7 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/asciimoth/gonnect"
 	"github.com/gofrs/uuid/v5"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 func FuzzVLESSUserID(f *testing.F) {
@@ -68,7 +70,7 @@ func FuzzVLESSDestination(f *testing.F) {
 		f.Add(seed.network, seed.address)
 	}
 	f.Fuzz(func(t *testing.T, network, address string) {
-		if len(address) > 4096 {
+		if len(network)+len(address) > 4096 {
 			return
 		}
 		if dst, err := parseDestination(network, address); err == nil {
@@ -94,6 +96,52 @@ func FuzzVLESSDestination(f *testing.F) {
 			}
 			if dynamic && dst.Port != 49152 || !dynamic && uint64(dst.Port) != input {
 				t.Fatalf("reverse bind for %q selected port %d", address, dst.Port)
+			}
+		}
+	})
+}
+
+func FuzzVLESSPacketDestination(f *testing.F) {
+	for _, seed := range []struct {
+		network, host, zone string
+		port                int
+	}{
+		{"udp", "192.0.2.1", "", 53},
+		{"udp4", "::ffff:192.0.2.1", "", 65535},
+		{"udp6", "192.0.2.1", "", 53},
+		{"udp6", "fe80::1", "eth0", 53},
+		{"udp6", "2001:db8::1", "", 65536},
+		{"udp", "peer.test", "", 53},
+		{"udp", "::1", "", -1},
+		{"udp", "::1", "", 0},
+	} {
+		f.Add(seed.network, seed.host, seed.zone, seed.port)
+	}
+	f.Fuzz(func(t *testing.T, network, host, zone string, port int) {
+		if len(network)+len(host)+len(zone) > 1024 {
+			return
+		}
+		ip := net.ParseIP(host)
+		addr := &net.UDPAddr{IP: ip, Port: port, Zone: zone}
+		parsed, err := packetDestination(network, addr)
+		valid := ip != nil && port > 0 && port <= 65535 && zone == "" &&
+			(network != "udp4" && network != "tcp4" || ip.To4() != nil) &&
+			(network != "udp6" && network != "tcp6" || ip.To4() == nil)
+		if (err == nil) != valid {
+			t.Fatalf("UDP destination %v on %q returned %v", addr, network, err)
+		}
+		if valid && (parsed.Port != uint16(port) || !ip.Equal(parsed.Addr.AsSlice()) || parsed.Addr.Is4In6()) {
+			t.Fatalf("UDP destination %v decoded as %v", addr, parsed)
+		}
+		address := net.JoinHostPort(host, strconv.Itoa(port))
+		got, err := packetDestination(network, &gonnect.NetAddr{Net: network, Addr: address})
+		want, parseErr := parseDestination(network, address)
+		if (err == nil) != (parseErr == nil) || got != want {
+			t.Fatalf("text destination %q decoded as %v, %v, want %v, %v", address, got, err, want, parseErr)
+		}
+		for _, invalid := range []net.Addr{nil, (*net.UDPAddr)(nil)} {
+			if got, err := packetDestination(network, invalid); err == nil || got != (M.Socksaddr{}) {
+				t.Fatalf("empty address returned %v, %v", got, err)
 			}
 		}
 	})
@@ -136,6 +184,9 @@ func FuzzVLESSRealityCredentials(f *testing.F) {
 	f.Add(key[:5]+"\n"+key[6:], "abc")
 	f.Add("", "000000000000000000")
 	f.Fuzz(func(t *testing.T, key, shortID string) {
+		if len(key)+len(shortID) > 4096 {
+			return
+		}
 		if raw, err := decodeKey(key); err == nil {
 			if len(raw) != 32 || base64.RawURLEncoding.EncodeToString(raw) != key {
 				t.Fatal("accepted a noncanonical REALITY key")
@@ -198,6 +249,10 @@ func FuzzVLESSRealityListenerPolicy(f *testing.F) {
 	f.Add("relay.test, alternate.test", `"", aabb`, "1.2", "2.0.0", 1000)
 	f.Add("relay.test", "ff", "", "", 0)
 	f.Add("relay.test", "ff", "2.0", "1.2", 0)
+	f.Add("relay.test", "f", "1.2", "", 0)
+	f.Add("relay.test", "ff", "256", "", 0)
+	f.Add("relay.test", "ff", "", "1.2.3.4", 0)
+	f.Add("relay.test", "ff", "", "", -1)
 	f.Add("relay.test.", "ff", "256", "", -1)
 	f.Add("192.0.2.1", "f", "", "1.2.3.4", 0)
 	f.Add("", "", "", "", 0)

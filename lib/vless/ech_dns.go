@@ -23,7 +23,10 @@ import (
 	"github.com/miekg/dns"
 )
 
-const echBootstrapDNS = "bootstrap-dns"
+const (
+	echBootstrapDNS = "bootstrap-dns"
+	dohMediaType    = "application/dns-message"
+)
 
 var errECHBootstrapUnavailable = errors.New("ech: Bootstrap DNS is unavailable")
 
@@ -211,6 +214,10 @@ func (d *echDiscovery) lookup(ctx context.Context, upstream gonnect.Network) ([]
 	if err != nil {
 		return nil, 0, err
 	}
+	return r.parseResponse(query, reply, age)
+}
+
+func (r echResolver) parseResponse(query *dns.Msg, reply []byte, age uint32) ([]byte, uint32, error) {
 	var response dns.Msg
 	if err := response.Unpack(reply); err != nil {
 		return nil, 0, err
@@ -298,7 +305,6 @@ func (r echResolver) exchangeUDP(ctx context.Context, upstream gonnect.Network, 
 }
 
 func (r echResolver) exchangeDoH(ctx context.Context, upstream gonnect.Network, query *dns.Msg, resolverTLS *tls.Config) ([]byte, uint32, error) {
-	const mediaType = "application/dns-message"
 	wire, err := query.Pack()
 	if err != nil {
 		return nil, 0, err
@@ -307,8 +313,8 @@ func (r echResolver) exchangeDoH(ctx context.Context, upstream gonnect.Network, 
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Accept", mediaType)
-	req.Header.Set("Content-Type", mediaType)
+	req.Header.Set("Accept", dohMediaType)
+	req.Header.Set("Content-Type", dohMediaType)
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(r.scheme == "https")
 	protocols.SetHTTP2(r.scheme == "https")
@@ -320,11 +326,15 @@ func (r echResolver) exchangeDoH(ctx context.Context, upstream gonnect.Network, 
 		return nil, 0, err
 	}
 	defer resp.Body.Close() //nolint:errcheck
+	return readDoHResponse(resp)
+}
+
+func readDoHResponse(resp *http.Response) ([]byte, uint32, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, 0, fmt.Errorf("DoH server returned HTTP %d", resp.StatusCode)
 	}
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || media != mediaType {
+	if err != nil || media != dohMediaType {
 		return nil, 0, errors.New("invalid DoH response content type")
 	}
 	reply, err := io.ReadAll(io.LimitReader(resp.Body, dns.MaxMsgSize+1))

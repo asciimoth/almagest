@@ -7,6 +7,7 @@ import (
 	"net"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/metacubex/mihomo/transport/vless/encryption"
 )
@@ -85,6 +86,83 @@ func FuzzVLESSEncryptedRecords(f *testing.F) {
 		got, err := io.ReadAll(rx)
 		if !bytes.Equal(got, payload[:want]) || (err != nil && (!fail || !errors.Is(err, io.ErrUnexpectedEOF))) {
 			t.Fatalf("encrypted peer read %d bytes, %v, want %d bytes of plaintext", len(got), err, want)
+		}
+	})
+}
+
+func FuzzVLESSEncryptedRecordAuthentication(f *testing.F) {
+	f.Add([]byte("query"), uint16(0), uint8(0), false, false, true)
+	f.Add([]byte("query"), uint16(20), uint8(0), true, true, true)
+	f.Add([]byte("query"), uint16(0), uint8(1), false, true, true)
+	f.Add([]byte("query"), uint16(6), uint8(2), true, false, false)
+	f.Add([]byte{}, uint16(0), uint8(2), false, false, true)
+	f.Add([]byte{}, uint16(4), uint8(2), false, false, true)
+
+	f.Fuzz(func(t *testing.T, payload []byte, offset uint16, mode uint8, aes, withPrefix, currentTicket bool) {
+		const headerSize = 5
+		if len(payload) > 4096 {
+			return
+		}
+		if len(payload) == 0 {
+			payload = []byte{0}
+		}
+		key := make([]byte, 32)
+		carrier := &recordFuzzCarrier{remaining: 8192}
+		tx := &encryptedStream{CommonConn: &encryption.CommonConn{
+			Conn: carrier, AEAD: encryption.NewAEAD(nil, key, aes),
+		}}
+		var prefix []byte
+		if withPrefix {
+			prefix = []byte("authenticated record")
+			if n, err := tx.Write(prefix); n != len(prefix) || err != nil {
+				t.Fatalf("write prefix = %d, %v", n, err)
+			}
+		}
+		start := carrier.wire.Len()
+		if n, err := tx.Write(payload); n != len(payload) || err != nil {
+			t.Fatalf("write payload = %d, %v", n, err)
+		}
+		data := carrier.wire.Bytes()
+		record := data[start:]
+		switch mode % 3 {
+		case 0: // Change one ciphertext or authentication tag byte.
+			record[headerSize+int(offset)%(len(record)-headerSize)] ^= 1
+		case 1:
+			record[int(offset)%3] = 0
+		case 2: // Keep at least one byte so a cut record differs from clean EOF.
+			data = data[:start+1+int(offset)%(len(record)-1)]
+		}
+
+		expire := time.Unix(2_000_000_000, 0)
+		client := &encryption.ClientInstance{PfsKey: key, Expire: expire}
+		if !currentTicket {
+			client.PfsKey = []byte("newer ticket")
+		}
+		rx := &encryptedStream{CommonConn: &encryption.CommonConn{
+			Conn:      prefixConn{reader: iotest.OneByteReader(bytes.NewReader(data))},
+			UnitedKey: key, PeerAEAD: encryption.NewAEAD(nil, key, aes),
+		}}
+		rx.pendingTicket.Store(client)
+		got := make([]byte, len(prefix))
+		if _, err := io.ReadFull(rx, got); err != nil || !bytes.Equal(got, prefix) {
+			t.Fatalf("read before damaged record = %q, %v, want %q", got, err, prefix)
+		}
+		n, err := rx.Read(make([]byte, len(payload)))
+		if n != 0 || err == nil {
+			t.Fatalf("damaged record returned %d plaintext bytes, %v", n, err)
+		}
+		if mode%3 == 1 && !errors.Is(err, encryption.ErrInvalidHeader) {
+			t.Fatalf("malformed record header returned %v", err)
+		}
+		if mode%3 == 2 && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+			t.Fatalf("truncated record returned %v", err)
+		}
+		wantExpiry := expire
+		if currentTicket && !withPrefix {
+			wantExpiry = time.Time{}
+		}
+		if !client.Expire.Equal(wantExpiry) || rx.pendingTicket.Load() != nil {
+			t.Fatal("record failure changed the wrong ticket or left the failed stream pending")
 		}
 	})
 }

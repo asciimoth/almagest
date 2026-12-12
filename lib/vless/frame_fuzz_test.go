@@ -29,14 +29,29 @@ func FuzzVLESSRequest(f *testing.F) {
 			f.Fatal(err)
 		}
 		f.Add(encoded.Bytes())
+		if req.Flow != "" {
+			f.Add(encoded.Bytes()[:18])
+			f.Add(encoded.Bytes()[:18+int(encoded.Bytes()[17])])
+		}
 	}
 	f.Add(append(make([]byte, 18), commandReverse))
+	f.Add(append(make([]byte, 18), 0xff))
+	f.Add(append(make([]byte, 17), 1, 0x80, vmess.CommandTCP))
+	f.Add([]byte{wire.Version})
 	f.Add([]byte{})
 	f.Add([]byte{wire.Version + 1})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 16<<10 {
+			return
+		}
 		r := bytes.NewReader(data)
 		req, err := readRequest(r)
+		fragmented := iotest.OneByteReader(bytes.NewReader(data))
+		got, fragmentedErr := readRequest(fragmented)
+		if (err == nil) != (fragmentedErr == nil) {
+			t.Fatalf("fragmentation changed request acceptance: %v, %v", err, fragmentedErr)
+		}
 		if err != nil {
 			return
 		}
@@ -44,12 +59,13 @@ func FuzzVLESSRequest(f *testing.F) {
 		if consumed < 19 || req.Command != vmess.CommandTCP && req.Command != vmess.CommandUDP && req.Command != vmess.CommandMux && req.Command != commandReverse {
 			t.Fatalf("accepted invalid request envelope: %+v, %d bytes", req, consumed)
 		}
+		if _, err := readRequest(bytes.NewReader(data[:consumed-1])); err == nil {
+			t.Fatal("accepted a truncated request")
+		}
 		// The decoder must stop at the application data even when the
 		// carrier delivers the request one byte at a time.
-		fragmented := iotest.OneByteReader(bytes.NewReader(data))
-		got, err := readRequest(fragmented)
-		if err != nil || *got != *req {
-			t.Fatalf("fragmented request = %+v, %v, want %+v", got, err, req)
+		if *got != *req {
+			t.Fatalf("fragmented request = %+v, want %+v", got, req)
 		}
 		if suffix, err := io.ReadAll(fragmented); err != nil || !bytes.Equal(suffix, data[consumed:]) {
 			t.Fatalf("fragmented request consumed application data: %v", err)
@@ -63,6 +79,9 @@ func FuzzVLESSAddons(f *testing.F) {
 	f.Add(append(bytes.Clone(flow), seed...))
 	f.Add(append(bytes.Clone(flow), 0x0a, 1, 0xff))
 	f.Add([]byte{0x0a, 0x80})
+	f.Add([]byte{0x80})
+	f.Add([]byte{0x10, 0x80})
+	f.Add(protowire.AppendTag(nil, protowire.MaxValidNumber+1, protowire.VarintType))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 255 {
@@ -99,9 +118,23 @@ func FuzzVLESSPacketFrame(f *testing.F) {
 		f.Add(uint8(i), []byte{})
 		f.Add(uint8(i), []byte{0, 4, 0})
 	}
+	for _, encoded := range [][]byte{
+		{0, 3, 0, 0, vmess.StatusNew},
+		{0, 4, 0, 0, vmess.StatusNew, 0},
+		{0, 5, 0, 0, vmess.StatusNew, vmess.OptionData, vmess.NetworkUDP},
+		{0, 4, 0, 0, vmess.StatusKeep, vmess.OptionError},
+	} {
+		f.Add(uint8(2), encoded)
+	}
+	f.Add(uint8(1), []byte{0, 1, 0xff})
+	f.Add(uint8(3), []byte{3})
+	f.Add(uint8(3), []byte{1, 192, 0, 2, 1, 0, 0, 0, 0})
 	f.Add(uint8(2), []byte{0, 4, 0, 3, vmess.StatusEnd, vmess.OptionError})
 
 	f.Fuzz(func(t *testing.T, kind uint8, data []byte) {
+		if len(data) > 128<<10 {
+			return
+		}
 		encoding := vlessPacketEncodings[int(kind)%len(vlessPacketEncodings)]
 		base := bytes.NewReader(data)
 		reader := packetReader(base)
@@ -141,6 +174,9 @@ func FuzzVLESSPacketRoundTrip(f *testing.F) {
 	f.Add(uint8(3), "backend.test:443", []byte("query"), uint16(0), uint64(0), uint8(0), uint32(10), uint32(0))
 	f.Add(uint8(1), "backend.test:53", []byte("query"), uint16(0), uint64(0), uint8(0), uint32(0), uint32(0))
 	f.Add(uint8(1), "192.0.2.1:53", []byte{'x'}, uint16(0), uint64(0), uint8(0), uint32(0), uint32(maxDatagram))
+	f.Add(uint8(2), "192.0.2.1:53", []byte{'x'}, uint16(0), uint64(0), uint8(0), uint32(0), uint32(maxDatagram))
+	f.Add(uint8(2), "not-an-address", []byte{}, uint16(0), uint64(0), uint8(0), uint32(0), uint32(0))
+	f.Add(uint8(3), "not-an-address", []byte{}, uint16(0), uint64(0), uint8(0), uint32(0), uint32(0))
 
 	f.Fuzz(func(t *testing.T, kind uint8, address string, payload []byte, id uint16, globalID uint64, mode uint8, split, minSize uint32) {
 		if len(address) > 512 || len(payload) > maxDatagram+1 {
@@ -167,6 +203,10 @@ func FuzzVLESSPacketRoundTrip(f *testing.F) {
 			var err error
 			want.destination, err = parseDestination("udp", address)
 			if err != nil {
+				var encoded bytes.Buffer
+				if n, err := writeFrame(&encoded, encoding, want); err == nil || n != 0 || encoded.Len() != 0 {
+					t.Fatalf("%s: wrote an invalid destination: %d bytes, %v", encoding, n, err)
+				}
 				return
 			}
 		}
@@ -286,6 +326,9 @@ func FuzzVLESSResponse(f *testing.F) {
 	addons := protowire.AppendBytes(protowire.AppendTag(nil, 2, protowire.BytesType), make([]byte, 252))
 	f.Add(append([]byte{wire.Version, uint8(len(addons))}, addons...), uint16(1+len(addons)))
 	f.Fuzz(func(t *testing.T, data []byte, split uint16) {
+		if len(data) > 16<<10 {
+			return
+		}
 		conn := &responseConn{reader: bufio.NewReader(iotest.OneByteReader(bytes.NewReader(data)))}
 		err := wire.ReadResponse(conn)
 		if len(data) > 0 && data[0] != wire.Version && !errors.Is(err, errInvalidResponseVersion) {
@@ -325,8 +368,17 @@ func FuzzVLESSMuxCarrier(f *testing.F) {
 	f.Add(append([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, 0}, pooledUDP...))
 	f.Add(append([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, vmess.OptionData, 0, 1, 'p'}, tcp...))
 	f.Add([]byte{0, 5, 0, 1, vmess.StatusNew})
+	f.Add([]byte{0, 3})
+	f.Add([]byte{0, 4, 0, 0, vmess.StatusNew, 0})
+	f.Add(udp[:6])
+	f.Add(append(bytes.Clone(udp[:6]), 0xff))
+	f.Add([]byte{0, 4, 0, 0, vmess.StatusKeepAlive, vmess.OptionData})
+	f.Add([]byte{0, 4, 0, 0, vmess.StatusKeep, 0})
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 128<<10 {
+			return
+		}
 		conn := prefixConn{reader: bytes.NewReader(data)}
 		parsed, pooled, err := muxCarrier(conn)
 		fragmented := prefixConn{reader: iotest.OneByteReader(bytes.NewReader(data))}
@@ -374,6 +426,7 @@ func FuzzVLESSVisionPadding(f *testing.F) {
 		{visionPaddingContinue, 0, 0, 0, 1, 0, visionPaddingContinue, 0, 0, 0, 0, visionPaddingEnd, 0, 1, 0, 0, 'x', 'y'},
 		{visionPaddingDirect, 0, 0, 0, 0, 'x'},
 		{visionPaddingEnd, 0, 1, 0},
+		{visionPaddingEnd, 0, 0, 0, 2, 0},
 		{},
 	} {
 		f.Add(true, append(bytes.Clone(prefix[:]), data...))
@@ -381,11 +434,24 @@ func FuzzVLESSVisionPadding(f *testing.F) {
 	}
 	f.Add(false, []byte{0})
 	f.Fuzz(func(t *testing.T, direct bool, data []byte) {
+		if len(data) > 128<<10 {
+			return
+		}
 		read := func(reader io.Reader) ([]byte, error) {
 			conn := &visionPeerConn{
 				Conn: prefixConn{reader: reader}, prefix: prefix[:], allowDirectRead: direct,
 			}
-			return io.ReadAll(conn)
+			var one [1]byte
+			if n, err := conn.Read(one[:0]); n != 0 || err != nil {
+				t.Fatalf("empty Vision read = %d, %v", n, err)
+			}
+			payload, err := io.ReadAll(conn)
+			if err != nil {
+				if n, next := conn.Read(one[:]); n != 0 || next != err {
+					t.Fatalf("Vision read after failure = %d, %v, want %v", n, next, err)
+				}
+			}
+			return payload, err
 		}
 		got, err := read(bytes.NewReader(data))
 		fragmented, fragmentedErr := read(iotest.OneByteReader(bytes.NewReader(data)))
@@ -401,10 +467,15 @@ func FuzzVLESSVisionPadding(f *testing.F) {
 func FuzzVLESSFallbackPath(f *testing.F) {
 	for _, seed := range []string{
 		"GET /probe HTTP/1.1\r\n", "POST /probe?x=1 HTTP/1.1\r\n", "OPTIONS * HTTP/1.1\r\n", "",
+		"GET /unterminated\r\n", "GET /" + strings.Repeat("x", 58) + " HTTP/1.1\r\n",
+		"GET /" + strings.Repeat("x", 59) + " HTTP/1.1\r\n",
 	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, data string) {
+		if len(data) > 4096 {
+			return
+		}
 		if path := fallbackPath([]byte(data)); path != "" &&
 			(!strings.HasPrefix(path, "/") || strings.ContainsAny(path, "? \r\n") || !strings.Contains(data[:min(len(data), 64)], path)) {
 			t.Fatalf("invalid fallback path %q", path)
