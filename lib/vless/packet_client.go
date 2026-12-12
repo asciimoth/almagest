@@ -55,17 +55,12 @@ func (n *clientNetwork) ListenPacket(ctx context.Context, network, address strin
 	return n.openPacket(ctx, network, M.Socksaddr{})
 }
 
-func (n *clientNetwork) ListenPacketConfig(ctx context.Context, lc *gonnect.ListenConfig, network, address string) (gonnect.PacketConn, error) {
-	if lc != nil && lc.Control != nil {
-		return nil, gonnect.ErrUnsupported
-	}
+// These virtual packet sockets have no local UDP socket to configure.
+func (n *clientNetwork) ListenPacketConfig(ctx context.Context, _ *gonnect.ListenConfig, network, address string) (gonnect.PacketConn, error) {
 	return n.ListenPacket(ctx, network, address)
 }
 
-func (n *clientNetwork) ListenUDPConfig(ctx context.Context, lc *gonnect.ListenConfig, network, address string) (gonnect.UDPConn, error) {
-	if lc != nil && lc.Control != nil {
-		return nil, gonnect.ErrUnsupported
-	}
+func (n *clientNetwork) ListenUDPConfig(ctx context.Context, _ *gonnect.ListenConfig, network, address string) (gonnect.UDPConn, error) {
 	return n.ListenUDP(ctx, network, address)
 }
 

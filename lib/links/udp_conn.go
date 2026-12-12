@@ -34,11 +34,15 @@ func (c *PacketUDPConn) WriteToUDP(b []byte, addr *net.UDPAddr) (int, error) {
 func (c *PacketUDPConn) WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error) {
 	return c.WriteTo(b, net.UDPAddrFromAddrPort(addr))
 }
-func (c *PacketUDPConn) ReadMsgUDP(b, oob []byte) (int, int, int, *net.UDPAddr, error) {
-	return 0, 0, 0, nil, gonnect.ErrUnsupported
+
+// ReadMsgUDP returns the datagram without ancillary data or socket flags.
+func (c *PacketUDPConn) ReadMsgUDP(b, _ []byte) (int, int, int, *net.UDPAddr, error) {
+	n, addr, err := c.ReadFromUDP(b)
+	return n, 0, 0, addr, err
 }
-func (c *PacketUDPConn) ReadMsgUDPAddrPort(b, oob []byte) (int, int, int, netip.AddrPort, error) {
-	return 0, 0, 0, netip.AddrPort{}, gonnect.ErrUnsupported
+func (c *PacketUDPConn) ReadMsgUDPAddrPort(b, _ []byte) (int, int, int, netip.AddrPort, error) {
+	n, addr, err := c.ReadFromUDPAddrPort(b)
+	return n, 0, 0, addr, err
 }
 func (c *PacketUDPConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {
 	if len(oob) != 0 {
