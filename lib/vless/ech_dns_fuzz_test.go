@@ -113,9 +113,10 @@ func FuzzVLESSECHUDPExchange(f *testing.F) {
 				t.Fatalf("unexpected DNS dial %q %q", network, address)
 			}
 			dials++
-			if packet.mode == 5 {
+			switch packet.mode {
+			case 5:
 				cancel()
-			} else if packet.mode == 6 {
+			case 6:
 				return nil, gonnect.ErrUnsupported
 			}
 			return packet, nil

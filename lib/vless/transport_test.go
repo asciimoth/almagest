@@ -136,9 +136,22 @@ func TestClientResumesResponseAfterReadDeadline(t *testing.T) {
 		t.Fatalf("partial header read = %v", err)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(time.Second))
-	go func() { _, _ = peer.Write([]byte{0x01, 'x'}) }()
+	go func() { _, _ = peer.Write([]byte{0x01, 'x', 'y'}) }()
 	if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
 		t.Fatalf("read after deadline reset = %q, %v", b, err)
+	}
+	// Both payload bytes arrived with the end of the response header.
+	if err := c.SetDeadline(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.Read(b[:]); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("buffered read past deadline = %d, %v", n, err)
+	}
+	if err := c.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'y' {
+		t.Fatalf("buffered read after reset = %q, %v", b, err)
 	}
 }
 

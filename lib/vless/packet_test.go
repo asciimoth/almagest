@@ -704,6 +704,26 @@ func TestXUDPAssociationLimit(t *testing.T) {
 	}
 }
 
+func TestXUDPInvalidResponseReleasesClientSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, _, peer := packetPipe(t, "xudp")
+		go func() {
+			_, _ = wire.ReadRequest(peer)
+			_, _ = peer.Write([]byte{wire.Version, 2, 0x18, 0x80})
+		}()
+		c, err := client.ListenPacket(t.Context(), "udp", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close() //nolint:errcheck
+		_ = c.SetReadDeadline(time.Now().Add(time.Second))
+		_, _, err = c.ReadFrom(nil)
+		if !errors.Is(err, errInvalidResponse) || client.packetCount.Load() != 0 {
+			t.Fatalf("invalid response returned %v with %d active sockets", err, client.packetCount.Load())
+		}
+	})
+}
+
 func TestXUDPPeerEndReleasesClientSlot(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -915,7 +935,7 @@ func TestClosedPacketSocketDiscardsBufferedReplies(t *testing.T) {
 			dst := M.ParseSocksaddr("127.0.0.1:53")
 			var replies bytes.Buffer
 			replies.Write([]byte{wire.Version, 0})
-			for _, payload := range []string{"first", "second"} {
+			for _, payload := range []string{"first", "second", "third"} {
 				if _, err := writeFrame(&replies, encoding, packetFrame{
 					status: vmess.StatusKeep, destination: dst, payload: []byte(payload),
 				}); err != nil {
@@ -936,6 +956,16 @@ func TestClosedPacketSocketDiscardsBufferedReplies(t *testing.T) {
 				t.Fatal(err)
 			}
 			receive(t, c, "first")
+			if err := c.SetReadDeadline(time.Now().Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if n, addr, err := c.ReadFrom(make([]byte, 8)); n != 0 || addr != nil || !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("read past deadline = %d, %v, %v", n, addr, err)
+			}
+			if err := c.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			receive(t, c, "second")
 			if err := c.Close(); err != nil {
 				t.Fatal(err)
 			}

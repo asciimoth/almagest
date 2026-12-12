@@ -7,8 +7,10 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,7 +30,8 @@ import (
 
 const handshakeTimeout = 10 * time.Second
 
-var errInvalidResponseVersion = errors.New("invalid VLESS response version")
+var errInvalidResponse = errors.New("invalid VLESS response")
+var errInvalidResponseVersion = fmt.Errorf("%w version", errInvalidResponse)
 
 type clientNetwork struct {
 	mkcpLifetime           context.Context
@@ -351,7 +354,7 @@ func (c *responseConn) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		if _, err := addonsFlow(header[2:]); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w addons: %w", errInvalidResponse, err)
 		}
 		c.headerReady = true
 	}
@@ -382,9 +385,11 @@ func (c framedClientConn) SetDeadline(t time.Time) error {
 // readers and route half-close to the layer that owns the TLS session.
 type tcpStream struct {
 	net.Conn
-	transport  net.Conn
-	readMu     sync.Mutex
-	readClosed atomic.Bool
+	transport    net.Conn
+	readMu       sync.Mutex
+	readClosed   atomic.Bool
+	deadlineMu   sync.Mutex
+	readDeadline time.Time
 }
 
 func (c *tcpStream) Read(p []byte) (int, error) {
@@ -396,7 +401,32 @@ func (c *tcpStream) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	// The response decoder can satisfy a read without touching the carrier.
+	c.deadlineMu.Lock()
+	deadline := c.readDeadline
+	c.deadlineMu.Unlock()
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return 0, os.ErrDeadlineExceeded
+	}
 	return c.Conn.Read(p)
+}
+
+func (c *tcpStream) SetDeadline(t time.Time) error {
+	return c.setReadDeadline(t, c.Conn.SetDeadline)
+}
+
+func (c *tcpStream) SetReadDeadline(t time.Time) error {
+	return c.setReadDeadline(t, c.Conn.SetReadDeadline)
+}
+
+func (c *tcpStream) setReadDeadline(t time.Time, set func(time.Time) error) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	if err := set(t); err != nil {
+		return err
+	}
+	c.readDeadline = t
+	return nil
 }
 
 func (c *tcpStream) Close() error {

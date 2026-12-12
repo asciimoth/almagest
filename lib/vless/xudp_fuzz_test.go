@@ -261,9 +261,10 @@ func FuzzVLESSPacketSocketWriteTo(f *testing.F) {
 				t.Fatalf("unconnected packet read = %v", err)
 			}
 		}
-		if mode == 124 {
+		switch mode {
+		case 124:
 			socket.writeErr = io.ErrClosedPipe
-		} else if mode == 126 {
+		case 126:
 			_ = socket.Close()
 		}
 		addr := &gonnect.NetAddr{Net: "udp", Addr: address}

@@ -361,14 +361,23 @@ func TestGenerateUUIDAfterInterruptedSave(t *testing.T) {
 }
 
 func TestVLESSRouteRejectsRecoveredCredentialConflict(t *testing.T) {
+	checkRecoveredCredentialConflict(t, true, "f1a8af42-d999-38b2-a509-d8231912322a")
+}
+
+func TestServerRejectsRecoveredCredentialConflict(t *testing.T) {
+	checkRecoveredCredentialConflict(t, false, "f1a8af42-d999-5000-a509-d8231912322a")
+}
+
+func checkRecoveredCredentialConflict(t *testing.T, route bool, recovered string) {
+	t.Helper()
 	secrets := e2etest.NewSecretsStorage()
 	secrets.SetSecret("current", storage.Secret{Value: "f1a8af42-d999-5000-a509-d8231912322a"}, "server")
 	owner := fmt.Sprintf("vless.user.%x", sha256.Sum256([]byte("phone")))
-	if _, err := secrets.NewGeneratedSecret(storage.Secret{Value: "f1a8af42-d999-38b2-a509-d8231912322a"}, "server", owner); err != nil {
+	if _, err := secrets.NewGeneratedSecret(storage.Secret{Value: recovered}, "server", owner); err != nil {
 		t.Fatal(err)
 	}
 	e, saves := shareEngine(t, map[string]any{"server": map[string]any{
-		"Class": vless.NodeTypeVlessServer, "tlsEnabled": false, "vlessRoute": true,
+		"Class": vless.NodeTypeVlessServer, "tlsEnabled": false, "vlessRoute": route,
 		"users": []any{map[string]any{"id": "current", "uuidSecret": "current"}, map[string]any{"id": "phone"}},
 	}}, secrets)
 	node := testkit.NodeIDByName(t, e.Engine, "main", "server")

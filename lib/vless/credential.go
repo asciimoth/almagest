@@ -83,13 +83,11 @@ func (n *settings) generate(row string) error {
 			}
 		}
 		next.users[i].Secret = key
-		if next.vlessRoute {
-			_, issues := next.credentials(&n.Base)
-			if reason := issues[row]; reason != "" {
-				return errors.New(reason)
-			}
-		} else if _, err := resolveUUID(&n.Base, key); err != nil {
-			return err
+		// A recovered UUID can already belong to another row. Check the
+		// same account keys the listener will use before saving the selector.
+		_, issues := next.credentials(&n.Base)
+		if reason := issues[row]; reason != "" {
+			return errors.New(reason)
 		}
 		return n.saveCredential(&credentialSave{next: next, key: key, commit: true})
 	}

@@ -24,8 +24,8 @@ type clientXUDPRecovery struct {
 	attempt *packetCarrierAttempt
 	sent    bool // Protected by writeMu. A datagram was sent on this or an earlier carrier.
 
-	readDeadline, writeDeadline time.Time
-	readWait, writeWait         pipe.Deadline
+	writeDeadline       time.Time
+	readWait, writeWait pipe.Deadline
 }
 
 type packetCarrierAttempt struct {
@@ -74,12 +74,17 @@ func (p *packetSocket) detachCarrier(carrier *packetCarrier) {
 func (p *packetSocket) readCarrier() (*packetCarrier, error) {
 	for {
 		p.stateMu.Lock()
-		carrier, closed := p.carrier, p.idle == nil
-		if closed || carrier != nil {
+		if p.idle == nil {
 			p.stateMu.Unlock()
-			if closed {
-				return nil, net.ErrClosed
-			}
+			return nil, net.ErrClosed
+		}
+		// A complete datagram may already be buffered above the carrier.
+		if !p.readDeadline.IsZero() && !time.Now().Before(p.readDeadline) {
+			p.stateMu.Unlock()
+			return nil, os.ErrDeadlineExceeded
+		}
+		if carrier := p.carrier; carrier != nil {
+			p.stateMu.Unlock()
 			return carrier, nil
 		}
 		r := p.recovery
@@ -160,8 +165,8 @@ func (p *packetSocket) replaceCarrier(attempt *packetCarrierAttempt, closing <-c
 	if err == nil {
 		if p.idle == nil {
 			err = net.ErrClosed
-		} else if !r.readDeadline.IsZero() {
-			err = conn.SetReadDeadline(r.readDeadline)
+		} else if !p.readDeadline.IsZero() {
+			err = conn.SetReadDeadline(p.readDeadline)
 		}
 		if err == nil && !r.writeDeadline.IsZero() {
 			err = conn.SetWriteDeadline(r.writeDeadline)
@@ -191,9 +196,11 @@ func (p *packetSocket) setDeadline(t time.Time, read, write bool) error {
 	if p.idle == nil {
 		return net.ErrClosed
 	}
+	if read {
+		p.readDeadline = t
+	}
 	if r := p.recovery; r != nil {
 		if read {
-			r.readDeadline = t
 			r.readWait.Set(t)
 		}
 		if write {

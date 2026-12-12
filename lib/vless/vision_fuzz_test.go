@@ -105,12 +105,13 @@ func FuzzVLESSVisionWriteFailures(f *testing.F) {
 		}
 		mode %= 5
 		writer := new(visionFuzzWriter)
-		if mode == 0 || mode == 1 {
+		switch mode {
+		case 0, 1:
 			writer.failCall, writer.short = 1, mode == 0
-		} else if mode == 2 {
+		case 2:
 			writer.failCall = visionInitialFrames + 1
 			payload = repeatFuzzPayload(payload, (8192-vision.PaddingHeaderLen-1)*visionInitialFrames+1)
-		} else if mode == 4 {
+		case 4:
 			writer.failCloseWrite = true
 		}
 		secure := &encryptedStream{CommonConn: &encryption.CommonConn{Conn: writer}}

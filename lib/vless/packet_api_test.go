@@ -22,7 +22,11 @@ func TestClientListenPacketConfigRoundTrip(t *testing.T) {
 		}
 		t.Fatalf("fixed local bind returned %v", err)
 	}
-	conn, err := client.ListenPacketConfig(ctx, &gonnect.ListenConfig{}, "udp4", "0.0.0.0:0")
+	control := &gonnect.ListenConfig{Control: func(_, _ string, _ syscall.RawConn) error {
+		t.Error("virtual packet socket invoked OS socket control")
+		return nil
+	}}
+	conn, err := client.ListenPacketConfig(ctx, control, "udp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
 	}

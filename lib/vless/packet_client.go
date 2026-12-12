@@ -170,6 +170,7 @@ type packetSocket struct {
 	owner             *clientNetwork
 	idle              *time.Timer
 	idleUntil         time.Time
+	readDeadline      time.Time
 	done              chan struct{}
 	carrier           *packetCarrier
 	recovery          *clientXUDPRecovery
@@ -358,7 +359,7 @@ func (p *packetSocket) ReadFrom(data []byte) (int, net.Addr, error) {
 		case err == nil || isTimeout(err):
 			return n, addr, err
 		case p.recovery != nil && !errors.Is(err, errPacketFrame) &&
-			!errors.Is(err, errInvalidResponseVersion) && !errors.Is(err, errXUDPPeerEnd):
+			!errors.Is(err, errInvalidResponse) && !errors.Is(err, errXUDPPeerEnd):
 			p.detachCarrier(carrier)
 		default:
 			if closed, _ := p.close(carrier, false); closed {
