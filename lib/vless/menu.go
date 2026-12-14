@@ -72,6 +72,7 @@ func (n *settings) block() formular.Block {
 		formular.TextField("network", "Stream transport", c.stream.Network,
 			formular.AllowedValues("raw", "ws", "grpc", "httpupgrade", "http", "xhttp", "quic", "kcp")),
 		n.transportSecuritySelector())
+	items = append(items, c.plaintextWarnings()...)
 	items = append(items, transport...)
 	items = append(items, security...)
 	items = append(items, traffic...)

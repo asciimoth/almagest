@@ -1797,6 +1797,18 @@
     "blocks": {
       "config": {
         "items": {
+          "plaintextVLESS": {
+            "text": "**Warning.** The **out** Network carries the VLESS UUID and any unencrypted application traffic in plaintext."
+          },
+          "plaintextHTTP": {
+            "text": "**Warning.** HTTP headers on the **out** Network are exposed in plaintext even with VLESS Encryption."
+          },
+          "plaintextMKCP": {
+            "text": "**Warning.** mKCP can expose the VLESS UUID and application traffic on the **out** Network without an encrypted UDP mask."
+          },
+          "plaintextDownload": {
+            "text": "**Warning.** The XHTTP download uses plaintext HTTP on the **out** Network."
+          },
           "reverseEnabled": {
             "label": "Reverse bridge",
             "help": "Connect a TCP or UDP service or PortMapping to the Reverse output. Enable UDP on the portal to forward UDP associations."
@@ -2016,6 +2028,18 @@
     "blocks": {
       "config": {
         "items": {
+          "plaintextVLESS": {
+            "text": "**Warning.** The **listen** Network carries the VLESS UUID and any unencrypted application traffic in plaintext."
+          },
+          "plaintextHTTP": {
+            "text": "**Warning.** HTTP headers on the **listen** Network are exposed in plaintext even with VLESS Encryption."
+          },
+          "plaintextMKCP": {
+            "text": "**Warning.** mKCP can expose the VLESS UUID and application traffic on the **listen** Network without an encrypted UDP mask."
+          },
+          "plaintextFallback": {
+            "text": "**Warning.** Fallback rules forward TLS-decrypted traffic over the **fallback** Network without adding encryption."
+          },
           "network": {
             "label": "Stream transport"
           },
