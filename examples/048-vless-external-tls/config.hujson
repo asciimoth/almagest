@@ -1,3 +1,17 @@
+// Open HTTP Client and click Send request. Expect 200 OK and the body
+// "VLESS example response" from HTTP Server.
+//
+// Client TLS wraps the connection on the Transport mock network. Server TLS
+// terminates it before VLESS Server authenticates the UUID and proxies the
+// request to HTTP Server via Target. Both VLESS nodes have their own TLS off.
+// The wrappers use the built-in local CA and the name vless.example.
+//
+// To see certificate verification in action, set Client server name on Client
+// TLS to 127.0.0.1 and click Apply. A fresh HTTP request fails. Restore
+// vless.example and apply to make the next request work again.
+//
+// The bundled UUID is public lab data. Use the built-in TLS example to
+// practice adding and removing users and exporting and importing share links.
 {
   "nodes": {
     "HTTP Client": {
@@ -10,7 +24,7 @@
     },
     "VLESS Client": {
       "Class": "almagest/VlessClient",
-      "Pos": "{\"x\":250,\"y\":0}",
+      "Pos": "{\"x\":240,\"y\":0}",
       "Links": [
         "out -> [Client TLS] Network"
       ],
@@ -18,9 +32,17 @@
       "uuidSecret": "vless-example",
       "tlsEnabled": false
     },
+    "HTTP Server": {
+      "Class": "almagest/HttpServer",
+      "Pos": "{\"x\":510,\"y\":218}",
+      "Links": [
+        "Network -> [Target] Network"
+      ],
+      "response": "VLESS example response"
+    },
     "VLESS Server": {
       "Class": "almagest/VlessServer",
-      "Pos": "{\"x\":250,\"y\":200}",
+      "Pos": "{\"x\":240,\"y\":330}",
       "Links": [
         "listen -> [Server TLS] Network",
         "proxy -> [Target] Network"
@@ -37,23 +59,15 @@
     },
     "Transport": {
       "Class": "almagest/MockNetwork",
-      "Pos": "{\"x\":850,\"y\":100}"
+      "Pos": "{\"x\":745,\"y\":53}"
     },
     "Target": {
       "Class": "almagest/MockNetwork",
-      "Pos": "{\"x\":650,\"y\":450}"
-    },
-    "HTTP Server": {
-      "Class": "almagest/HttpServer",
-      "Pos": "{\"x\":250,\"y\":450}",
-      "Links": [
-        "Network -> [Target] Network"
-      ],
-      "response": "VLESS example response"
+      "Pos": "{\"x\":745,\"y\":274}"
     },
     "Client TLS": {
       "Class": "almagest/TlsWrapper",
-      "Pos": "{\"x\":550,\"y\":0}",
+      "Pos": "{\"x\":510,\"y\":0}",
       "Links": [
         "Network -> [Transport] Network"
       ],
@@ -62,7 +76,7 @@
     },
     "Server TLS": {
       "Class": "almagest/TlsWrapper",
-      "Pos": "{\"x\":550,\"y\":200}",
+      "Pos": "{\"x\":510,\"y\":126}",
       "Links": [
         "Network -> [Transport] Network"
       ],

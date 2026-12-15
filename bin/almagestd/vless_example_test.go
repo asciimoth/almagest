@@ -17,6 +17,7 @@ import (
 	"github.com/asciimoth/almagest/lib/storage"
 	"github.com/asciimoth/almagest/lib/testkit/e2etest"
 	"github.com/asciimoth/almagest/lib/testkit/httpe2etest"
+	"github.com/asciimoth/almagest/lib/vless"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
@@ -54,7 +55,9 @@ func TestVlessExamples(t *testing.T) {
 			}
 			logf := logging.NewDebugLogFactory(2048)
 			sys := e2etest.NewDebugSystem()
-			engine, err := almagest.BuildEngine(t.Context(), loaded.config, logf, sys, nil, nil, manager, manager, nil, nil, true)
+			trigger := newNodeConfigAutosaveTrigger()
+			engine, err := almagest.BuildEngine(t.Context(), loaded.config, logf, sys, nil, nil, manager, manager, nil, nil, true,
+				almagest.WithNodeConfigChangeCallback(trigger.Notify))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,6 +80,14 @@ func TestVlessExamples(t *testing.T) {
 			ops.SendClientRequest(http)
 			ops.WaitClientResponse(http, "200 OK", "VLESS example response")
 			if example == "047-vless-client-and-server" {
+				conf := &Config{Main: loaded.config}
+				persistence := newTestConfigPersistence(t, conf, &configAutosaveTestWriter{})
+				saver := newConfigAutosaver(engine, conf, persistence, logf.EngineLogger(), time.Millisecond)
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				done := make(chan struct{})
+				go func() { defer close(done); trigger.Run(ctx, saver) }()
+				defer func() { cancel(); <-done }()
+				exerciseVlessExampleEnrollment(t, e, server, http, node("VLESS Import Client"), node("HTTP Import Check"))
 				exerciseVlessTLSChanges(t, e, manager, client, server, http)
 			} else {
 				// An IP literal sends no SNI. The external wrapper must verify
@@ -99,6 +110,52 @@ func TestVlessExamples(t *testing.T) {
 			}
 		})
 	}
+}
+
+func exerciseVlessExampleEnrollment(t *testing.T, e *e2etest.NodeE2E, server, readyHTTP, client, practiceHTTP uint64) {
+	t.Helper()
+	const endpoint = "127.0.0.1:8443"
+	e.SubscribeMenus(practiceHTTP)
+	e.WaitNodeLabel(client, "UUID secret unavailable")
+
+	users := []formular.ArrayElementValue{
+		{ID: "example", Template: "user", Values: map[string]any{"name": "Example user", "uuidSecret": "vless-example"}},
+		{ID: "practice", Template: "user", Values: map[string]any{"name": "Practice client"}},
+	}
+	applyVlessExampleConfig(e, server, map[string]any{"users": users})
+	if !e.Engine.SendNodeFormularMsgAndWait("main", server, formular.ButtonPressMessage{
+		MessageBase: e2etest.FormMessageBase(formular.MessageButtonPress, server),
+		BlockID:     "config",
+		ButtonID:    "generateUUID",
+		ElementPath: []formular.ElementPathSegment{{ArrayFieldID: "users", ElementID: "practice"}},
+	}) {
+		t.Fatal("Generate UUID button press was not delivered")
+	}
+
+	var uri string
+	export := vless.ShareAction{Node: server, ShareOptions: vless.ShareOptions{Row: "practice", Endpoint: endpoint}}
+	e2etest.Eventually(t, func() bool {
+		var err error
+		uri, err = vless.RunShareAction(e.Engine, string(api.MethodVLESSExport), export)
+		return err == nil
+	}, "export a share link for the generated user")
+	request := vless.ShareAction{Node: client, URI: uri}
+	preview, err := vless.RunShareAction(e.Engine, string(api.MethodVLESSPreview), request)
+	if err != nil || !strings.Contains(preview, "Label: Practice client") {
+		t.Fatalf("preview the practice client profile: %q, %v", preview, err)
+	}
+	if _, err := vless.RunShareAction(e.Engine, string(api.MethodVLESSImport), request); err != nil {
+		t.Fatalf("import the practice client profile: %v", err)
+	}
+	e.WaitNodeLabel(client, endpoint)
+	ops := httpe2etest.NewHTTPOps(e)
+	ops.SendClientRequest(practiceHTTP)
+	ops.WaitClientResponse(practiceHTTP, "200 OK", "VLESS example response")
+
+	applyVlessExampleConfig(e, server, map[string]any{"users": users[:1]})
+	ops.SendClientRequest(practiceHTTP)
+	ops.WaitClientAnyFailure(practiceHTTP)
+	ops.AssertClientRequestReturns(readyHTTP, "VLESS example response", 5*time.Second)
 }
 
 func applyVlessExampleConfig(e *e2etest.NodeE2E, node uint64, values map[string]any) {

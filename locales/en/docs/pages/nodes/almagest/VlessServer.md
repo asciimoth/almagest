@@ -78,14 +78,14 @@ and the server's **listen** share the **Transport** network. The server uses
   },
   "VLESS Client": {
     "Class": "almagest/VlessClient",
-    "Pos": "{\"x\":250,\"y\":0}",
+    "Pos": "{\"x\":220,\"y\":0}",
     "Links": [
       "out -> [Transport] Network"
     ]
   },
   "VLESS Server": {
     "Class": "almagest/VlessServer",
-    "Pos": "{\"x\":250,\"y\":200}",
+    "Pos": "{\"x\":220,\"y\":116}",
     "Links": [
       "listen -> [Transport] Network",
       "proxy -> [Target] Network"
@@ -93,15 +93,15 @@ and the server's **listen** share the **Transport** network. The server uses
   },
   "Transport": {
     "Class": "almagest/MockNetwork",
-    "Pos": "{\"x\":850,\"y\":100}"
+    "Pos": "{\"x\":470,\"y\":48}"
   },
   "Target": {
     "Class": "almagest/MockNetwork",
-    "Pos": "{\"x\":650,\"y\":450}"
+    "Pos": "{\"x\":470,\"y\":174}"
   },
   "HTTP Server": {
     "Class": "almagest/HttpServer",
-    "Pos": "{\"x\":250,\"y\":450}",
+    "Pos": "{\"x\":220,\"y\":232}",
     "Links": [
       "Network -> [Target] Network"
     ]

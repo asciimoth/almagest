@@ -1,5 +1,5 @@
 {
   "format": 1,
   "name": "VLESS with built-in TLS",
-  "comment": "Send an HTTP request through a VLESS client and server using built-in TLS on a mock network."
+  "comment": "Try a ready VLESS client, then generate a user UUID, export and import a share link for a second client, and revoke its access."
 }

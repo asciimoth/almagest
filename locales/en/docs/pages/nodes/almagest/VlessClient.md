@@ -41,21 +41,21 @@ this route send traffic through VLESS.
   },
   "LocalProxy": {
     "Class": "almagest/LocalProxy",
-    "Pos": "{\"x\":0,\"y\":180}",
+    "Pos": "{\"x\":0,\"y\":116}",
     "Links": [
       "proxy -> [VLESS Client] Network"
     ]
   },
   "VLESS Client": {
     "Class": "almagest/VlessClient",
-    "Pos": "{\"x\":250,\"y\":90}",
+    "Pos": "{\"x\":215,\"y\":48}",
     "Links": [
       "out -> [Host network] Network"
     ]
   },
   "Host network": {
     "Class": "almagest/OutNetwork",
-    "Pos": "{\"x\":560,\"y\":90}"
+    "Pos": "{\"x\":440,\"y\":48}"
   }
 }
 ```
@@ -210,14 +210,14 @@ VLESS connection opens.
   },
   "DNS Client": {
     "Class": "almagest/DnsClient",
-    "Pos": "{\"x\":310,\"y\":175}",
+    "Pos": "{\"x\":240,\"y\":102}",
     "Links": [
       "Network -> [Host network] Network"
     ]
   },
   "Host network": {
     "Class": "almagest/OutNetwork",
-    "Pos": "{\"x\":560,\"y\":0}"
+    "Pos": "{\"x\":480,\"y\":41}"
   }
 }
 ```
@@ -321,21 +321,21 @@ Access users request `web.private:8080` through the portal.
 {
   "PortMapping": {
     "Class": "almagest/PortMapping",
-    "Pos": "{\"x\":0,\"y\":0}",
+    "Pos": "{\"x\":0,\"y\":20}",
     "Links": [
       "Network -> [VLESS Client] Reverse"
     ]
   },
   "VLESS Client": {
     "Class": "almagest/VlessClient",
-    "Pos": "{\"x\":250,\"y\":0}",
+    "Pos": "{\"x\":215,\"y\":0}",
     "Links": [
       "out -> [Host network] Network"
     ]
   },
   "Host network": {
     "Class": "almagest/OutNetwork",
-    "Pos": "{\"x\":560,\"y\":0}"
+    "Pos": "{\"x\":440,\"y\":0}"
   }
 }
 ```
