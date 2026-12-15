@@ -489,11 +489,14 @@ func TestEncryptionTicketLifecycle(t *testing.T) {
 		}
 		defer conn.Close() //nolint:errcheck
 		_ = conn.SetDeadline(deadline)
-		stream, err := client.Handshake(conn)
+		stream, err := newEncryptedClientStream(conn, client)
 		if err == nil {
 			if (stream.PreWrite != nil) != resumed {
 				t.Fatalf("expected resumed=%t", resumed)
 			}
+			// The transport tracks the resumed ticket until a response
+			// authenticates. A TCP reset can interrupt the rejection record.
+			stream.pendingTicket.Store(stream.Client)
 			_, err = stream.Write([]byte{42})
 			var response [1]byte
 			if err == nil {
