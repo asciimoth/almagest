@@ -3,7 +3,17 @@
 Connect applications to [Network](@port/left/Network). Connect
 [out](@port/right/out) to a Network that can dial the server address. The client
 sends the requested destination hostname to the server for resolution. The
-default profile uses VLESS version 0 over raw TCP with encryption `none`.
+default profile uses VLESS version 0 over raw TCP with built-in TLS and VLESS
+encryption `none`. Turn on **Show advanced options** to configure mux, flow,
+encryption, and transport options.
+
+Select a secret that contains a UUID in the standard 36-character form or a
+custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with
+the zero namespace. The custom ID and its mapped UUID authenticate as the same
+user. Case, spaces, and UTF-8 bytes in a custom ID must match exactly. Grant
+this node access in Secrets. Revoking the secret closes its connections.
+
+## Multiplexing and UDP
 
 To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool or `h2mux`, `smux`, or `yamux` for sing-box. Enable **Sing-box mux
@@ -33,27 +43,34 @@ addressed packets with IPv4 or IPv6 destinations. For `packetaddr`, supply an IP
 address without a zone. A `packetaddr` frame can carry up to 65,528 payload
 bytes for IPv4 or 65,516 for IPv6.
 
+Each XUDP socket has its own nonzero global ID. If the carrier drops, the client
+waits for the next datagram from the application before opening a replacement
+with the same ID. It does not resend a failed write. An Almagest server can
+preserve the source port for forward traffic if the replacement arrives within
+one minute on the same route with the same user.
+
 The transport selects the connection to the server. mKCP, HTTP/3, and V2Ray QUIC
 use UDP on **out**. Other transports use TCP.
 
-For an Xray profile with `headerType=http`, select `raw` and set **RAW header
-type** to `http`. Enter the peer's **HTTP host** and **HTTP path and query**.
-The client sends a `GET` header before its VLESS request and accepts an HTTP
-`200` header before the VLESS reply. Use empty VLESS flow. The host and path are
-included when you import or export a share link.
+## RAW HTTP headers
 
-Select a secret that contains a UUID in the standard 36-character form or a
-custom ID of 1 to 30 UTF-8 bytes. A custom ID uses Xray's UUIDv5 mapping with
-the zero namespace. The custom ID and its mapped UUID authenticate as the same
-user. Case, spaces, and UTF-8 bytes in a custom ID must match exactly. Grant
-this node access in Secrets. Revoking the secret closes its connections.
+For an Xray profile with `headerType=http`, select `raw`, set **RAW header
+type** to `http`, and leave the flow empty. Match the peer's **HTTP host** and
+**HTTP path and query**. To choose a path at random for each connection, enter
+one per line in **RAW HTTP paths**. This list replaces the single path.
 
-Select **Import share link** to preview a `vless://` URI. Check the endpoint,
-label, flow, transport, and security settings. Select **Apply to this client**
-to replace its profile and store the UUID in Secrets. Leave the external address
-empty to use the TLS settings from the link on this node. If a configured TLS
-wrapper or forwarder handles TLS, enter its dial address and check that it
-provides the settings in the preview.
+By default the client sends `GET` before the VLESS request and expects HTTP
+`200` before the reply. Use **RAW HTTP method** and **RAW HTTP response status**
+to match other values. The client sends **RAW HTTP request headers** and checks
+**RAW HTTP response headers**. Enter one `Name: value` per line.
+
+## Share links
+
+Select **Import share link** and enter a `vless://` URI. Leave the external
+address empty to use the link's TLS settings on this node. If a configured TLS
+wrapper or forwarder handles TLS, enter its dial address. Select **Preview** and
+check the endpoint, label, flow, transport, and security settings. Select
+**Apply to this client** to replace its profile and store the UUID in Secrets.
 
 Share-link import accepts either ID form. Export uses the mapped UUID, as
 specified by the Xray share-link standard. Turn on **Show advanced options** and
@@ -72,13 +89,23 @@ Use the following query fields to share additional Almagest client settings.
   with a newline between entries before URL-escaping them. Preview shows when
   headers are configured. The exported link includes their values.
 
-These fields extend the Xray proposal. Named TLS policies and graph connections
-are configured in the receiving workspace. VLESS share import rejects the gRPC
-`guna` codec.
+These fields extend the
+[Xray share-link proposal](https://github.com/XTLS/Xray-core/discussions/716).
+Import rejects the gRPC `guna` codec. Configure graph connections and named TLS
+policies in the receiving workspace. Export fails if the client uses a named
+**TLS verification policy** or an independent XHTTP download uses a named
+**Download TLS policy**.
+
+## Transport security
 
 Built-in TLS is enabled by default. Select a TLS verification policy. Set
 **Server name (SNI)** if the certificate name differs from the server address.
 Set **ALPN** if the peer requires a specific application protocol.
+
+Encrypted ClientHello (ECH) requires built-in TLS 1.3 and a policy that verifies
+the peer certificate. Use the inner DNS name for **Server name (SNI)**. If you
+set a certificate verification name, it must match that inner name. ECH uses Go
+TLS regardless of the selected fingerprint.
 
 For ECH discovery, enter `bootstrap-dns` in **ECH config list** and connect
 [Bootstrap DNS](@port/right/Bootstrap%20DNS) to a provider that answers `HTTPS`
@@ -119,6 +146,8 @@ and distrust settings. If you select a named workspace policy, the policy must
 also authorize the certificate. Use built-in TLS for a link with certificate
 checks.
 
+## Vision and REALITY
+
 For Vision, set **VLESS flow** to `xtls-rprx-vision` and select the same flow on
 the server user. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
 Encryption. On an HTTP transport, Vision requires VLESS Encryption.
@@ -138,9 +167,10 @@ must include `1.8.4`.
 For gRPC over REALITY, use empty flow and set VLESS encryption to `none`.
 Almagest starts HTTP/2 after the REALITY handshake, as Xray does. Leave the
 service name empty to use the published Xray example's `//Tun` route. For Xray
-26.11.9, select `chrome133` to offer the required X25519/ML-KEM key share.
-Importing a gRPC REALITY link with `fp=chrome` selects this fingerprint. A link
-with no explicit authority uses the peer address and port as its HTTP host.
+26.11.9, select `chrome133` to offer the required X25519/ML-KEM key share. A
+gRPC REALITY link with `fp=chrome` selects `chrome133` by default. Adding
+`support-x25519mlkem768=false` selects `chrome120`. A link with no explicit
+authority uses the peer address and port as its HTTP host.
 
 If the server signs with ML-DSA-65, enter its public **Verify** value in
 **ML-DSA-65 verification key**. The client then requires both X25519
@@ -157,6 +187,8 @@ transports. The client flow `xtls-rprx-vision` blocks datagrams to destination
 port 443. Select `xtls-rprx-vision-udp443` to allow them. Both client flows use
 `xtls-rprx-vision` on the server user.
 
+## External TLS
+
 To use external TLS, set **Transport security** to `none` and connect **out** to
 a [TLS wrapper](@docs/node/almagest/TlsWrapper) that dials the server. With
 VLESS encryption set to `none`, this link carries the UUID and payload in
@@ -164,36 +196,55 @@ cleartext. Use a bare stream only on an explicitly trusted path. External TLS
 cannot support features that need direct access to the TLS connection, such as
 REALITY and Vision with encryption set to `none`.
 
+## Examples
+
 Restore either VLESS example from **Snapshots → Examples**, then send a request
 from **HTTP Client**. Each example includes a demo UUID in its database. Only
 **VLESS Client** and **VLESS Server** can read it.
 
 ## Xray mKCP
 
-Select `kcp` and connect **out** to a Network that supports UDP. Set **mKCP
-seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
-the transport defaults. Set **Transport security** to `none`, leave the VLESS
-flow empty, and set VLESS encryption and **Mux protocol** to `none`. For UDP
-destinations, select **Enable UDP** and choose `native` or `xudp`. Each TCP
-connection or UDP association uses its own mKCP stream. mKCP shutdown closes
-both directions of the stream. Use this profile on a trusted route. Anyone who
-knows the seed can decode the mKCP traffic.
+Select `kcp` and connect **out** to a Network that supports UDP. Set **Transport
+security**, VLESS encryption, and **Mux protocol** to `none`. Leave the VLESS
+flow empty. For UDP destinations, select **Enable UDP** and choose `native` or
+`xudp`. Each TCP connection or UDP association uses its own mKCP stream.
+Shutdown closes both directions of the stream.
 
-Import a link with `type=kcp` and a seeded `mkcp-legacy` mask in `fm`, or with
-the legacy `seed` parameter and optional `headerType`. Links may explicitly
-specify the mKCP defaults `mtu=1350` and `tti=50`. To export, select **Plain
-stream** for endpoint security. The node config stores the seed and the exported
-link includes it in `fm`.
+For one seeded `mkcp-legacy` mask, set **mKCP seed** to the peer's
+`settings.value`. Leave both mKCP fields empty for unseeded legacy packets. To
+use a mask stack, paste the peer's `finalmask.udp` array into **mKCP UDP masks
+(JSON)** in the same order. The array overrides **mKCP seed**. Legacy headers
+include `dns`, `dtls`, `srtp`, `utp`, `wechat`, and `wireguard`. The
+`salamander` mask requires a password of at least four bytes. Put `xdns` last
+and use TXT records for a delegated domain. The client reaches one UDP resolver
+through **out**. If the mask omits the resolver, the client uses **Server
+address**.
+
+For `type=kcp` links, use `fm` with a nonempty `udp` array or use the legacy
+`seed` and `headerType` fields. For unseeded legacy packets without a header,
+use `headerType=none` and omit `seed`. Links may specify the mKCP defaults
+`mtu=1350` and `tti=50`.
+
+To export a share link, select `none` for **Endpoint security**. The node
+configuration and the exported `fm` field include any seed or mask password. Use
+a trusted route. Unseeded legacy packets can expose the UUID and payload, and
+anyone who knows the seed can decode seeded legacy traffic.
 
 ## V2Ray QUIC
 
-Set `transport.type` to `quic` on the sing-box peer. On this node, select
-**quic**, enable built-in TLS, and connect **out** to a Network that supports
-UDP. The TLS policy must permit TLS 1.3. The default ALPN is `h3`. Leave the
-VLESS flow empty and use `none` for VLESS Encryption and TCP mux. For UDP
-destinations, enable UDP and select `native`. On sing-box, set `packet_encoding`
-to `""`. Each TCP connection or native UDP association uses its own
-bidirectional stream on the shared QUIC connection.
+Set `transport.type` to `quic` on the sing-box inbound. On this node, select
+`quic`, enable built-in TLS, and connect **out** to a Network that supports UDP.
+The TLS policy must permit TLS 1.3. The default ALPN is `h3`. Leave the VLESS
+flow empty and use `none` for VLESS encryption and **Mux protocol**. For UDP
+destinations, enable UDP and select `native` on this client. Each TCP connection
+or native UDP association uses its own bidirectional stream on the shared QUIC
+connection.
+
+For a V2Fly peer, match **QUIC packet security** (`none`, `aes-128-gcm`, or
+`chacha20-poly1305`) and **QUIC packet header** (`none`, `srtp`, `utp`,
+`wechat-video`, `dtls`, or `wireguard`). For either cipher, enter the peer's
+**QUIC packet key**. The node configuration and exported share link include the
+key. Leave these packet settings empty for sing-box.
 
 ## HTTP transports and VLESS Encryption
 
@@ -233,13 +284,13 @@ request. The HTTP host can differ from the dial address and certificate name.
 | `grpc`    | Match the HTTP authority and service name. Use HTTP/2.                |
 | `xhttp`   | Match the host, path, mode, and HTTP version.                         |
 
-XHTTP uses HTTP/2 by default. Set **ALPN** to `http/1.1` to use `packet-up` with
-a cleartext Xray peer or with ordinary TLS. When you import a cleartext Xray
-link without an `alpn` field, add `alpn=http%2F1.1` to the link to select
-HTTP/1.1. With an HTTP/1.1 Xray 26.11.9 `stream-up` server, set
-`scStreamUpServerSecs` to `-1` if you want to disable upload-response
-keepalives. Almagest also supports direct HTTP/1.1 `stream-one` connections with
-cleartext or ordinary TLS.
+A manually configured XHTTP profile defaults to HTTP/2. Set **ALPN** to
+`http/1.1` for an HTTP/1.1 peer. A cleartext XHTTP share link without `alpn`
+imports as HTTP/1.1. Include `alpn=h2` in the link for cleartext HTTP/2.
+
+With an HTTP/1.1 Xray 26.11.9 `stream-up` server, set `scStreamUpServerSecs` to
+`-1` if you want to disable upload-response keepalives. Almagest also supports
+direct HTTP/1.1 `stream-one` connections with cleartext or ordinary TLS.
 
 For HTTP/3, set **ALPN** to `h3` and use built-in TLS. The **out** network must
 support UDP to the peer. For a split profile, set **Download ALPN** to
@@ -341,24 +392,39 @@ bytes. Total maximum delay is 1000 ms. Omit all blocks for default padding.
 ## Reverse bridge
 
 Enable **Reverse bridge** and select the UUID secret for the server's bridge
-user. Connect **out** to the Network that reaches the VLESS server. Use raw TCP,
-empty flow, and encryption `none`. Turn off UDP and forward TCP mux. Built-in
-TLS supports server verification. The client provides **Reverse** in bridge mode
-and **Network** in forward mode. On a shared Xray portal, give each bridge its
-own user UUID and reverse tag.
+user. Connect **out** to the Network that reaches the VLESS server. Turn off
+**Enable UDP** and set **Mux protocol** to `none` on the bridge. These settings
+control forward traffic. The client provides **Reverse** in bridge mode and
+**Network** in forward mode. On a shared Xray portal, give each bridge its own
+user UUID and reverse tag.
 
-Connect an HttpServer or another TCP server to [Reverse](@port/left/Reverse).
-Each listener publishes its host and port in the bridge's private Network. For
-example, set the HttpServer host to `web.private` and the port to `8080`, then
-request `web.private:8080` through the portal. An IPv4 wildcard binds to
-`127.0.0.1`. An IPv6 wildcard binds to `::1`. Multiple services can listen on
-the same bridge. Closing a listener withdraws its address.
+Match the server's reverse profile.
+
+- With VLESS encryption `none`, leave the flow empty. Use raw TCP with built-in
+  TLS, external TLS, or REALITY. For REALITY, set **RAW header type** to `none`.
+  Use bare TCP only on a trusted path. With built-in TLS, you can also use
+  WebSocket, gRPC, or HTTP/2 XHTTP `stream-one`.
+- With VLESS Encryption, use raw TCP and set **Transport security** and **RAW
+  header type** to `none`. Leave the flow empty or select `xtls-rprx-vision` to
+  match the bridge user.
+
+Connect a TCP or UDP service to [Reverse](@port/left/Reverse). Each listener
+publishes its host and port in the bridge's private Network. For example, set
+the HttpServer host to `web.private` and the port to `8080`, then request
+`web.private:8080` through the portal. An IPv4 wildcard binds to `127.0.0.1`. An
+IPv6 wildcard binds to `::1`. Multiple services can listen on the same bridge.
+Closing a listener withdraws its address.
+
+For UDP, select **Enable UDP** on the VLESS server (the portal) and the access
+client. Leave it off on the bridge. A UDP listener can share a host and port
+with a TCP listener.
 
 To publish a service running outside Almagest, connect a
-[PortMapping](@docs/node/almagest/PortMapping) to **Reverse**. Set its TCP
-listen address for remote clients and its target address for the local service.
-If you restore an older bridge that used `reverseTarget` and a `services` port,
-connect its service to **Reverse** or publish the old target with a PortMapping.
+[PortMapping](@docs/node/almagest/PortMapping) to **Reverse**. Select TCP or
+UDP. Set its listen address for remote clients and its target address for the
+local service. If you restore an older bridge that used `reverseTarget` and a
+`services` port, connect its service to **Reverse** or publish the old target
+with a PortMapping.
 
 Listeners can bind before the bridge connects. A carrier loss closes active
 streams. Bound listeners accept new streams when the client reconnects. If the

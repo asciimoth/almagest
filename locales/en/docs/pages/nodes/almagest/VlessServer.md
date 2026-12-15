@@ -3,20 +3,31 @@
 Connect [listen](@port/right/listen) to the Network that accepts clients.
 Connect [proxy](@port/right/proxy) to the Network that reaches destinations. The
 node publishes its bound address after the listener opens. By default, it
-accepts VLESS version 0 TCP connections with decryption `none`.
+accepts VLESS version 0 over raw TCP with built-in TLS and VLESS decryption
+`none`. Turn on **Show advanced options** to configure mux, decryption, routing,
+and transport options.
 
 In **Listen address**, use `0.0.0.0:8443`, `[::]:8443`, or `:8443` to select a
 bind host from the **listen** Network's address hints. An omitted host uses the
 IPv4 wildcard. With no suitable hint, the Network handles the wildcard itself.
 Set the port to `0` to let the Network allocate an available port.
 
-For clients with `headerType=http`, select `raw` and set **RAW header type** to
-`http`. Set **HTTP host** and **HTTP path and query** to match the client's
-request. The server compares the host without regard to case and compares the
-decoded path. If you enter a query, it also checks the query as sent. The server
-accepts headers up to 8192 bytes and sends an HTTP `200` header with the VLESS
-reply. Use empty VLESS flow. A VLESS fallback listener uses the RAW header type
-`none`.
+## RAW HTTP headers
+
+For clients with `headerType=http`, select `raw`, set **RAW header type** to
+`http`, and leave each user's flow empty. Match the client's **HTTP host** and
+**HTTP path and query**. To accept several paths, enter one per line in **RAW
+HTTP paths**. This list replaces the single path. The server compares hosts
+without regard to case, compares decoded paths, and checks any configured query
+as sent. A fallback listener requires **RAW header type** `none`.
+
+The server accepts request headers up to 8192 bytes. Leave **RAW HTTP method**
+empty to accept any method, or specify the required method. The server checks
+**RAW HTTP request headers** and sends **RAW HTTP response headers** with the
+VLESS reply. Enter one `Name: value` per line. **RAW HTTP response status**
+accepts 100–599. Zero selects the default `200`.
+
+## Multiplexing and UDP
 
 To share a carrier, select **Mux protocol** on both peers. Select `xray` for
 Xray Mux.Cool. For sing-box, select a specific protocol or select `sing-auto` to
@@ -44,24 +55,37 @@ each authenticated request. One listener accepts `native` for one destination
 per stream, `xudp` for addressed datagrams, and `packetaddr` for IPv4 and IPv6
 destinations. A Vision user must use XUDP for UDP traffic. With Xray mux and UDP
 enabled, one Mux.Cool carrier can relay both TCP streams and UDP associations.
-Xray clients share the carrier when `mux.concurrency` is positive and
-`mux.xudpConcurrency` is `0`. Dedicated XUDP clients that open with session ID
-zero use the listener's general connection limit. With `packetaddr`, a send
-failure for one destination can leave the association available for other
-destinations. Replies in `xudp` and `packetaddr` carry the source address and
-port. The server drops replies that need an IPv6 zone or exceed the frame size.
-mKCP, HTTP/3, and V2Ray QUIC use UDP on **listen**. Other transports use TCP.
-The server uses **proxy** for UDP traffic to destinations and for destination
-lookups. The server closes idle packet associations after one minute. It accepts
-up to 256 carrier connections, with up to 16 XUDP associations per carrier.
 
-For clients that send a nonzero XUDP global ID, the server can retain the UDP
-socket after a normal XUDP session end or carrier closure. Reconnect within one
-minute with the same ID and authenticated user on the same listener route to
-keep the source port. A second carrier cannot use an ID while the original
-session is active. Each listener supports up to 256 recoverable associations,
-including those with an active carrier. Stopping the listener or replacing its
-route closes these sockets.
+To share TCP and UDP on an Xray client, use the settings for its version.
+
+- In the
+  [Xray VLESS outbound](https://xtls.github.io/en/config/outbounds/vless.html),
+  set `settings.multiplex.maxInnerConns` to a positive value and
+  `settings.multiplex.xudpMaxInnerConns` to `0`.
+- With the legacy `mux` object tested on Xray 26.11.9, set `mux.enabled` to
+  `true`, `mux.concurrency` to a positive value, and `mux.xudpConcurrency` to
+  `0`.
+
+Dedicated XUDP clients that open with session ID zero use the listener's general
+connection limit. With `packetaddr`, a send failure for one destination can
+leave the association available for other destinations. Replies in `xudp` and
+`packetaddr` carry the source address and port. The server drops replies that
+need an IPv6 zone or exceed the frame size.
+
+mKCP, HTTP/3, and V2Ray QUIC use UDP on **listen**. Other transports use TCP.
+For forward UDP traffic, the server uses **proxy** or the selected UUID route
+for destination lookups and delivery. It closes idle packet associations after
+one minute. The listener accepts up to 256 carriers. Each dedicated XUDP carrier
+supports up to 16 associations. On a shared Mux.Cool carrier, TCP and UDP count
+toward the configured stream limit.
+
+XUDP recovery applies only to forward traffic. When the client sends a nonzero
+global ID, the server can retain the UDP socket after a normal XUDP session end
+or carrier closure. Reconnect within one minute with the same ID and
+authenticated user on the same listener route to keep the source port. A second
+carrier cannot use an ID while the original session is active. Each listener
+supports up to 256 recoverable associations, including those with an active
+carrier. Stopping the listener or replacing its route closes these sockets.
 
 With `h2mux`, `smux`, `yamux`, or `sing-auto`, **Enable UDP** also accepts UDP
 substreams. Each substream counts against the same stream limit as TCP.
@@ -71,6 +95,8 @@ each reply.
 
 The server ignores **Packet encoding** in older server profiles and removes it
 when it saves the profile.
+
+## Users and routing
 
 Add one row per user under **Users**. Enter a display name and select a secret
 containing a canonical UUID or a custom ID of 1 to 30 UTF-8 bytes. A custom ID
@@ -112,6 +138,8 @@ Connect the client's **Reverse** port to the services it will publish.
 When you copy a server, the copy keeps its user rows and security mode. Select
 UUID secrets and any required private key on the pasted server.
 
+## Transport security
+
 Built-in TLS uses the engine's local CA to issue a certificate for the client's
 SNI, or the fallback certificate name if the client omits SNI. Both the default
 listen host and the default fallback name are `127.0.0.1`. For a client that
@@ -119,8 +147,19 @@ connects by IP without SNI, set the fallback name to that IP address. Give
 external clients the CA's public certificate. Set ALPN to match the client.
 Listener TLS applies only to the connection from the client.
 
-A TLS endpoint can terminate ECH and forward the decrypted stream to this node.
-Set **Transport security** to `none` and use a private link to that endpoint.
+To require Encrypted ClientHello (ECH) on every connection, select `tls` and set
+**ECH key secret**. Store the base64 ECH Server Keys from
+[`xray tls ech`](https://xtls.github.io/en/config/transports/tls.html) in
+Secrets and grant the server access. The listener requires TLS 1.3 and an
+accepted ECH handshake with an inner server name. Give clients the public ECH
+config list and the inner DNS name. Exported share links include the public
+list.
+
+If an external TLS endpoint terminates ECH, clear **ECH key secret**, set
+**Transport security** to `none`, and use a private link for the decrypted
+stream.
+
+## Vision and REALITY
 
 For Vision, select `xtls-rprx-vision` in the user row. Each client must send the
 flow from its own row. On raw TCP, Vision requires built-in TLS 1.3 or VLESS
@@ -169,6 +208,8 @@ flow. Vision users use XUDP. Use the server user flow `xtls-rprx-vision` for
 both Vision client flows. The client controls whether it sends datagrams to UDP
 port 443.
 
+## External TLS
+
 To terminate TLS elsewhere, set **Transport security** to `none` and connect
 **listen** to a [TLS wrapper](@docs/node/almagest/TlsWrapper), or use a trusted
 private link from an external TLS endpoint. With VLESS decryption set to `none`,
@@ -179,27 +220,41 @@ decryption set to `none`. See the
 
 ## Xray mKCP
 
-Select `kcp` and connect **listen** to a Network that supports UDP. Set **mKCP
-seed** to the exact `settings.value` in the peer's `mkcp-legacy` UDP mask. Use
-the transport defaults. Set **Transport security** to `none`, leave each user's
-VLESS flow empty, and set VLESS decryption and **Mux protocol** to `none`.
-Select **Enable UDP** to accept native UDP and XUDP. Each TCP connection or UDP
-association uses its own mKCP stream. mKCP shutdown closes both directions of
-the stream. Use this profile on a trusted route. Anyone who knows the seed can
-decode the mKCP traffic.
+Select `kcp` and connect **listen** to a Network that supports UDP. Set
+**Transport security**, VLESS decryption, and **Mux protocol** to `none`. Leave
+each user's VLESS flow empty. Select **Enable UDP** to accept native UDP and
+XUDP. Each TCP connection or UDP association uses its own mKCP stream. Shutdown
+closes both directions of the stream.
 
-To export a user's share link, select **Plain stream** for endpoint security.
-The node config stores the seed and the exported link includes it in `fm`.
+For one seeded `mkcp-legacy` mask, set **mKCP seed** to the peer's
+`settings.value`. Leave both mKCP fields empty for unseeded legacy packets. To
+use a mask stack, paste the peer's `finalmask.udp` array into **mKCP UDP masks
+(JSON)** in the same order. The array overrides **mKCP seed**. Legacy headers
+include `dns`, `dtls`, `srtp`, `utp`, `wechat`, and `wireguard`. The
+`salamander` mask requires a password of at least four bytes. Put `xdns` last
+and use TXT records for a delegated domain. Route queries for that domain to
+this listener.
+
+To export a share link, select `none` for **Endpoint security**. The node
+configuration and the exported `fm` field include any seed or mask password. Use
+a trusted route. Unseeded legacy packets can expose the UUID and payload, and
+anyone who knows the seed can decode seeded legacy traffic.
 
 ## V2Ray QUIC
 
-Set `transport.type` to `quic` on the sing-box peer. On this node, select
-**quic**, enable built-in TLS, and connect **listen** to a Network that supports
+Set `transport.type` to `quic` on the sing-box outbound. On this node, select
+`quic`, enable built-in TLS, and connect **listen** to a Network that supports
 UDP. The default ALPN is `h3`. Leave each user's VLESS flow empty and use `none`
-for VLESS decryption and TCP mux. Select **Enable UDP** for UDP destinations. On
-sing-box, set `packet_encoding` to `""` for native VLESS UDP. Each TCP
-connection or native UDP association uses its own bidirectional stream on the
-shared QUIC connection.
+for VLESS decryption and **Mux protocol**. For native VLESS UDP, select **Enable
+UDP** on this server and set `packet_encoding` to `""` on the sing-box outbound.
+Each TCP connection or native UDP association uses its own bidirectional stream
+on the shared QUIC connection.
+
+For a V2Fly peer, match **QUIC packet security** (`none`, `aes-128-gcm`, or
+`chacha20-poly1305`) and **QUIC packet header** (`none`, `srtp`, `utp`,
+`wechat-video`, `dtls`, or `wireguard`). For either cipher, enter the peer's
+**QUIC packet key**. The node configuration and exported share link include the
+key. Leave these packet settings empty for sing-box.
 
 ## HTTP transports and VLESS Encryption
 
@@ -347,13 +402,30 @@ With multiple bridges, give each bridge a unique **Reverse tag** (`reverseTag`).
 Set the same tag on each access row for that bridge. With one bridge, an empty
 access tag selects that bridge. The tag is local to this server.
 
-An access user sends an ordinary VLESS TCP request to the service address
-through **listen**. The authenticated access UUID selects the bridge, so two
-bridges can serve the same address. Disconnecting a bridge, removing its row, or
-revoking its credential closes its active access streams. New requests to its
-tag fail until a bridge with that tag connects. Other bridges continue to serve
-their access users. Users with an empty role use **proxy**.
+An access user requests the service address through **listen**. The
+authenticated access UUID selects the bridge, so two bridges can serve the same
+address. Disconnecting a bridge, removing its row, or revoking its credential
+closes its active access streams. New requests to its tag fail until a bridge
+with that tag connects. Other bridges continue to serve their access users.
+Users with an empty role use **proxy** or the selected UUID route.
 
-Use raw TCP, empty flow, and decryption `none` for the reverse profile. Each
-carrier supports up to 64 TCP service streams. An Xray bridge can register with
-the same server by setting `reverse.tag` on its VLESS outbound.
+Choose a reverse profile for the listener.
+
+- With VLESS decryption `none`, leave the flow empty on bridge and access rows.
+  Use raw TCP with built-in TLS, external TLS, or REALITY. For REALITY, set
+  **RAW header type** to `none`. Use bare TCP only on a trusted path. With
+  built-in TLS, you can also use WebSocket, gRPC, or HTTP/2 XHTTP `stream-one`.
+- With VLESS Encryption, use raw TCP and set **Transport security** and **RAW
+  header type** to `none`. Each bridge or access row can use empty flow or
+  `xtls-rprx-vision`. Match the flow on the corresponding client.
+
+Each reverse carrier supports up to 64 service streams shared by TCP and UDP.
+For UDP, select **Enable UDP** on this server and the access client. Leave it
+off on the bridge and connect a UDP service or UDP PortMapping to **Reverse**.
+An access link exported from a user row leaves UDP off, so enable it after
+import. For an access client with empty flow, choose `native`, `xudp`, or
+`packetaddr`. With REALITY, choose `native` or `xudp`. Vision users require
+`xudp`. Reverse associations close when their carrier disconnects.
+
+An Xray bridge can register with the same server by setting `reverse.tag` on its
+VLESS outbound.
