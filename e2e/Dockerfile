@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 	--mount=type=cache,target=/root/.cache/go-build \
 	go install github.com/asciimoth/killswitch/cmd/killswitch@v0.1.5 \
 	&& go install github.com/asciimoth/killswitch/cmd/killswitch-cli@v0.1.5 \
-	&& go install -tags=e2e github.com/asciimoth/wgo/tests/amnesia/cmd/amnesia_e2e_tool@v0.7.0 \
+	&& go install -tags=e2e github.com/asciimoth/wgo/tests/amnesia/cmd/amnesia_e2e_tool@v0.8.0 \
 	&& mv /go/bin/amnesia_e2e_tool /usr/local/bin/amnesia-e2e-tool
 
 ARG GOST_COMMIT=91e12c44284163559e40cc142329409222cdd95e
@@ -225,9 +225,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	esac \
 	&& chmod 0755 /
 
-# Install the pinned VLESS peers only in the VLESS compatibility image.
+# The Amnesia gateway needs just the pinned Xray server.
 ARG E2E_VLESS_COMPAT=0
-RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
+ARG E2E_XRAY=0
+RUN if [ "$E2E_VLESS_COMPAT" = "1" ] || [ "$E2E_XRAY" = "1" ]; then \
         case "$(dpkg --print-architecture)" in \
             amd64) enc_sha=23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae; sing_sha=f59b1253ae0143997cb46915af30d14a33431dcbd7e39edacfcde8d73050faaf; asset=64; sha=82d4be3a5ed8bd2621df9c9913c3a2761b86a42ae8485da836f7447ff2ec3d4d ;; \
             arm64) enc_sha=4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c; sing_sha=90e8b40320971db689b789ab95f54e9762bc24250f29ba59012049ab7867f456; asset=arm64-v8a; sha=1595f446b3d3a2bfe4a737e3cdb4c189c8c4e271322a7a2a0f5ea735b9511e80 ;; \
@@ -237,6 +238,7 @@ RUN if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
         && echo "$sha  /tmp/xray.zip" | sha256sum -c - \
         && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/usr/local/bin")' \
         && chmod 0755 /usr/local/bin/xray && rm /tmp/xray.zip \
+        && if [ "$E2E_VLESS_COMPAT" != "1" ]; then exit 0; fi \
         && curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-$asset.zip" -o /tmp/xray.zip \
         && echo "$enc_sha  /tmp/xray.zip" | sha256sum -c - \
         && python3 -c 'import zipfile; zipfile.ZipFile("/tmp/xray.zip").extract("xray", "/tmp")' \

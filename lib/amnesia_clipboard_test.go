@@ -1,3 +1,5 @@
+//go:build !wasm
+
 package almagest_test
 
 import (
@@ -19,7 +21,7 @@ func TestAmnesiaCopyPasteDoesNotInheritUUIDOrSecretReferences(t *testing.T) {
 		MessageBase: testkit.FormMessageBase(formular.MessageFormApply, source),
 		BlockID:     "config",
 		Values: map[string]any{
-			"enabled":                true,
+			"useVLESS":               true,
 			"connectionSecret":       "source-connection-secret",
 			"serverCountryCode":      "nl",
 			"gatewayURL":             "https://gateway.example.test/",
@@ -94,6 +96,9 @@ func TestAmnesiaCopyPasteDoesNotInheritUUIDOrSecretReferences(t *testing.T) {
 	copySnapshot, ok := e.Engine.NodeSnapshot(e2etest.E2EWorkspace, copyNode)
 	if !ok {
 		t.Fatal("pasted node snapshot is missing")
+	}
+	if !configer.Bool(afterPaste, configer.Path{"nodes", copySnapshot.Name, "useVLESS"}, false) {
+		t.Fatal("pasted Amnesia node lost its VLESS selection")
 	}
 	copyStorageID := configer.String(
 		afterPaste,

@@ -56,6 +56,9 @@ func TestAmnesiaServiceReconcileTracksRuntimeChanges(t *testing.T) {
 	if recorder.count() != 1 {
 		t.Fatalf("client imports = %d, want 1", recorder.count())
 	}
+	if recorder.negotiation(0).ServiceProtocol != wgoamnesia.ServiceProtocolAWG {
+		t.Fatal("AmnesiaCtrl must explicitly request a WireGuard profile")
+	}
 	assertAmnesiaPeer(t, device, peerKey, true)
 	firstUUID := recorder.option(0).Metadata.InstallationUUID
 	if firstUUID == "" {
@@ -182,6 +185,24 @@ func TestAmnesiaSetsInterfaceAddressesBeforeTrackedPeerUpsert(t *testing.T) {
 		t.Fatalf("reconcile result = %#v, interface config applied = %t", result, interfaceConfigApplied)
 	}
 	assertAmnesiaPeer(t, device, peerKey, true)
+}
+
+func TestAmnesiaCtrlRejectsVLESSGuest(t *testing.T) {
+	_, controller, _ := newAmnesiaTestController(t)
+	node := &amnesiaNode{secrets: &amnesiaTestSecrets{values: map[string]string{
+		"guest": testAmnesiaVLESSGuest(t),
+	}}}
+	t.Cleanup(node.stopRuntime)
+	if err := node.validateConnectionSecret("guest"); err == nil {
+		t.Fatal("AmnesiaCtrl accepted a VLESS guest in the menu")
+	}
+	result, ok := node.reconcile(amnesiaRuntimeRequest{
+		ctx: t.Context(), controller: controller, generation: node.generation.Add(1),
+		config: amnesiaConfig{enabled: true, connectionSecret: "guest"},
+	})
+	if !ok || result.err == nil || !strings.Contains(result.err.Error(), "VLESS") || node.runtimeSession != nil {
+		t.Fatal("expected the controller to reject VLESS before setting up a peer")
+	}
 }
 
 func TestAmnesiaNativeConfigDoesNotRequireAPIConnection(t *testing.T) {

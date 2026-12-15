@@ -44,6 +44,13 @@
 			"name": "managed.amnesia.e2e.",
 			"type": "A",
 		},
+		"DNS Query VLESS": {
+			"Class": "almagest/DnsQuery",
+			"Pos": "{\"x\":500,\"y\":540}",
+			"Links": ["DNS -> [Amnesia Service] DNS"],
+			"name": "vless.amnesia.e2e.",
+			"type": "A",
+		},
 		"OutNetwork Amnesia": {
 			"Class": "almagest/OutNetwork",
 			"Pos": "{\"x\":760,\"y\":180}",

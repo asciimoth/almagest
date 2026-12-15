@@ -15,7 +15,7 @@ require (
 	github.com/asciimoth/pasta/pasta v0.11.0
 	github.com/asciimoth/socksgo v0.5.1
 	github.com/asciimoth/tor-driver v0.3.0
-	github.com/asciimoth/wgo v0.7.15
+	github.com/asciimoth/wgo v0.8.0
 	github.com/asciimoth/wgo-tailscale v0.4.1
 	github.com/asciimoth/ygg/ygglib v0.6.0
 	github.com/cloudflare/circl v1.6.3

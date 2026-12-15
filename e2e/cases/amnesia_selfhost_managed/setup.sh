@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-for command in amnesia-e2e-tool amneziawg-go curl ip jq openssl ping python3 socat wg; do
+for command in amnesia-e2e-tool amneziawg-go curl ip jq openssl ping python3 socat wg xray; do
 	command -v "$command" >/dev/null
 done
 if [[ ! -c /dev/net/tun ]]; then

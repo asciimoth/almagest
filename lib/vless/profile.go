@@ -42,6 +42,7 @@ var realityServerName = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.Veri
 var errXDriveUnsupported = errors.New("VLESS transport XDRIVE is unsupported")
 
 type profile struct {
+	realityIPFallback                                                         bool // Only a negotiated outbound with no explicit SNI can use the endpoint IP.
 	serverNames, shortIDs                                                     []string
 	minClientVer, maxClientVer, seedSecret, verifyKey                         string
 	maxTimeDiff                                                               int
@@ -244,7 +245,7 @@ func (c config) validateProfile() error {
 			if c.serverNames != nil || c.shortIDs != nil || c.minClientVer != "" || c.maxClientVer != "" || c.maxTimeDiff != 0 || c.seedSecret != "" {
 				return errors.New("REALITY listener settings require a server")
 			}
-			if !validRealityName(c.serverName) {
+			if !c.realityIPFallback && !validRealityName(c.serverName) {
 				return errors.New("enter a REALITY DNS server name")
 			}
 			if _, err := decodeShortID(c.shortID); err != nil {

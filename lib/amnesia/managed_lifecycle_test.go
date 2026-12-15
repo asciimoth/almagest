@@ -697,8 +697,11 @@ func TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration
 	for _, test := range []struct {
 		name       string
 		dnsServers []string
+		useVLESS   bool
 	}{
 		{name: "detached TUN"},
+		{name: "VLESS detached TUN", useVLESS: true},
+		{name: "VLESS tunnel DNS TUN", useVLESS: true, dnsServers: []string{"10.20.0.1"}},
 		{name: "tunnel DNS TUN", dnsServers: []string{"10.20.0.1"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -717,8 +720,12 @@ func TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration
 			class := &recordingManagedAmnesiaClass{base: AmnesiaClass{
 				Runtime: runtime, NewClient: recorder.factory,
 			}}
+			cfg := managedAmnesiaEnabledLifecycleConfig("amnesia")
+			if err := cfg.Set(configer.Path{"amnesia", fieldUseVLESS}, test.useVLESS); err != nil {
+				t.Fatal(err)
+			}
 			w, err := pasta.WorkspaceFromConfig(
-				[]pasta.NodeClass{class}, managedAmnesiaEnabledLifecycleConfig("amnesia"),
+				[]pasta.NodeClass{class}, cfg,
 				logging.NewDebugLogFactory(512),
 			)
 			if err != nil {
@@ -768,10 +775,10 @@ func TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration
 			w.EmitEvent(tunProviderID, tunLink, nodekit.TunPayload{Tun: firstTun})
 			waitManagedAmnesiaNodeLabel(t, w, node.ID, "up")
 			firstObserver, firstTunGeneration, runtimeID, runtimeClient := managedAmnesiaRuntimeIdentity(t, node)
-			if len(recorder.privateKeys) != 1 || firstObserver == nil || runtimeClient == nil {
+			if len(recorder.negotiations) != 1 || firstObserver == nil || runtimeClient == nil {
 				t.Fatalf(
-					"initial runtime keys=%d observer=%p client=%v",
-					len(recorder.privateKeys), firstObserver, runtimeClient,
+					"initial runtime imports=%d observer=%p client=%v",
+					len(recorder.negotiations), firstObserver, runtimeClient,
 				)
 			}
 			initialRequests := managedAmnesiaRequestCount(w, tunProvider)
@@ -800,11 +807,11 @@ func TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration
 			waitManagedAmnesiaNodeLabel(t, w, node.ID, "up")
 			secondObserver, secondTunGeneration, secondRuntimeID, secondClient := managedAmnesiaRuntimeIdentity(t, node)
 			if secondObserver == nil || secondObserver == firstObserver || secondRuntimeID != runtimeID ||
-				secondClient != runtimeClient || len(recorder.privateKeys) != 1 {
+				secondClient != runtimeClient || len(recorder.negotiations) != 1 {
 				t.Fatalf(
-					"first recovery observer=%p->%p runtime=%d->%d client_same=%t keys=%d",
+					"first recovery observer=%p->%p runtime=%d->%d client_same=%t imports=%d",
 					firstObserver, secondObserver, runtimeID, secondRuntimeID,
-					secondClient == runtimeClient, len(recorder.privateKeys),
+					secondClient == runtimeClient, len(recorder.negotiations),
 				)
 			}
 
@@ -833,7 +840,12 @@ func TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration
 				t.Fatalf("stale failure request count = %d, want %d", got, requestsBeforeStale)
 			}
 
+			// A reconcile can see the closed source and retire its observer
+			// before the terminal failure reaches the workspace inbox.
+			w.Lock()
 			closeSecondTun()
+			node.scheduleReconcile(true)
+			w.Unlock()
 			waitManagedAmnesiaRequestAfterFailure(t, w, node, tunProvider, requestsBeforeStale)
 			assertManagedAmnesiaRegistrationKept(t, node, runtimeID, runtimeClient)
 			thirdTun, _ := newManagedAmnesiaLifecycleTun(t)
@@ -841,11 +853,11 @@ func TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration
 			waitManagedAmnesiaNodeLabel(t, w, node.ID, "up")
 			thirdObserver, _, thirdRuntimeID, thirdClient := managedAmnesiaRuntimeIdentity(t, node)
 			if thirdObserver == nil || thirdObserver == secondObserver || thirdRuntimeID != runtimeID ||
-				thirdClient != runtimeClient || len(recorder.privateKeys) != 1 {
+				thirdClient != runtimeClient || len(recorder.negotiations) != 1 {
 				t.Fatalf(
-					"second recovery observer=%p->%p runtime=%d->%d client_same=%t keys=%d",
+					"second recovery observer=%p->%p runtime=%d->%d client_same=%t imports=%d",
 					secondObserver, thirdObserver, runtimeID, thirdRuntimeID,
-					thirdClient == runtimeClient, len(recorder.privateKeys),
+					thirdClient == runtimeClient, len(recorder.negotiations),
 				)
 			}
 		})
@@ -888,7 +900,7 @@ func assertManagedAmnesiaRegistrationKept(
 	waitManagedAmnesiaLifecycle(t, func() bool {
 		node.managedMu.Lock()
 		defer node.managedMu.Unlock()
-		return node.runtimeDevice == nil
+		return !node.hasDataPlaneLocked()
 	}, "failed Amnesia data plane was not closed")
 	node.managedMu.Lock()
 	defer node.managedMu.Unlock()

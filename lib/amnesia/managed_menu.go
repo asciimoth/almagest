@@ -37,7 +37,7 @@ func (n *managedAmnesiaNode) statusBlock() formular.Block {
 	if errText == "" {
 		errText = n.runtimeError
 	}
-	return formular.Block{ID: "status", Order: 10, Generation: 1, Items: []formular.Item{
+	items := []formular.Item{
 		nodekit.ReadonlyTextField("state", "State", n.stateText()),
 		nodekit.ReadonlyTextField("inputFormat", "Input format", n.inputFormat.String()),
 		nodekit.ReadonlyTextField("profile", "Profile", n.profileStatus.name),
@@ -45,14 +45,22 @@ func (n *managedAmnesiaNode) statusBlock() formular.Block {
 		nodekit.ReadonlyStringListField("addresses", "Tunnel addresses", n.profileStatus.addresses),
 		nodekit.ReadonlyStringListField("dns", "DNS servers", n.profileStatus.dns),
 		nodekit.ReadonlyTextField("mtu", "Effective MTU", strconv.Itoa(n.profileStatus.mtu)),
-		nodekit.ReadonlyTextField("profileMTU", "Profile MTU ceiling", strconv.Itoa(n.profileStatus.profileMTU)),
-		nodekit.ReadonlyTextField("carrierMaxUDP", "Carrier UDP payload", strconv.Itoa(n.profileStatus.carrierMaxUDP)),
-		nodekit.ReadonlyTextField("mtuSource", "MTU source", amnesiaMTUSourceText(n.profileStatus)),
-		nodekit.ReadonlyTextField("installationUUID", "UUID", n.installationUUID),
-		nodekit.ReadonlyTextField("rxBytes", "RX bytes", strconv.FormatUint(n.runtimeStats.RxBytes, 10)),
-		nodekit.ReadonlyTextField("txBytes", "TX bytes", strconv.FormatUint(n.runtimeStats.TxBytes, 10)),
+	}
+	// The UDP carrier budget and device byte counters only exist for WireGuard.
+	if !n.config.useVLESS {
+		items = append(items,
+			nodekit.ReadonlyTextField("profileMTU", "Profile MTU ceiling", strconv.Itoa(n.profileStatus.profileMTU)),
+			nodekit.ReadonlyTextField("carrierMaxUDP", "Carrier UDP payload", strconv.Itoa(n.profileStatus.carrierMaxUDP)),
+			nodekit.ReadonlyTextField("mtuSource", "MTU source", amnesiaMTUSourceText(n.profileStatus)),
+			nodekit.ReadonlyTextField("rxBytes", "RX bytes", strconv.FormatUint(n.runtimeStats.RxBytes, 10)),
+			nodekit.ReadonlyTextField("txBytes", "TX bytes", strconv.FormatUint(n.runtimeStats.TxBytes, 10)),
+		)
+	}
+	items = append(items,
+		nodekit.ReadonlyTextField("installationUUID", "Installation UUID", n.installationUUID),
 		nodekit.ReadonlyTextField("error", "Error", errText),
-	}}
+	)
+	return formular.Block{ID: "status", Order: 10, Generation: 1, Items: items}
 }
 
 func amnesiaMTUSourceText(status amnesiaProfileStatus) string {
@@ -84,6 +92,7 @@ func (n *managedAmnesiaNode) configBlock() formular.Block {
 	)
 	return formular.Block{ID: "config", Order: 20, Generation: 1, Form: true, Items: []formular.Item{
 		connection,
+		nodekit.ConfigCheckbox(fieldUseVLESS, "Use VLESS", n.config.useVLESS),
 		country,
 		nodekit.TLSConfigSelectorItem(&n.Base, n.config.tlsConfigName, n.tlsConfigErr),
 		gatewayURL,

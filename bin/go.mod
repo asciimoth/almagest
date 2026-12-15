@@ -89,7 +89,7 @@ require (
 	github.com/asciimoth/putback v0.3.0 // indirect
 	github.com/asciimoth/tor-driver v0.3.0 // indirect
 	github.com/asciimoth/tuntap v0.4.4
-	github.com/asciimoth/wgo v0.7.15
+	github.com/asciimoth/wgo v0.8.0
 	github.com/asciimoth/wgo-tailscale v0.4.1 // indirect
 	github.com/cilium/ebpf v0.22.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect

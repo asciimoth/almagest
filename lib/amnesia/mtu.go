@@ -102,7 +102,10 @@ func (n *managedAmnesiaNode) handleManagedNetworkMTUChanged(msg managedAmnesiaMT
 	}
 	n.networkMTURevision = revision
 	n.networkPayload.CapabilityRevision = revision
-	n.scheduleReconcile(true)
+	// Keep the latest limit for a switch back to WireGuard.
+	if !n.config.useVLESS {
+		n.scheduleReconcile(true)
+	}
 }
 
 func calculateAmnesiaProfileMTU(

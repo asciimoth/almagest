@@ -48,6 +48,7 @@ temporary volume.
 
    - Connects to the control bridge and the simulated Internet bridge.
    - Runs a real `amneziawg-go` server on UDP port 51861.
+   - Starts Xray on TCP port 18491 with the UUID from the VLESS service request.
    - Runs a local HTTPS Amnesia API-v2 gateway on port 18490. Its private HTTP
      backend listens only on loopback port 18091.
    - Runs dnsmasq on port 53. It serves `public.stack.test`,
@@ -255,6 +256,9 @@ The final graph-state check repeats after all live configuration changes.
   `HttpServer SO` in the tailnet with the automatic splitter.
 - After a restart, the same two paths work with the original manual splitter
   rules.
+- Switching Amnesia to VLESS preserves the manual splitter's public HTTP path
+  and the origin still sees the service container's Internet address. The Xray
+  access log confirms that Xray forwarded the connection.
 
 ## Live filter matrix
 

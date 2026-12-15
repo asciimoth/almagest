@@ -22,12 +22,12 @@ import (
 	"github.com/asciimoth/almagest/lib/links"
 	"github.com/asciimoth/almagest/lib/nodekit"
 	"github.com/asciimoth/almagest/lib/storage"
+	"github.com/asciimoth/almagest/lib/vless"
 	wireguardnodes "github.com/asciimoth/almagest/lib/wireguard"
 )
 
 const (
-	// NodeTypeAmnesia is the class name of the combined Amnezia client and
-	// WireGuard device node.
+	// NodeTypeAmnesia is the class name of the managed Amnezia VPN node.
 	NodeTypeAmnesia = "almagest/Amnesia"
 
 	managedAmnesiaRetryInitialDelay = 100 * time.Millisecond
@@ -35,7 +35,7 @@ const (
 )
 
 // AmnesiaClass creates nodes that own an Amnezia API client and an ephemeral
-// userspace WireGuard device. The node persists only Amnezia client data.
+// WireGuard device or VLESS forwarder. Neither tunnel credential is saved.
 type AmnesiaClass struct {
 	Runtime   nodekit.Runtime
 	NewClient ClientFactory
@@ -132,7 +132,7 @@ type managedAmnesiaNode struct {
 	startImport managedAmnesiaImportStarter
 
 	on          bool
-	offEpoch    uint64 // Workspace-owned count of Off callbacks.
+	resetEpoch  uint64 // Workspace-owned count of Off and input unlink callbacks.
 	generation  atomic.Uint64
 	cancelMu    sync.Mutex
 	cancelRun   context.CancelFunc
@@ -141,7 +141,7 @@ type managedAmnesiaNode struct {
 	retryCancel chan struct{}
 
 	managedMu   sync.Mutex
-	closedEpoch uint64 // Last Off handled under managedMu.
+	closedEpoch uint64 // Last reset handled under managedMu.
 	nodeStore   storage.KVStore
 	ephemeralID string
 
@@ -150,6 +150,8 @@ type managedAmnesiaNode struct {
 	runtimeCaptcha       *amnesiaCaptchaPrompt
 	runtimeConfig        *wgoamnesia.Profile
 	runtimeDevice        *wgdevice.Device
+	runtimeVLESS         vless.RawClientFactory
+	stopVLESS            func() // Mutually exclusive with runtimeDevice.
 	runtimeDNS           dns.Interface
 	runtimeHTTP          interface{ CloseIdleConnections() }
 	runtimeTunSource     tun.Tun
@@ -185,7 +187,7 @@ type managedAmnesiaNode struct {
 
 type managedAmnesiaRuntimeRequest struct {
 	on                 bool
-	offEpoch           uint64
+	resetEpoch         uint64
 	generation         uint64
 	config             managedAmnesiaConfig
 	tunLinked          bool
@@ -288,7 +290,7 @@ func (n *managedAmnesiaNode) OnReady() error {
 func (n *managedAmnesiaNode) OnToggle(on bool) error {
 	n.on = on
 	if !on {
-		n.offEpoch++
+		n.resetEpoch++
 		n.captchaResponse = nil
 	}
 	n.cancelRetry()
@@ -371,6 +373,9 @@ func (n *managedAmnesiaNode) OnLinkRemoved(link, port uint64, linkType, portDire
 		changedInput = true
 	}
 	if changedInput {
+		// An explicit detach ends the registration, even if a new link
+		// arrives before the worker observes the missing input.
+		n.resetEpoch++
 		n.scheduleReconcile(true)
 	}
 	return nil
@@ -407,7 +412,11 @@ func (n *managedAmnesiaNode) OnEvent(event pasta.Event, linkType string, _ []str
 				return nil
 			}
 			n.setManagedNetworkMTU(nextPayload.DatagramMTU, nextPayload.CapabilityRevision)
-			n.scheduleReconcile(true)
+			// VLESS uses a stream even for XUDP. Only a replacement
+			// carrier needs to interrupt the import or active DNS links.
+			if change == links.NetworkReplaced || !n.config.useVLESS {
+				n.scheduleReconcile(true)
+			}
 		}
 		return nil
 	}
@@ -455,7 +464,7 @@ func (n *managedAmnesiaNode) handleTunFailure(msg managedAmnesiaTunFailure) {
 	current := msg.generation == n.generation.Load() &&
 		msg.tunGeneration != 0 && msg.tunGeneration == n.runtimeTunGeneration &&
 		msg.runtimeID != 0 && msg.runtimeID == n.runtimeID &&
-		msg.observer == n.runtimeTunObserver && n.runtimeDevice != nil
+		msg.observer == n.runtimeTunObserver && n.hasDataPlaneLocked()
 	n.managedMu.Unlock()
 	if !current {
 		return
@@ -524,14 +533,17 @@ func (n *managedAmnesiaNode) commitConfig(values map[string]any) error {
 		return nil
 	}
 	tlsChanged := next.tlsConfigName != n.config.tlsConfigName
+	if next.useVLESS != n.config.useVLESS {
+		n.profileStatus = amnesiaProfileStatus{}
+	}
 	n.config = next
 	n.formError = ""
 	if tlsChanged {
 		n.refreshTLSConfig()
 		n.tlsRevision++
 	}
-	n.sendForcedMenuSnapshot()
 	n.scheduleReconcile(true)
+	n.sendForcedMenuSnapshot()
 	return nil
 }
 
@@ -667,7 +679,7 @@ func (n *managedAmnesiaNode) startReconcile(invalidate bool) {
 	n.sendStatusBlock()
 	request := managedAmnesiaRuntimeRequest{
 		on:         n.on,
-		offEpoch:   n.offEpoch,
+		resetEpoch: n.resetEpoch,
 		generation: generation,
 		config:     n.config, tunLinked: n.tunLink != 0, tun: n.tun,
 		networkLinked: n.netLink != 0, network: n.network,
@@ -689,7 +701,7 @@ func (n *managedAmnesiaNode) startReconcile(invalidate bool) {
 			// accept work. An On worker can handle this epoch first.
 			go func() {
 				n.managedMu.Lock()
-				n.closeForOffLocked(request.offEpoch)
+				n.closeForResetLocked(request.resetEpoch)
 				n.managedMu.Unlock()
 				n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: managedAmnesiaRuntimeResult{generation: generation}})
 			}()
@@ -752,14 +764,19 @@ func (n *managedAmnesiaNode) handleRuntimeResult(msg managedAmnesiaRuntimeResult
 	} else if msg.waitingForTun || msg.waitingForNetwork {
 		n.cancelRetry()
 		n.clearCaptchaPrompt()
-		// Keep the negotiated profile while a linked provider replaces its
-		// payload. The next TUN or network event schedules device activation.
+		// A worker can retire a failed observer before its failure reaches
+		// the inbox. Request a replacement for that dead input here. A nil
+		// payload already means the provider knows about the gap.
+		if msg.waitingForTun && n.tun != nil && n.tunLink != 0 {
+			n.tun = nil
+			std.RequestLocked(n.W, n.ID, n.tunLink)
+		}
 	} else if msg.prepared {
 		n.cancelRetry()
 		n.clearCaptchaPrompt()
-		// Configure the graph TUN before the WireGuard device exists. A provider
+		// Configure the graph TUN before starting either data plane. A provider
 		// can synchronously replace its TUN and advance the generation here. The
-		// next reconcile creates the device with the final configured TUN.
+		// next reconcile attaches to the final configured TUN.
 		if !n.markRuntimeTunConfigured(msg.runtimeID) {
 			return
 		}
@@ -860,7 +877,7 @@ func (n *managedAmnesiaNode) markRuntimeTunConfigured(runtimeID uint64) bool {
 	n.managedMu.Lock()
 	defer n.managedMu.Unlock()
 	if runtimeID == 0 || runtimeID != n.runtimeID || n.runtimeClient == nil ||
-		n.runtimeConfig == nil || n.runtimeDevice != nil {
+		n.runtimeConfig == nil || n.hasDataPlaneLocked() {
 		return false
 	}
 	n.runtimeTunConfigured = true

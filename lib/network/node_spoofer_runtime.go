@@ -65,9 +65,47 @@ func (n *spooferNode) rebuildStack() {
 		n.reportSpooferForwardError(ctx, protocol, ep, networkNode, network, err)
 	}
 
+	if err := runtime.launch(n.WorkerSpawner, network, n.config, report); err != nil {
+		n.formError = err.Error()
+		n.sendForcedMenuSnapshot()
+		_ = n.updateLabel()
+		return
+	}
+	n.formError = ""
+	n.runtime = runtime
+	_ = n.updateLabel()
+}
+
+// StartTunForwarder runs the Spoofer TCP and UDP forwarding path for a node
+// with its own TUN lifecycle. It takes ownership of device (also on error).
+// The caller owns network and must close it to release active connections.
+func StartTunForwarder(
+	parent context.Context, spawner WorkerSpawner,
+	device tun.Tun, network NetworkCloser, mtu int, report func(error),
+) (func(), error) {
+	ctx, cancel := context.WithCancel(parent)
+	rt := &spooferRuntime{ctx: ctx, cancel: cancel, tun: device}
+	config := defaultSpooferConfig()
+	config.mtu = mtu
+	limiter := rate.NewLimiter(rate.Every(spooferForwardLogInterval), spooferForwardLogBurst)
+	if err := rt.launch(spawner, network, config, func(_ string, _ stack.TransportEndpointID, err error) {
+		if report != nil && ctx.Err() == nil && limiter.Allow() {
+			report(err)
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return rt.stop, nil
+}
+
+func (runtime *spooferRuntime) launch(
+	spawner WorkerSpawner, network NetworkCloser, config spooferConfig,
+	report func(string, stack.TransportEndpointID, error),
+) error {
+	ctx := runtime.ctx
 	opts := &netstackspoofer.Opts{
 		PrepareTCP: func(prepareCtx context.Context, ep stack.TransportEndpointID) (netstackspoofer.PreparedTCPHandler, error) {
-			return prepareSpooferTCP(prepareCtx, n.WorkerSpawner, network, ep, func(err error) {
+			return prepareSpooferTCP(prepareCtx, spawner, network, ep, func(err error) {
 				report("tcp", ep, err)
 			})
 		},
@@ -75,49 +113,44 @@ func (n *spooferNode) rebuildStack() {
 			report("tcp", ep, err)
 		},
 		OnUDPConn: func(c gonnect.PacketConn, ep stack.TransportEndpointID) {
-			forwardSpooferUDP(ctx, n.WorkerSpawner, network, c, ep, func(err error) {
+			forwardSpooferUDP(ctx, spawner, network, c, ep, func(err error) {
 				report("udp", ep, err)
 			})
 		},
-		TCPSendBufferSize:    n.config.tcpSendBufferSize,
-		TCPReceiveBufferSize: n.config.tcpReceiveBufferSize,
-		TTL:                  n.config.ttl,
-		ICMPBurst:            n.config.icmpBurst,
-		ICMPLimit:            n.config.icmpLimit,
-		CongestionControlAlg: n.config.congestionControlAlg,
-		DisableNagle:         n.config.disableNagle,
-		DisableTCPModRecBuff: n.config.disableTCPModRecBuff,
-		TCPKeepAlive:         n.config.tcpKeepAlive,
-		TCPKeepAliveIdle:     time.Duration(n.config.tcpKeepAliveIdle) * time.Second,
-		TCPKeepaliveInterval: time.Duration(n.config.tcpKeepAliveInterval) * time.Second,
-		TCPKeepaliveCount:    n.config.tcpKeepAliveCount,
-		TCPForwardWnd:        n.config.tcpForwardWnd,
-		TCPForwardAttempts:   n.config.tcpForwardAttempts,
+		TCPSendBufferSize:    config.tcpSendBufferSize,
+		TCPReceiveBufferSize: config.tcpReceiveBufferSize,
+		TTL:                  config.ttl,
+		ICMPBurst:            config.icmpBurst,
+		ICMPLimit:            config.icmpLimit,
+		CongestionControlAlg: config.congestionControlAlg,
+		DisableNagle:         config.disableNagle,
+		DisableTCPModRecBuff: config.disableTCPModRecBuff,
+		TCPKeepAlive:         config.tcpKeepAlive,
+		TCPKeepAliveIdle:     time.Duration(config.tcpKeepAliveIdle) * time.Second,
+		TCPKeepaliveInterval: time.Duration(config.tcpKeepAliveInterval) * time.Second,
+		TCPKeepaliveCount:    config.tcpKeepAliveCount,
+		TCPForwardWnd:        config.tcpForwardWnd,
+		TCPForwardAttempts:   config.tcpForwardAttempts,
 		NetStackOpts: &netstackhelpers.Opts{
-			MTU:         n.config.mtu,
-			DisableSACK: n.config.disableSACK,
+			MTU:         config.mtu,
+			DisableSACK: config.disableSACK,
 		},
 	}
-	opts.WithTunEndpoint(observedTun, n.config.queueLength)
+	opts.WithTunEndpoint(runtime.tun, config.queueLength)
 	st, err := opts.LaunchContext(ctx)
 	if err != nil {
-		cancel()
+		runtime.cancel()
 		if opts.Endpoint != nil {
 			closeLinkEndpoint(opts.Endpoint)
 			waitLinkEndpoint(opts.Endpoint)
 		} else {
-			_ = observedTun.Close()
+			_ = runtime.tun.Close()
 		}
-		n.formError = err.Error()
-		n.sendForcedMenuSnapshot()
-		_ = n.updateLabel()
-		return
+		return err
 	}
-	n.formError = ""
 	runtime.stack = st
 	runtime.endpoint = opts.Endpoint
-	n.runtime = runtime
-	_ = n.updateLabel()
+	return nil
 }
 
 func (n *spooferNode) reportSpooferForwardError(
@@ -156,6 +189,10 @@ func (n *spooferNode) stopStack() {
 		return
 	}
 	n.runtime = nil
+	rt.stop()
+}
+
+func (rt *spooferRuntime) stop() {
 	rt.cancel()
 	if rt.stack != nil {
 		rt.stack.Close()

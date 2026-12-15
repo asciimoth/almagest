@@ -510,4 +510,17 @@ assert_contains "$E2E_RUNTIME/manual-splitter-default.txt" \
 	"source=$E2E_AMNESIA_INTERNET_IP"
 send_http_client "HttpClient Tailnet" "tailnet HttpServer SO response"
 
+# Keep the nested graph and both splitter slots wired while changing the VPN.
+cli graph apply-menu --name "Amnesia VPN" --json '{"config":{"useVLESS":true}}' >/dev/null
+wait_node_label "$(node_id_by_name "Amnesia VPN")" up || fail "Amnesia VLESS did not start"
+[[ "$(menu_field "Amnesia VPN" status profile)" == "Amnesia Xray fixture" ]] \
+	|| fail "Amnesia did not use the VLESS gateway profile"
+retry 20 "manual splitter through VLESS" \
+	curl_direct_origin curl "$E2E_PUBLIC_IP" /vless-splitter \
+		"$E2E_RUNTIME/vless-splitter.txt" \
+	|| fail "manual splitter could not reach the public fixture through VLESS"
+assert_contains "$E2E_RUNTIME/vless-splitter.txt" "source=$E2E_AMNESIA_INTERNET_IP"
+retry 15 "public origin in Xray access log" grep -qF "tcp:$E2E_PUBLIC_IP:80" /stack-shared/xray-access.log \
+	|| fail "Xray did not receive the public HTTP connection"
+
 log "case passed with automatic and manual outer splitters"

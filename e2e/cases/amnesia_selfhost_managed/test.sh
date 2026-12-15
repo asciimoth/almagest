@@ -17,7 +17,7 @@ proxy_pid=""
 http_pid=""
 dns_pid=""
 preconnect_pid=""
-gateway_count="$E2E_RUNTIME/gateway-requests.log"
+gateway_count="$E2E_CONFIG_DIR/gateway-requests.log"
 
 cleanup() {
 	trap - EXIT
@@ -136,6 +136,7 @@ EOF
 start_upstream_dns() {
 	dnsmasq --no-daemon --interface="$upstream_iface" --bind-dynamic \
 		--no-resolv --no-hosts --address=/managed.amnesia.e2e/10.205.20.99 \
+		--address=/vless.amnesia.e2e/10.205.20.100 \
 		>"$E2E_RUNTIME/upstream-dns.log" 2>&1 &
 	dns_pid="$!"
 	retry "$ALMAGEST_E2E_TIMEOUT" "managed Amnesia DNS server" \
@@ -171,51 +172,9 @@ start_gateway() {
 		|| fail "mock Amnezia gateway did not start"
 
 	: >"$gateway_count"
-	python3 -u - 18490 18090 "$E2E_CONFIG_DIR/gateway.pem" \
-		"$E2E_CONFIG_DIR/gateway.key" "$gateway_count" <<'PY' \
+	python3 -u /e2e/lib/amnesia_gateway.py "$E2E_CONFIG_DIR" \
+		127.0.0.1 10.205.20.1 gateway.amnesia.test 18090 \
 		>"$E2E_RUNTIME/gateway-proxy.log" 2>&1 &
-import http.client
-import http.server
-import ssl
-import sys
-
-listen_port, upstream_port = map(int, sys.argv[1:3])
-cert, key, count_path = sys.argv[3:]
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def forward(self):
-        size = int(self.headers.get("Content-Length", "0"))
-        body = self.rfile.read(size)
-        headers = {k: v for k, v in self.headers.items()
-                   if k.lower() not in {"host", "connection", "content-length"}}
-        upstream = http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=15)
-        upstream.request(self.command, self.path, body=body, headers=headers)
-        response = upstream.getresponse()
-        data = response.read()
-        if self.command == "POST":
-            with open(count_path, "a", encoding="utf-8") as output:
-                output.write(self.path + "\n")
-        self.send_response(response.status)
-        for name, value in response.getheaders():
-            if name.lower() not in {"connection", "content-length", "transfer-encoding"}:
-                self.send_header(name, value)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-        upstream.close()
-
-    do_GET = forward
-    do_POST = forward
-
-    def log_message(self, fmt, *args):
-        return
-
-server = http.server.ThreadingHTTPServer(("127.0.0.1", listen_port), Handler)
-context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-context.load_cert_chain(cert, key)
-server.socket = context.wrap_socket(server.socket, server_side=True)
-server.serve_forever()
-PY
 	proxy_pid="$!"
 	retry "$ALMAGEST_E2E_TIMEOUT" "HTTPS Amnezia gateway" \
 		curl -fsS --cacert "$E2E_CONFIG_DIR/amnesia-root.pem" \
@@ -265,22 +224,22 @@ server_ping_fails() {
 }
 
 http_client_ready() {
-	local node="$1"
+	local node="$1" expected="${2:-managed amnesia e2e}"
 	[[ "$(menu_field "$node" result status)" == "Status: 200 OK" \
 		&& -z "$(menu_field "$node" result error)" \
-		&& "$(menu_field "$node" result response)" == "managed amnesia e2e" ]]
+		&& "$(menu_field "$node" result response)" == "$expected" ]]
 }
 
 dns_query_ready() {
-	local node="$1"
+	local node="$1" expected="$2"
 	[[ "$(menu_field "$node" result status)" == "Status: NOERROR" \
-		&& "$(menu_field "$node" result response)" == *"10.205.20.99"* ]]
+		&& "$(menu_field "$node" result response)" == *"$expected"* ]]
 }
 
 assert_tunnel_dns_works() {
-	local node="$1"
+	local node="$1" expected="${2:-10.205.20.99}"
 	cli graph click-menu-button --node "$node" --block request --button send >/dev/null
-	retry "$ALMAGEST_E2E_TIMEOUT" "DNS through managed AmneziaWG" dns_query_ready "$node" \
+	retry "$ALMAGEST_E2E_TIMEOUT" "DNS through managed Amnesia" dns_query_ready "$node" "$expected" \
 		|| fail "DNS query did not use the managed Amnesia tunnel"
 }
 
@@ -459,5 +418,68 @@ uuid_after="$(cli kv get --path "nodes/amnesia/$storage_id_after" --key installa
 	|| fail "persistent installation UUID was absent after restart"
 [[ "$uuid_after" == "$uuid_before" ]] \
 	|| fail "installation UUID changed across restart: $uuid_before -> $uuid_after"
+
+# Switch in place. The gateway starts Xray with the UUID from this request.
+# Check Xray's own access log as well as the graph results so a previous
+# response or a direct connection to the local targets cannot pass the test.
+stop_static_http_target "$http_pid"
+http_pid="$(start_static_http_target 10.205.20.1 18085 "managed vless e2e" "$E2E_RUNTIME/vless-http.log")"
+previous_requests="$(gateway_requests)"
+previous_saves="$(config_saves)"
+cli graph apply-menu --node "$amnesia_node" --json '{"config":{"useVLESS":true}}' >/dev/null
+retry 15 "VLESS service request" gateway_requests_greater_than "$previous_requests" \
+	|| fail "changing protocol did not request a new profile"
+wait_node_label "$amnesia_node" up || fail "VLESS did not start"
+[[ "$(tail -1 "$gateway_count")" == vless && "$(gateway_requests)" == "$((previous_requests + 1))" ]] \
+	|| fail "expected exactly one VLESS registration"
+[[ "$(menu_field "$amnesia_node" status profile)" == "Amnesia Xray fixture" ]] \
+	|| fail "missing VLESS service profile"
+[[ "$(menu_field "$amnesia_node" status installationUUID)" == "$uuid_before" ]] \
+	|| fail "changing protocol replaced the API installation"
+vtun_node="$(node_id_by_name "VTun Amnesia")"
+local_addrs="$(menu_field "$vtun_node" effective localAddrs)"
+[[ "$local_addrs" == *"198.18.0.1"* && "$local_addrs" == *"fd00:616c:6d61::1"* ]] \
+	|| fail "VLESS did not propagate both local addresses to VTun"
+retry 8 "WireGuard shutdown" server_ping_fails || fail "WireGuard remained active in VLESS mode"
+cli graph click-menu-button --node "$http_client" --block request --button send >/dev/null
+retry 15 "VLESS HTTP forwarding" grep -qF 'tcp:10.205.20.1:18085' "$E2E_CONFIG_DIR/xray-access.log" \
+	|| fail "Xray did not receive HTTP traffic"
+retry 15 "VLESS HTTP result" http_client_ready "$http_client" "managed vless e2e" || fail "VLESS HTTP failed"
+dns_query="$(node_id_by_name "DNS Query VLESS")"
+assert_tunnel_dns_works "$dns_query" 10.205.20.100
+grep -qF 'udp:10.205.20.1:53' "$E2E_CONFIG_DIR/xray-access.log" \
+	|| fail "the DNS port did not use VLESS XUDP"
+
+# A saved selection must request VLESS again at startup. A new daemon
+# has no HTTP result from the previous request.
+retry "$ALMAGEST_E2E_TIMEOUT" "VLESS config autosave" config_saves_greater_than "$previous_saves" \
+	|| fail "VLESS selection was not saved"
+previous_requests="$(gateway_requests)"
+stop_daemon
+start_daemon
+trap cleanup EXIT
+amnesia_node="$(node_id_by_name "Amnesia Service")"
+http_client="$(node_id_by_name "HTTP Client Amnesia")"
+wait_node_label "$amnesia_node" up || fail "VLESS did not recover after restart"
+[[ "$(tail -1 "$gateway_count")" == vless && "$(gateway_requests)" == "$((previous_requests + 1))" ]] \
+	|| fail "restart did not issue exactly one VLESS request"
+[[ "$(menu_field "$amnesia_node" status installationUUID)" == "$uuid_before" ]] \
+	|| fail "VLESS restart replaced the installation UUID"
+cli graph click-menu-button --node "$http_client" --block request --button send >/dev/null
+retry 15 "VLESS HTTP after restart" http_client_ready "$http_client" "managed vless e2e" \
+	|| fail "restarted client could not use the VLESS tunnel"
+retry 15 "restarted VLESS forwarding" grep -qF 'tcp:10.205.20.1:18085' "$E2E_CONFIG_DIR/xray-access.log" \
+	|| fail "Xray did not receive HTTP traffic after restart"
+
+stop_static_http_target "$http_pid"
+http_pid="$(start_static_http_target 10.205.20.1 18085 "managed amnesia e2e" "$E2E_RUNTIME/return-http.log")"
+previous_requests="$(gateway_requests)"
+cli graph apply-menu --node "$amnesia_node" --json '{"config":{"useVLESS":false}}' >/dev/null
+retry 15 "WireGuard return" client_key_changed "$client_key" || fail "WireGuard did not restart"
+wait_node_label "$amnesia_node" up || fail "Amnesia did not return to WireGuard"
+[[ "$(tail -1 "$gateway_count")" == awg && "$(gateway_requests)" == "$((previous_requests + 1))" ]] \
+	|| fail "expected exactly one WireGuard registration on return"
+set_server_peer "$(current_client_key)"
+assert_tunnel_works "$http_client"
 
 log "case passed"

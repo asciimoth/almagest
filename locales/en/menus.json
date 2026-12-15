@@ -27,8 +27,14 @@
           "profileMTU": {
             "label": "Profile MTU ceiling"
           },
+          "carrierMaxUDP": {
+            "label": "Carrier UDP payload"
+          },
+          "mtuSource": {
+            "label": "MTU source"
+          },
           "installationUUID": {
-            "label": "UUID"
+            "label": "Installation UUID"
           },
           "rxBytes": {
             "label": "RX bytes"
@@ -46,6 +52,10 @@
           "connectionSecret": {
             "label": "Connection secret",
             "help": "Secret name containing an Amnezia vpn:// URL or native WireGuard/AmneziaWG configuration."
+          },
+          "useVLESS": {
+            "label": "Use VLESS",
+            "help": "Off selects WireGuard or AmneziaWG. Turn on for a VLESS service connection or Xray guest profile. Changing protocol reconnects the VPN."
           },
           "serverCountryCode": {
             "label": "Server country",

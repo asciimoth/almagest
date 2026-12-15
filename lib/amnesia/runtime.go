@@ -82,7 +82,7 @@ func (n *amnesiaNode) reconcile(req amnesiaRuntimeRequest) (amnesiaRuntimeResult
 		result.err = formatRuntimeError("read connection secret", err)
 		return result, true
 	}
-	parsed, err := wgoamnesia.ParseInput(input)
+	parsed, err := parseAmnesiaCtrlInput(input)
 	if err != nil {
 		n.logDebugf("Amnesia connection secret parse failed: generation=%d", req.generation)
 		n.closeRuntimeSessionLocked()
@@ -186,6 +186,7 @@ func (n *amnesiaNode) reconcile(req amnesiaRuntimeRequest) (amnesiaRuntimeResult
 		)
 		ctx, cancel := context.WithTimeout(req.ctx, amnesiaImportTimeout)
 		profile, err = n.importAmnesiaProfile(ctx, client, input, wgoamnesia.NegotiationOptions{
+			ServiceProtocol:   wgoamnesia.ServiceProtocolAWG,
 			InteractionPolicy: wgoamnesia.FailOnInteraction,
 			ServerCountryCode: req.config.serverCountryCode,
 			ConnectEvent:      req.config.connectEvent,

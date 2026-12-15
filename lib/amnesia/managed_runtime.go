@@ -26,7 +26,7 @@ import (
 func (n *managedAmnesiaNode) reconcile(req managedAmnesiaRuntimeRequest) (managedAmnesiaRuntimeResult, bool) {
 	n.managedMu.Lock()
 	defer n.managedMu.Unlock()
-	n.closeForOffLocked(req.offEpoch)
+	n.closeForResetLocked(req.resetEpoch)
 	if req.generation != n.generation.Load() {
 		return managedAmnesiaRuntimeResult{}, false
 	}
@@ -61,6 +61,13 @@ func (n *managedAmnesiaNode) reconcile(req managedAmnesiaRuntimeRequest) (manage
 	}
 	result.format = parsed.Format
 	serviceImport := parsed.Format == wgoamnesia.InputFormatServiceKey
+	if parsed.Profile != nil {
+		if err := req.config.validateProfileProtocol(parsed.Profile); err != nil {
+			n.closeRuntimeLocked()
+			result.err = err
+			return result, true
+		}
+	}
 	if serviceImport && req.tlsConfigErr != "" {
 		n.closeRuntimeLocked()
 		result.err = errors.New("TLS config: " + req.tlsConfigErr)
@@ -127,7 +134,28 @@ func (n *managedAmnesiaNode) reconcile(req managedAmnesiaRuntimeRequest) (manage
 		}
 		n.runtimeNetwork = req.network
 	}
-	if profileMaterialMatches &&
+	if profileMaterialMatches && n.hasDataPlaneLocked() &&
+		nodekit.SameTunInstance(n.runtimeTunSource, req.tun) && !nodekit.TunIsReady(n.runtimeTunObserver) {
+		// Reconciliation can retire a failed observer before its inbox event
+		// arrives. Ask the provider for a fresh attachment in that case too.
+		n.closeRuntimeDeviceLocked()
+		result.waitingForTun = true
+		result.profile = n.runtimeProfile
+		return result, true
+	}
+	if profileMaterialMatches && n.runtimeConfig.VLESS != nil {
+		// XUDP travels inside a stream. A change in the carrier's UDP
+		// budget cannot change the local forwarding stack's MTU.
+		n.runtimeMTURevision = req.networkMTURevision
+		if n.stopVLESS != nil {
+			if nodekit.SameTunInstance(n.runtimeTunSource, req.tun) {
+				result.ready, result.profile, result.dns = true, n.runtimeProfile, n.runtimeDNS
+				return result, true
+			}
+			// A forwarder cannot move to a different endpoint in place.
+			n.closeRuntimeDeviceLocked()
+		}
+	} else if profileMaterialMatches &&
 		(networkChanged || n.runtimeMTURevision != req.networkMTURevision) {
 		profileState, mtuWarning, mtuErr := calculateAmnesiaProfileMTU(
 			req.ctx, req.network, n.runtimeConfig, n.ID, req.config.serverCountryCode,
@@ -245,6 +273,7 @@ func (n *managedAmnesiaNode) reconcile(req managedAmnesiaRuntimeRequest) (manage
 		importContext, cancelImport = context.WithTimeout(req.ctx, amnesiaImportTimeout)
 	}
 	options := wgoamnesia.NegotiationOptions{
+		ServiceProtocol:   req.config.serviceProtocol(),
 		InteractionPolicy: wgoamnesia.PauseOnInteraction,
 		ServerCountryCode: req.config.serverCountryCode,
 		// A managed Amnesia node always represents an active connection.
@@ -340,14 +369,31 @@ func (n *managedAmnesiaNode) prepareImportedProfileLocked(
 	profile *wgoamnesia.Profile,
 	persistent bool,
 ) (managedAmnesiaRuntimeResult, bool) {
-	profileState, mtuWarning, mtuErr := calculateAmnesiaProfileMTU(
-		req.ctx, req.network, profile, n.ID, req.config.serverCountryCode,
-	)
+	// Assign the transport before validation so every failure takes the
+	// same cleanup path, including a resumed CAPTCHA import.
+	n.runtimeHTTP = transport
+	if err := req.config.validateProfileProtocol(profile); err != nil {
+		n.closeRuntimeLocked()
+		result.err = err
+		return result, true
+	}
+	var profileState amnesiaProfileStatus
+	var mtuWarning string
+	var profileErr error
+	if profile.VLESS != nil {
+		profileState, profileErr = vlessProfileStatus(profile, req.config.serverCountryCode)
+		if profileErr == nil {
+			n.runtimeVLESS, profileErr = prepareVLESSClient(profile.VLESS)
+		}
+	} else {
+		profileState, mtuWarning, profileErr = calculateAmnesiaProfileMTU(
+			req.ctx, req.network, profile, n.ID, req.config.serverCountryCode,
+		)
+	}
 	n.runtimeClient = client
 	n.runtimeImport = nil
 	n.runtimeCaptcha = nil
 	n.runtimeConfig = profile
-	n.runtimeHTTP = transport
 	n.runtimeNetwork = req.network
 	n.runtimeMaterial = material
 	n.runtimeProfile = profileState
@@ -355,22 +401,26 @@ func (n *managedAmnesiaNode) prepareImportedProfileLocked(
 	n.runtimePersistent = persistent
 	n.runtimeMTURevision = req.networkMTURevision
 	n.runtimeAnnounced = false
-	if mtuErr != nil {
+	if profileErr != nil {
 		n.closeRuntimeLocked()
-		result.err = fmt.Errorf("validate Amnezia carrier MTU: %w", mtuErr)
+		result.err = fmt.Errorf("validate Amnezia profile: %w", profileErr)
 		return result, true
 	}
 	if mtuWarning != "" && n.Logger != nil {
 		n.Logger.Warnf("Amnesia automatic MTU: %s; profile ceiling=%d", mtuWarning, profile.Interface.MTU)
 	}
-	n.logDebugf(
-		"Amnesia connection prepared: generation=%d runtime=%d format=%s profile=%q country=%q endpoint=%q protocol=%q effective_mtu=%d profile_mtu=%d carrier_udp_payload=%d s4=%d tls_revision=%d network_mtu_revision=%d addresses=%v dns=%v",
-		req.generation, n.runtimeID, n.runtimeFormat, n.runtimeProfile.name,
-		n.runtimeProfile.serverCountry, profile.Peer.Endpoint, profile.AmneziaWG.ProtocolVersion,
-		n.runtimeProfile.mtu, n.runtimeProfile.profileMTU, n.runtimeProfile.carrierMaxUDP,
-		n.runtimeProfile.transportS4, req.tlsRevision, req.networkMTURevision,
-		n.runtimeProfile.addresses, n.runtimeProfile.dns,
-	)
+	if profile.VLESS != nil {
+		n.logDebugf("Amnesia VLESS connection prepared: generation=%d runtime=%d format=%s", req.generation, n.runtimeID, format)
+	} else {
+		n.logDebugf(
+			"Amnesia connection prepared: generation=%d runtime=%d format=%s profile=%q country=%q endpoint=%q protocol=%q effective_mtu=%d profile_mtu=%d carrier_udp_payload=%d s4=%d tls_revision=%d network_mtu_revision=%d addresses=%v dns=%v",
+			req.generation, n.runtimeID, n.runtimeFormat, n.runtimeProfile.name,
+			n.runtimeProfile.serverCountry, profile.Peer.Endpoint, profile.AmneziaWG.ProtocolVersion,
+			n.runtimeProfile.mtu, n.runtimeProfile.profileMTU, n.runtimeProfile.carrierMaxUDP,
+			n.runtimeProfile.transportS4, req.tlsRevision, req.networkMTURevision,
+			n.runtimeProfile.addresses, n.runtimeProfile.dns,
+		)
+	}
 	if req.ctx.Err() != nil || req.generation != n.generation.Load() {
 		// A successful negotiation has already registered this profile key. Keep
 		// it for the next generation, which will either use it when effective
@@ -382,9 +432,8 @@ func (n *managedAmnesiaNode) prepareImportedProfileLocked(
 		return managedAmnesiaRuntimeResult{}, false
 	}
 
-	// Profile negotiation also registers the generated public key. Publish the
-	// profile's TUN configuration before creating a device. This order matches
-	// the wgo live client and prevents a TUN rebuild from discarding a device.
+	// Publish the negotiated configuration before attaching either data
+	// plane. A TUN rebuild can then reuse the registered key or UUID.
 	result.runtimeID = n.runtimeID
 	result.prepared = true
 	result.profile = n.runtimeProfile
@@ -486,9 +535,9 @@ func (n *managedAmnesiaNode) finishImportStepLocked(
 	return step.Profile, nil, nil
 }
 
-// activatePreparedRuntimeLocked creates the device only after the graph has
-// applied the negotiated TUN configuration. This is the same startup order as
-// the wgo live client: configured TUN and bind, profile application, then Up.
+// activatePreparedRuntimeLocked attaches only after the graph has applied
+// the negotiated TUN configuration. Both clients own a detached TUN and
+// observe failures on the same path as their DNS traffic.
 func (n *managedAmnesiaNode) activatePreparedRuntimeLocked(
 	req managedAmnesiaRuntimeRequest,
 	result managedAmnesiaRuntimeResult,
@@ -498,7 +547,7 @@ func (n *managedAmnesiaNode) activatePreparedRuntimeLocked(
 	}
 	client := n.runtimeClient
 	profile := n.runtimeConfig
-	if client == nil || profile == nil || n.runtimeDevice != nil {
+	if client == nil || profile == nil || n.hasDataPlaneLocked() {
 		result.err = errors.New("activate Amnesia connection: negotiated profile is unavailable")
 		return result, true
 	}
@@ -506,6 +555,9 @@ func (n *managedAmnesiaNode) activatePreparedRuntimeLocked(
 	deviceTun, resolver, tunGeneration, err := n.newRuntimeTunLocked(req.tun, n.runtimeID)
 	if err != nil {
 		return n.failPreparedActivationLocked(req, result, err)
+	}
+	if profile.VLESS != nil {
+		return n.activateVLESSLocked(req, result, deviceTun, resolver, tunGeneration)
 	}
 	bindOptions := conn.StdNetBindOptions{}
 	if !req.network.IsNative() {
@@ -540,20 +592,36 @@ func (n *managedAmnesiaNode) activatePreparedRuntimeLocked(
 			req, result, formatRuntimeError("start WireGuard device", err),
 		)
 	}
+	return n.finishActivationLocked(req, result, false)
+}
+
+// A TUN can fail while either client is starting. Once we discard its
+// observer the failure callback is stale, so the result must drive recovery.
+func (n *managedAmnesiaNode) finishActivationLocked(
+	req managedAmnesiaRuntimeRequest,
+	result managedAmnesiaRuntimeResult,
+	replaced bool,
+) (managedAmnesiaRuntimeResult, bool) {
 	if req.ctx.Err() != nil || req.generation != n.generation.Load() {
-		// The profile key is already registered. Discard the stale data plane so
-		// a newer generation can create one from its current graph inputs.
 		n.closeRuntimeDeviceLocked()
 		return managedAmnesiaRuntimeResult{}, false
 	}
-
-	n.runtimeTunSource = req.tun
-	n.refreshStatsSubscriptionLocked(req.generation)
-	result.ready = true
 	result.profile = n.runtimeProfile
-	result.stats = dev.RuntimeStats()
+	if !nodekit.TunIsReady(req.tun) || !nodekit.TunIsReady(n.runtimeTunObserver) {
+		n.closeRuntimeDeviceLocked()
+		result.waitingForTun = true
+		return result, true
+	}
+	n.runtimeTunSource = req.tun
+	result.ready = true
 	result.dns = n.runtimeDNS
-	n.logRuntimeReadyLocked(req.generation, false)
+	if n.runtimeDevice != nil {
+		n.refreshStatsSubscriptionLocked(req.generation)
+		result.stats = n.runtimeDevice.RuntimeStats()
+		n.logRuntimeReadyLocked(req.generation, replaced)
+	} else {
+		n.logDebugf("Amnesia VLESS forwarding started: generation=%d runtime=%d", req.generation, n.runtimeID)
+	}
 	return result, true
 }
 
@@ -577,9 +645,13 @@ func (n *managedAmnesiaNode) failPreparedActivationLocked(
 		)
 		return managedAmnesiaRuntimeResult{}, false
 	}
-	result.err = err
 	result.format = n.runtimeFormat
 	result.profile = n.runtimeProfile
+	if !nodekit.TunIsReady(req.tun) {
+		result.waitingForTun = true
+	} else {
+		result.err = err
+	}
 	return result, true
 }
 
@@ -591,16 +663,23 @@ func (n *managedAmnesiaNode) newRuntimeTunLocked(
 	if profile == nil {
 		return nil, nil, 0, errors.New("create Amnesia TUN: negotiated profile is unavailable")
 	}
+	// Detach and netstack both fall back to a default packet size on
+	// MTU errors. Reject a broken source before it can be reported ready.
+	if profile.VLESS != nil {
+		if mtu, err := source.MTU(); err != nil || mtu <= 0 {
+			return nil, nil, 0, errors.New("VLESS TUN has no usable MTU")
+		}
+	}
 	// The graph owns source. The device owns only a detached child, either
 	// directly or through TunnelDNS. Closing or replacing the device TUN does
 	// not consume the graph payload.
 	var deviceTun gtun.Tun
 	var resolver dns.Interface
-	if len(profile.Interface.DNS) != 0 {
+	if len(n.runtimeProfile.dns) != 0 {
 		tunnelResolver, err := dnsnodes.NewTunnelDNS(source, n.Pool(), n.WorkerSpawner, dnsnodes.TunnelDNSOptions{
-			Addresses:  profile.Interface.Addresses,
-			Servers:    profile.Interface.DNS,
-			AllowedIPs: profile.Peer.AllowedIPs,
+			Addresses:  n.runtimeProfile.addresses,
+			Servers:    n.runtimeProfile.dns,
+			AllowedIPs: n.runtimeProfile.allowedIPs,
 		})
 		if err != nil {
 			return nil, nil, 0, formatRuntimeError("create tunnel DNS resolver", err)
@@ -610,7 +689,9 @@ func (n *managedAmnesiaNode) newRuntimeTunLocked(
 	} else {
 		deviceTun = gtun.Detach(source, nil, n.Pool())
 	}
-	deviceTun = wireguardnodes.NewContentCeilingTun(deviceTun, n.runtimeProfile.mtu)
+	if profile.VLESS == nil {
+		deviceTun = wireguardnodes.NewContentCeilingTun(deviceTun, n.runtimeProfile.mtu)
+	}
 	n.nextTunGeneration++
 	tunGeneration := n.nextTunGeneration
 	var observedTun *nodekit.TunFailureObserver
@@ -659,18 +740,7 @@ func (n *managedAmnesiaNode) replaceRuntimeTunLocked(
 			req, result, formatRuntimeError("start WireGuard device after TUN replacement", err),
 		)
 	}
-	if req.ctx.Err() != nil || req.generation != n.generation.Load() || !nodekit.TunIsReady(req.tun) {
-		n.closeRuntimeDeviceLocked()
-		return managedAmnesiaRuntimeResult{}, false
-	}
-	n.runtimeTunSource = req.tun
-	n.refreshStatsSubscriptionLocked(req.generation)
-	result.ready = true
-	result.profile = n.runtimeProfile
-	result.stats = dev.RuntimeStats()
-	result.dns = n.runtimeDNS
-	n.logRuntimeReadyLocked(req.generation, true)
-	return result, true
+	return n.finishActivationLocked(req, result, true)
 }
 
 func (n *managedAmnesiaNode) logRuntimeReadyLocked(generation uint64, replaced bool) {
@@ -730,9 +800,9 @@ func (n *managedAmnesiaNode) runtimeInstallationUUID(ctx context.Context) (strin
 	return uuid, persistent, nil
 }
 
-// A newer On worker can overtake an Off worker. Close the previous session
-// exactly once, before a worker can reuse its device or registration.
-func (n *managedAmnesiaNode) closeForOffLocked(epoch uint64) {
+// A newer On or relink worker can overtake the reset worker. Close the
+// previous session once before any worker can reuse its registration.
+func (n *managedAmnesiaNode) closeForResetLocked(epoch uint64) {
 	if epoch > n.closedEpoch {
 		n.closeRuntimeLocked()
 		n.closedEpoch = epoch
@@ -748,6 +818,7 @@ func (n *managedAmnesiaNode) closeRuntimeLocked() {
 	n.runtimeImport = nil
 	n.runtimeCaptcha = nil
 	n.runtimeConfig = nil
+	n.runtimeVLESS = nil
 	n.runtimeHTTP = nil
 	n.runtimeNetwork = nil
 	n.runtimeMaterial = [32]byte{}
@@ -759,6 +830,10 @@ func (n *managedAmnesiaNode) closeRuntimeLocked() {
 	n.runtimeID = 0
 }
 
+func (n *managedAmnesiaNode) hasDataPlaneLocked() bool {
+	return n.runtimeDevice != nil || n.stopVLESS != nil
+}
+
 // closeRuntimeDeviceLocked closes only the data plane. It leaves the client
 // and negotiated profile available for an equivalent newer generation.
 func (n *managedAmnesiaNode) closeRuntimeDeviceLocked() {
@@ -768,6 +843,9 @@ func (n *managedAmnesiaNode) closeRuntimeDeviceLocked() {
 	}
 	if n.runtimeDevice != nil {
 		n.runtimeDevice.Close()
+	} else if n.stopVLESS != nil {
+		n.stopVLESS()
+		n.stopVLESS = nil
 	} else if n.runtimeDNS != nil {
 		dnsnodes.CloseDNS(n.runtimeDNS)
 	}
@@ -785,6 +863,7 @@ func managedAmnesiaMaterial(
 	gatewayKey []byte,
 ) [32]byte {
 	hash := sha256.New()
+	writeHashString(hash, req.config.serviceProtocol())
 	writeHashString(hash, string(format))
 	writeHashString(hash, input)
 	if format == wgoamnesia.InputFormatServiceKey {

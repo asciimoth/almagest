@@ -37,8 +37,8 @@ github.com/asciimoth/tor-driver v0.3.0 h1:0Zt2YWZgMdid1Tt6kavGiYt1mo2UKEVrxYtGeh
 github.com/asciimoth/tor-driver v0.3.0/go.mod h1:3lTETyWCXPKF5XPV95bv55GuxsGB6EmktZj/9YlL3Cw=
 github.com/asciimoth/tuntap v0.4.4 h1:VQAj5lGXWNx0/o3aNo+VHumgiNXFG+6TbFKt7ftvwvQ=
 github.com/asciimoth/tuntap v0.4.4/go.mod h1:Z6/lyE2VRrcjgV6bOi5YPr/tNnqzMxu21CcL6iO/iuA=
-github.com/asciimoth/wgo v0.7.15 h1:0mwfzMdNtSBqiu25N5eZdbqYiw5dDPCoXQHuGiS1aKw=
-github.com/asciimoth/wgo v0.7.15/go.mod h1:4mYAAd7+AaI6Kc94u6veoDilz5JpncWsC/iIKbE9/iU=
+github.com/asciimoth/wgo v0.8.0 h1:3HtFay90pUgPPv9Inl/3m6UGwwmseg6nsode/1872F4=
+github.com/asciimoth/wgo v0.8.0/go.mod h1:4mYAAd7+AaI6Kc94u6veoDilz5JpncWsC/iIKbE9/iU=
 github.com/asciimoth/wgo-tailscale v0.4.1 h1:emo2uTElQgyNcoPUWR/gVHT2q94NeKwoRWR2AZzjqUg=
 github.com/asciimoth/wgo-tailscale v0.4.1/go.mod h1:2vRfzHRMGG+hsit3CdOa5xsYI2ZS690ZkKz2dOGZm7c=
 github.com/asciimoth/ygg/ygglib v0.6.0 h1:3vocnZwfa3g1lPI+/H2883FmWyBM2dBHrWKQZmX6OeI=

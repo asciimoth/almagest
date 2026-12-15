@@ -8,10 +8,11 @@ Almagest is a Go userspace network stack built around a Pasta node graph.
   and output caches.
 - `lib/nodekit/` owns node runtime interfaces, common node base helpers,
   workspace helpers, menu helpers, and node-facing aliases for shared contracts.
-- `lib/amnesia/` owns the Amnesia and AmnesiaCtrl nodes. Amnesia owns an
-  ephemeral WireGuard device and publishes its profile DNS through that device's
-  TUN path. AmnesiaCtrl manages one tracked peer on a shared WireGuard device.
-  Both import profiles through `wgo/amnesia`.
+- `lib/amnesia/` owns the Amnesia and AmnesiaCtrl nodes. Amnesia uses one
+  `wgo/amnesia` client to negotiate WireGuard (default) or VLESS. The VLESS
+  client uses the same TCP and UDP forwarding stack as Spoofer. Both modes
+  publish DNS through the active TUN path. AmnesiaCtrl manages one tracked peer
+  on a shared WireGuard device.
 - `lib/dns/` owns DNS link payload contracts, DNS provider helpers, DNS node
   classes, built-in DNS nodes, and the UDP DNS adapter for an existing TUN data
   path.
@@ -197,7 +198,7 @@ Engine and workspace:
   helpers, menu helpers, TLS selector helpers, and node-facing aliases to
   `links` and `storage`.
 - `lib/amnesia/`: Amnesia service and profile import, persistent client state,
-  an ephemeral managed WireGuard runtime, tunnel DNS publication, and WireGuard
+  managed WireGuard and VLESS runtimes, tunnel DNS publication, and WireGuard
   controller integration.
 - `lib/dns/`: DNS payload contracts, provider helpers, node classes, and
   built-in DNS nodes, including the raw UDP tunnel DNS adapter.

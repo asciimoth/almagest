@@ -12,7 +12,6 @@ import (
 	"github.com/asciimoth/gonnect/dns"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/asciimoth/pasta/pasta/std"
-	wire "github.com/sagernet/sing-vmess/vless"
 )
 
 type clientNode struct {
@@ -334,13 +333,7 @@ func (n *clientNode) rebuild() {
 		_ = n.SetLabel("waiting for Bootstrap DNS")
 		return
 	}
-	client, err := wire.NewClient(id.String(), "", nil)
-	if err != nil {
-		n.runtimeError = "cannot initialize VLESS client"
-		_ = n.SetLabel("invalid VLESS config")
-		return
-	}
-	enc, err := n.config.encryptionClient()
+	network, err := n.config.newClientNetwork(n.upstream.network(), id, cfg, reality)
 	if err != nil {
 		n.runtimeError = err.Error()
 		_ = n.SetLabel("invalid VLESS encryption")
@@ -359,8 +352,7 @@ func (n *clientNode) rebuild() {
 			return
 		}
 	}
-	n.network = &clientNetwork{stream: n.config.runtimeStream(), downloadAddress: n.config.effectiveDownloadAddress(), encryption: enc, reality: reality, flow: n.config.flow, upstream: n.upstream.network(), address: n.config.address, tls: cfg, credential: id, client: client, udpEnabled: n.config.udpEnabled, packetEncoding: n.config.packetEncoding}
-	n.network.hello, n.network.downloadHello = n.config.clientHello(), down.clientHello()
+	n.network = network
 	bootstrap := n.bootstrap
 	if n.bootstrapGuard != nil {
 		bootstrap = n.bootstrapGuard

@@ -246,47 +246,9 @@ amnesia-e2e-tool serve-gateway -listen 127.0.0.1:18091 \
 pids+=("$!")
 retry 30 curl -fsS http://127.0.0.1:18091/health >/dev/null
 
-python3 -u - 18490 18091 "$runtime/gateway.pem" "$runtime/gateway.key" <<'PY' \
+python3 -u /e2e/lib/amnesia_gateway.py "$runtime" \
+	"$self_ip" "$self_ip" amnesia.stack.test 18091 "$shared/xray-access.log" \
 	>"$runtime/gateway-tls.log" 2>&1 &
-import http.client
-import http.server
-import ssl
-import sys
-
-listen_port, upstream_port = map(int, sys.argv[1:3])
-cert, key = sys.argv[3:]
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def forward(self):
-        size = int(self.headers.get("Content-Length", "0"))
-        body = self.rfile.read(size)
-        headers = {k: v for k, v in self.headers.items()
-                   if k.lower() not in {"host", "connection", "content-length"}}
-        upstream = http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=15)
-        upstream.request(self.command, self.path, body=body, headers=headers)
-        response = upstream.getresponse()
-        data = response.read()
-        self.send_response(response.status)
-        for name, value in response.getheaders():
-            if name.lower() not in {"connection", "content-length", "transfer-encoding"}:
-                self.send_header(name, value)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-        upstream.close()
-
-    do_GET = forward
-    do_POST = forward
-
-    def log_message(self, fmt, *args):
-        return
-
-server = http.server.ThreadingHTTPServer(("0.0.0.0", listen_port), Handler)
-context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-context.load_cert_chain(cert, key)
-server.socket = context.wrap_socket(server.socket, server_side=True)
-server.serve_forever()
-PY
 pids+=("$!")
 
 (

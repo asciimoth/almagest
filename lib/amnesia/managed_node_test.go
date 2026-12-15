@@ -2,6 +2,7 @@ package amnesianodes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -62,6 +63,7 @@ func TestAmnesiaClassHasOnlyManagedPortsAndMenuFields(t *testing.T) {
 	}
 	for _, id := range []string{
 		fieldConnectionSecret,
+		fieldUseVLESS,
 		fieldServerCountryCode,
 		nodekit.TLSConfigFieldID,
 		fieldGatewayURL,
@@ -816,6 +818,21 @@ func (c *recordingManagedAmnesiaClient) ImportNonInteractive(
 	_ string,
 	options wgoamnesia.NegotiationOptions,
 ) (*wgoamnesia.Profile, error) {
+	if options.ServiceProtocol == wgoamnesia.ServiceProtocolVLESS {
+		c.owner.negotiations = append(c.owner.negotiations, options)
+		metadata := map[string]string{}
+		if servers := c.owner.dnsByCountry[options.ServerCountryCode]; len(servers) > 0 {
+			metadata["dns1"] = servers[0]
+		}
+		raw, err := json.Marshal(metadata)
+		if err != nil {
+			return nil, err
+		}
+		return &wgoamnesia.Profile{
+			VLESS:     &wgoamnesia.VLESSConfig{Address: "127.0.0.1", Port: 8443, UUID: testManagedVLESSUUID, Network: "tcp"},
+			RawConfig: raw,
+		}, nil
+	}
 	privateKey, err := wgdevice.GeneratePrivateKey()
 	if err != nil {
 		return nil, err

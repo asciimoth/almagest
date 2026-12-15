@@ -466,8 +466,19 @@ func (n *amnesiaNode) validateConnectionSecret(name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = wgoamnesia.ParseInput(secret.Value)
+	_, err = parseAmnesiaCtrlInput(secret.Value)
 	return err
+}
+
+func parseAmnesiaCtrlInput(input string) (*wgoamnesia.ParsedInput, error) {
+	parsed, err := wgoamnesia.ParseInput(input)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.Profile != nil && parsed.Profile.VLESS != nil {
+		return nil, errors.New("AmnesiaCtrl requires WireGuard. Use Amnesia for VLESS profiles")
+	}
+	return parsed, nil
 }
 
 func (n *amnesiaNode) validateGatewayPublicKeySecret(name string) error {
