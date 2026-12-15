@@ -860,9 +860,69 @@ type MarkdownBlock =
   | { type: "code"; text: string; language: string }
   | { type: "heading"; text: string; level: number }
   | { type: "list"; items: string[]; ordered: boolean; start: number }
+  | MarkdownTable
   | { type: "alert"; kind: MarkdownAlertKind; blocks: MarkdownBlock[] };
 
 type MarkdownAlertKind = "note" | "tip" | "important" | "warning" | "caution";
+
+type MarkdownTable = {
+  type: "table";
+  header: string[];
+  alignments: ("left" | "center" | "right" | "")[];
+  rows: string[][];
+};
+
+const markdownHeading = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)|[ \t]*)$/;
+const markdownListItem = /^ {0,3}(?:-(?:[ \t]+(.*)|[ \t]*)|(\d{1,9})[.)](?:[ \t]+(.*)|[ \t]*))$/;
+
+function markdownTableCells(line: string): string[] {
+  const text = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let hasPipe = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === "\\" && text[i + 1] === "|") {
+      cell += "|";
+      i += 1;
+    } else if (char === "\\" && text[i + 1] === "\\") {
+      cell += "\\\\";
+      i += 1;
+    } else if (char === "|") {
+      hasPipe = true;
+      if (i > 0) cells.push(cell.trim());
+      cell = "";
+    } else {
+      cell += char;
+    }
+  }
+  if (!hasPipe) return [];
+  if (cell) cells.push(cell.trim());
+  return cells;
+}
+
+function parseMarkdownTable(lines: string[], index: number): MarkdownTable | null {
+  const separator = lines[index + 1] ?? "";
+  if (!separator.includes("|") || !/^[ \t:|-]+$/.test(separator)) return null;
+  const delimiters = markdownTableCells(separator);
+  const header = markdownTableCells(lines[index] ?? "");
+  if (!header.length || header.length !== delimiters.length || !delimiters.every((cell) => /^:?-+:?$/.test(cell))) {
+    return null;
+  }
+  const alignments = delimiters.map((cell) => {
+    if (cell.startsWith(":")) return cell.endsWith(":") ? "center" : "left";
+    return cell.endsWith(":") ? "right" : "";
+  });
+  const rows: string[][] = [];
+  for (let i = index + 2; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    if (markdownHeading.test(line) || markdownListItem.test(line)) break;
+    const cells = markdownTableCells(line);
+    if (!cells.length) break;
+    rows.push(cells.slice(0, header.length));
+  }
+  return { type: "table", header, alignments, rows };
+}
 
 function parseMarkdownBlocks(input: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
@@ -927,7 +987,7 @@ function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    const heading = line.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?)|[ \t]*)$/);
+    const heading = line.match(markdownHeading);
     if (heading) {
       flushParagraph();
       flushList();
@@ -944,7 +1004,7 @@ function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    const listItem = line.match(/^ {0,3}(?:-(?:[ \t]+(.*)|[ \t]*)|(\d{1,9})[.)](?:[ \t]+(.*)|[ \t]*))$/);
+    const listItem = line.match(markdownListItem);
     if (listItem) {
       const ordered = listItem[2] !== undefined;
       const start = ordered ? Number(listItem[2]) : 1;
@@ -963,6 +1023,13 @@ function parseMarkdownBlocks(input: string): MarkdownBlock[] {
     if (list && list.items.length > 0) {
       const index = list.items.length - 1;
       list.items[index] = `${list.items[index] ?? ""}\n${line.replace(/^[ \t]+/, "")}`;
+      continue;
+    }
+    const table = parseMarkdownTable(lines, lineIndex);
+    if (table) {
+      flushParagraph();
+      blocks.push(table);
+      lineIndex += 1 + table.rows.length;
       continue;
     }
     paragraph.push(line);
@@ -991,6 +1058,7 @@ function renderMarkdownBlock(
   }
   if (block.type === "code") return renderMarkdownCodeBlock(block.text, block.language);
   if (block.type === "list") return renderMarkdownList(block, context);
+  if (block.type === "table") return renderMarkdownTable(block, context);
   if (block.type === "alert") return renderMarkdownAlert(block, context, headingIDs);
   if (block.type === "heading") return renderMarkdownHeading(block.text, block.level, context, headingIDs);
   return renderMarkdownParagraph(block.text, context);
@@ -1065,6 +1133,28 @@ function renderMarkdownList(
     list.append(element);
   }
   return list;
+}
+
+function renderMarkdownTable(block: MarkdownTable, context: MarkdownRenderContext): HTMLDivElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "markdown-table";
+  const table = document.createElement("table");
+  const appendRow = (section: HTMLTableSectionElement, cells: string[], tag: "th" | "td") => {
+    const row = section.insertRow();
+    cells.forEach((text, index) => {
+      const cell = document.createElement(tag);
+      if (tag === "th") cell.setAttribute("scope", "col");
+      const alignment = block.alignments[index];
+      if (alignment) cell.style.textAlign = alignment;
+      cell.append(renderMarkdownInline(text, context));
+      row.append(cell);
+    });
+  };
+  appendRow(table.createTHead(), block.header, "th");
+  const body = table.createTBody();
+  for (const row of block.rows) appendRow(body, row, "td");
+  wrapper.append(table);
+  return wrapper;
 }
 
 function renderMarkdownHeading(

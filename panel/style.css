@@ -1438,6 +1438,29 @@ h1 {
   margin-top: 4px;
 }
 
+.node-description .markdown-table {
+  overflow-x: auto;
+  margin-bottom: 10px;
+}
+
+.node-description .markdown-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.node-description .markdown-table th,
+.node-description .markdown-table td {
+  border: 1px solid var(--surface1);
+  padding: 0.4em 0.65em;
+  text-align: start;
+  vertical-align: top;
+}
+
+.node-description .markdown-table th {
+  background: var(--surface0);
+  color: var(--text);
+}
+
 .node-description img {
   display: block;
   max-width: 100%;

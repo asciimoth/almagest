@@ -664,6 +664,90 @@ test("node descriptions render unordered and ordered Markdown lists", () => {
   assert.equal(root.querySelectorAll("li code").length, 1);
 });
 
+test("VLESS-style tables render inline Markdown in docs and panel descriptions", () => {
+  installDOM();
+  const root = document.createElement("div");
+  for (const mode of ["docs", "panel"]) {
+    renderNodeDescription(root, [
+      "Before",
+      "| Provider field                  | What to enter                 |",
+      "| ------------------------------- | ----------------------------- |",
+      "| Transport (`type` or `network`)   | Set **Stream transport**.     |",
+      "| Security                        | [TLS](@docs/node/almagest/TlsWrapper) |",
+      "After",
+    ].join("\n"), mode);
+
+    assert.deepEqual([...root.children].map((node) => node.tagName), ["P", "DIV", "P"]);
+    const table = root.querySelector(".markdown-table > table");
+    assert.deepEqual([...table.querySelectorAll("thead th[scope=col]")].map((th) => th.textContent),
+      ["Provider field", "What to enter"]);
+    assert.equal(table.querySelectorAll("tbody tr").length, 2);
+    assert.deepEqual([...table.querySelectorAll("td code")].map((code) => code.textContent), ["type", "network"]);
+    assert.equal(table.querySelector("td strong").textContent, "Stream transport");
+    assert.equal(table.querySelector("td a").dataset.documentationId, "node/almagest/TlsWrapper");
+    assert.equal(root.lastElementChild.textContent, "After");
+  }
+});
+
+test("tables support alignment, escaped pipes, empty cells and optional outer pipes", () => {
+  installDOM();
+  const root = document.createElement("div");
+  renderNodeDescription(root, [
+    "> [!NOTE]",
+    "> **Name** | Value | Count",
+    "> :--- | :---: | ---:",
+    "> a\\|b | `c\\|d` | 2",
+    "> | empty | | 0 |",
+  ].join("\n"));
+
+  const table = root.querySelector(".markdown-alert table");
+  assert.equal(table.querySelector("th strong").textContent, "Name");
+  for (const row of table.rows) {
+    assert.deepEqual([...row.cells].map((cell) => cell.style.textAlign), ["left", "center", "right"]);
+  }
+  assert.equal(table.querySelector("td code").textContent, "c|d");
+  assert.deepEqual([...table.querySelectorAll("td")].map((cell) => cell.textContent),
+    ["a|b", "c|d", "2", "empty", "", "0"]);
+});
+
+test("table cells keep HTML inert and apply the usual link and image URL restrictions", () => {
+  installDOM();
+  const root = document.createElement("div");
+  const markup = '<img src=x onerror="bad()"><script>bad()</script>';
+  renderNodeDescription(root, [
+    `| ${markup} | [unsafe](javascript:bad) |`,
+    "| --- | --- |",
+    `| </td></tr></table>${markup} | ![alt](data:image/svg+xml,evil) |`,
+  ].join("\n"));
+
+  assert.equal(root.querySelector("th").textContent, markup);
+  assert.equal(root.querySelector("td").textContent, `</td></tr></table>${markup}`);
+  assert.equal(root.querySelector("th a").hasAttribute("href"), false);
+  assert.equal(root.querySelector("td img").hasAttribute("src"), false);
+  assert.equal(root.querySelector("script, [onerror], img[src]"), null);
+});
+
+test("table parsing preserves other blocks and ignores malformed and fenced tables", () => {
+  installDOM();
+  const root = document.createElement("div");
+  renderNodeDescription(root, [
+    "One | Two", "---",
+    "One | Two", "--- | --- | ---", "",
+    "One | Two", "--- | text", "",
+    "```", "One | Two", "--- | ---", "```",
+    "One | Two", "--- | ---", "a | b",
+    "## Heading | with pipe",
+    "One | Two", "--- | ---",
+    "- List | item",
+  ].join("\n"), "docs");
+
+  assert.deepEqual([...root.children].map((node) => node.tagName),
+    ["H2", "P", "P", "PRE", "DIV", "H2", "DIV", "UL"]);
+  assert.equal(root.querySelector("pre code").textContent, "One | Two\n--- | ---");
+  assert.equal(root.querySelectorAll("table").length, 2);
+  assert.equal(root.querySelector("li").textContent, "List | item");
+});
+
 test("ordered list numbers other than one do not interrupt paragraphs", () => {
   installDOM();
   const root = document.createElement("div");
