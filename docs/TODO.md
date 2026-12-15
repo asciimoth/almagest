@@ -226,8 +226,14 @@
 - [x] Add Shadowsocks client and server nodes (classic AEAD TCP and UDP, via
   Outline SDK)
 - [x] Add Yggdrasil network support
-- [ ] Add VLESS or other protocols used by Amnesia
-  - Investigate extra features such as per-device IDs
+- [x] Add VLESS client and server nodes
+  - TLS with ECH, REALITY, XTLS Vision, and VLESS Encryption
+  - RAW TCP, WebSocket, gRPC, HTTP, XHTTP (including HTTP/3), V2Ray QUIC, and
+    Xray mKCP transports
+  - TCP and UDP proxying, XUDP, and Xray and sing-box multiplexing
+  - Reverse proxying for TCP and UDP with tagged bridges
+  - `vless://` share link import and export, with per-device UUIDs and
+    revocation
 - [ ] Add Reticulum network support?
 - [ ] Add PPTP
 - [ ] Add Nebula
