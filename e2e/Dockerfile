@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 
-FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 
 WORKDIR /src
 
@@ -134,7 +134,7 @@ ARG E2E_VLESS_COMPAT=0
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     if [ "$E2E_VLESS_COMPAT" = "1" ]; then \
-        CGO_ENABLED=0 GOBIN=/out GOWORK=off GOTOOLCHAIN=go1.27.4 \
+        CGO_ENABLED=0 GOBIN=/out GOWORK=off \
             go install github.com/xtls/xray-core/main@35805f93770ca801d3c47dc931a158626124f5ac \
         && mv /out/main /out/xray-xhttp-mux; \
     fi

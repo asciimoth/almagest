@@ -140,7 +140,8 @@ func fingerprintHandshake(ctx context.Context, raw net.Conn, cfg *tls.Config, he
 		alpn.AlpnProtocols = slices.Clone(cfg.NextProtos)
 	}
 	uConfig := &utls.Config{
-		ServerName: cfg.ServerName, RootCAs: cfg.RootCAs, Time: cfg.Time, Rand: cfg.Rand,
+		ServerName: cfg.ServerName, RootCAs: cfg.RootCAs, Time: cfg.Time,
+		Rand:               cfg.Rand, //nolint:staticcheck // Preserve explicit randomness from caller-supplied TLS policies.
 		InsecureSkipVerify: cfg.InsecureSkipVerify, VerifyPeerCertificate: cfg.VerifyPeerCertificate,
 		SessionTicketsDisabled: cfg.SessionTicketsDisabled, KeyLogWriter: cfg.KeyLogWriter,
 	}

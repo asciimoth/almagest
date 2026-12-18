@@ -11,9 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: extractions/setup-just@v3
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: 1.26.12
+          go-version: 1.27.5
           cache-dependency-path: |
             bin/go.sum
             lib/go.sum
@@ -35,17 +35,17 @@ jobs:
           $modulePath = (Get-Module -ListAvailable PSScriptAnalyzer |
             Where-Object Version -EQ 1.25.0).Path
           "PSSCRIPTANALYZER_PATH=$modulePath" >> $env:GITHUB_ENV
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v9.3.0
         with:
-          version: v2.13.1
+          version: v2.16.0
           install-only: true
           skip-cache: true
       - uses: actions/cache@v4
         with:
           path: ~/.cache/golangci-lint
-          key: golangci-${{ runner.os }}-v2.13.1-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
+          key: golangci-${{ runner.os }}-v2.16.0-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
           restore-keys: |
-            golangci-${{ runner.os }}-v2.13.1-${{ hashFiles('**/go.sum') }}-
+            golangci-${{ runner.os }}-v2.16.0-${{ hashFiles('**/go.sum') }}-
       - name: Install ripsecrets
         run: |
           curl -fsSL --retry 3 \

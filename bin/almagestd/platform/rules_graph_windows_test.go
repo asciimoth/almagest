@@ -319,13 +319,13 @@ func windowsOwnedTCPFlow(t *testing.T) (sockowner.FlowTuple, func()) {
 	local := client.LocalAddr().(*net.TCPAddr)
 	remote := client.RemoteAddr().(*net.TCPAddr)
 	return sockowner.FlowTuple{
-			Proto: "tcp", LocalIP: local.IP, LocalPort: uint16(local.Port),
-			RemoteIP: remote.IP, RemotePort: uint16(remote.Port),
-		}, func() {
-			_ = client.Close()
-			_ = server.Close()
-			_ = listener.Close()
-		}
+		Proto: "tcp", LocalIP: local.IP, LocalPort: uint16(local.Port),
+		RemoteIP: remote.IP, RemotePort: uint16(remote.Port),
+	}, func() {
+		_ = client.Close()
+		_ = server.Close()
+		_ = listener.Close()
+	}
 }
 
 func waitWindowsGraphRuleNodeLabel(t *testing.T, engine almagest.Engine, node uint64, want string) {

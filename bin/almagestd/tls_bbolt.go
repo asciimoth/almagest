@@ -1277,7 +1277,7 @@ func tlsConfigValue(in *tls.Config) tls.Config {
 		return tls.Config{}
 	}
 	return tls.Config{
-		Rand:                                in.Rand,
+		Rand:                                in.Rand, //nolint:staticcheck // Preserve explicit randomness when copying caller-supplied TLS policies.
 		Time:                                in.Time,
 		Certificates:                        cloneTLSCertificates(in.Certificates),
 		GetCertificate:                      in.GetCertificate,

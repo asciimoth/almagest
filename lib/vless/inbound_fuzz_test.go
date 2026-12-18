@@ -265,9 +265,7 @@ func FuzzVLESSFallbackFailures(f *testing.F) {
 
 func FuzzVLESSTLSInboundHandshake(f *testing.F) {
 	clientWire := &inboundFuzzConn{input: bytes.NewReader(nil)}
-	clientTLS := tls.Client(clientWire, &tls.Config{
-		ServerName: "relay.test", Rand: bytes.NewReader(bytes.Repeat([]byte{0x42}, 4096)),
-	})
+	clientTLS := tls.Client(clientWire, &tls.Config{ServerName: "relay.test"})
 	_ = clientTLS.Handshake()
 	if clientWire.output.Len() == 0 {
 		f.Fatal("could not generate a TLS ClientHello seed")
