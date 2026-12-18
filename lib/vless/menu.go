@@ -14,6 +14,7 @@ import (
 const (
 	transportSecurityField = "transportSecurity"
 	showAdvancedField      = "showAdvanced"
+	generateHWIDButton     = "generateHWID"
 )
 
 func (n *settings) sendConfig() { nodekit.SendNodeBlockSnapshot(n.W, n.ID, n.block()) }
@@ -87,6 +88,17 @@ func (n *settings) block() formular.Block {
 		items = append(items,
 			formular.TextField("flow", "VLESS flow", c.flow, formular.AllowedValues("", visionFlow, visionUDP443)),
 			formular.TextField("encryption", "VLESS encryption", c.encryption))
+		if c.hwid == "" {
+			generate := formular.Button(generateHWIDButton, "Generate dedicated HWID")
+			generate.Help = "Save a device ID for this node."
+			generate.Inactive = n.pending != nil
+			if n.pending != nil && n.pending.hwid != "" {
+				generate.Label = "Saving dedicated HWID…"
+			}
+			items = append(items, generate)
+		} else {
+			items = append(items, formular.ReadonlyTextField("hwid", "Dedicated HWID", c.hwid))
+		}
 	}
 	items = append(items, mux...)
 	items = append(items, securityOptions...)

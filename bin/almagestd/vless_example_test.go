@@ -81,12 +81,15 @@ func TestVlessExamples(t *testing.T) {
 			ops.WaitClientResponse(http, "200 OK", "VLESS example response")
 			if example == "047-vless-client-and-server" {
 				conf := &Config{Main: loaded.config}
-				persistence := newTestConfigPersistence(t, conf, &configAutosaveTestWriter{})
+				writer := &configAutosaveTestWriter{}
+				persistence := newTestConfigPersistence(t, conf, writer)
 				saver := newConfigAutosaver(engine, conf, persistence, logf.EngineLogger(), time.Millisecond)
 				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 				done := make(chan struct{})
 				go func() { defer close(done); trigger.Run(ctx, saver) }()
 				defer func() { cancel(); <-done }()
+				exerciseVlessDedicatedHWID(t, e, writer, client)
+				ops.AssertClientRequestReturns(http, "VLESS example response", 5*time.Second)
 				exerciseVlessExampleEnrollment(t, e, server, http, node("VLESS Import Client"), node("HTTP Import Check"))
 				exerciseVlessTLSChanges(t, e, manager, client, server, http)
 			} else {
@@ -109,6 +112,46 @@ func TestVlessExamples(t *testing.T) {
 				t.Fatal("invalid secret persistence")
 			}
 		})
+	}
+}
+
+func exerciseVlessDedicatedHWID(t *testing.T, e *e2etest.NodeE2E, writer *configAutosaveTestWriter, client uint64) {
+	t.Helper()
+	session := (&AdminAPI{}).newAPISession(e.Engine, nil, nil)
+	defer session.close()
+	press, err := json.Marshal(formular.ButtonPressMessage{
+		MessageBase: e2etest.FormMessageBase(formular.MessageButtonPress, client),
+		BlockID:     "config",
+		ButtonID:    "generateHWID",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := api.SendNodeFormularMessageRequest{Workspace: almagest.MainWorkspace, Node: client, Message: press}
+	response, err := session.handleMessage(mustRequest(t, "hwid", api.SurfaceEngine, string(api.MethodEngineSendNodeFormularMessage), request))
+	if err != nil || response.Error != nil {
+		t.Fatalf("HWID action failed: %v %v", err, response.Error)
+	}
+	var hwid string
+	e2etest.Eventually(t, func() bool {
+		item, ok := e.MenuItem(client, "config", "hwid")
+		if !ok || !item.Readonly {
+			return false
+		}
+		hwid, _ = item.Value.(string)
+		return hwid != ""
+	}, "display the saved HWID")
+	writes := writer.snapshot()
+	if len(writes) != 1 {
+		t.Fatalf("HWID configuration writes = %d, want 1", len(writes))
+	}
+	conf, err := ParseConfig(writes[0], []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := conf.Main.Snapshot().(map[string]any)["nodes"].(map[string]any)["VLESS Client"].(map[string]any)
+	if values["hwid"] != hwid || values["uuidSecret"] != "vless-example" {
+		t.Fatal("saved configuration differs from the displayed HWID or original UUID selector")
 	}
 }
 

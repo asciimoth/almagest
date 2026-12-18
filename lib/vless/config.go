@@ -48,6 +48,7 @@ type config struct {
 	server, udpEnabled                                           bool
 	packetEncoding                                               string
 	address, uuidSecret, tlsConfig, serverName, alpn, shareLabel string
+	hwid                                                         string
 	tlsFingerprint, certPins, verifyNames, realitySpiderX        string
 	echConfigList, echKeySecret                                  string
 	rawHTTPMethod, rawHTTPRequestHeaders                         string
@@ -269,6 +270,13 @@ func readConfig(cfg configer.Config, server bool) (config, error) {
 }
 
 func (c config) withValues(values map[string]any, stored bool) (config, error) {
+	if raw, ok := values["hwid"]; ok && stored && !c.server {
+		value, ok := formular.StringValue(raw)
+		if !ok {
+			return c, errors.New("invalid hwid")
+		}
+		c.hwid = strings.TrimSpace(value)
+	}
 	for _, field := range []struct {
 		id  string
 		ptr *string
@@ -752,6 +760,7 @@ func (c config) values() map[string]any {
 		v["echConfigList"] = c.echConfigList
 		v["realitySpiderX"] = c.realitySpiderX
 		v["uuidSecret"] = c.uuidSecret
+		v["hwid"] = c.hwid
 		return v
 	}
 	if c.serverNames != nil {

@@ -25,6 +25,7 @@ import (
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"github.com/gofrs/uuid/v5"
 )
 
 func TestServerKeyShareAndClipboard(t *testing.T) {
@@ -217,6 +218,131 @@ func savedShareNode(t *testing.T, e almagest.Engine, name string) map[string]any
 		t.Fatal(err)
 	}
 	return cfg.Snapshot().(map[string]any)["nodes"].(map[string]any)[name].(map[string]any)
+}
+
+func TestGenerateDedicatedHWID(t *testing.T) {
+	e, saves := shareEngine(t, map[string]any{
+		"client": map[string]any{"Class": vless.NodeTypeVlessClient, "tlsConfig": "old-policy"},
+		"second": map[string]any{"Class": vless.NodeTypeVlessClient},
+		"server": map[string]any{"Class": vless.NodeTypeVlessServer},
+	}, nil)
+	client := testkit.NodeIDByName(t, e.Engine, "main", "client")
+	second := testkit.NodeIDByName(t, e.Engine, "main", "second")
+	server := testkit.NodeIDByName(t, e.Engine, "main", "server")
+	e.SubscribeMenus(client, second, server)
+	generate := func(node uint64) {
+		t.Helper()
+		if !e.Engine.SendNodeFormularMsgAndWait("main", node, formular.ButtonPressMessage{
+			MessageBase: formular.MessageBase{MenuID: pasta.NodeMenuID(node)}, BlockID: "config", ButtonID: "generateHWID",
+		}) {
+			t.Fatal("HWID action was not delivered")
+		}
+	}
+	readHWID := func(name string) string {
+		value, _ := savedShareNode(t, e.Engine, name)["hwid"].(string)
+		return value
+	}
+	assertNoSave := func() {
+		t.Helper()
+		select {
+		case <-saves:
+			t.Fatal("unexpected configuration save")
+		default:
+		}
+	}
+	if _, exists := savedShareNode(t, e.Engine, "client")["hwid"]; exists {
+		t.Fatal("default config contains an HWID")
+	}
+	e2etest.Eventually(t, func() bool {
+		_, clientReady := e.MenuItem(client, "config", "generateHWID")
+		_, serverReady := e.MenuBlock(server, "config")
+		return clientReady && serverReady
+	}, "client offers HWID generation")
+	if _, exists := e.MenuItem(server, "config", "generateHWID"); exists {
+		t.Fatal("server menu contains the HWID action")
+	}
+	generate(server)
+	assertNoSave()
+
+	generate(client)
+	failedSave := nextSave(t, saves)
+	if got := readHWID("client"); got == "" {
+		t.Fatal("pending save has no HWID")
+	}
+	e2etest.Eventually(t, func() bool {
+		button, ok := e.MenuItem(client, "config", "generateHWID")
+		_, visible := e.MenuItem(client, "config", "hwid")
+		return ok && button.Inactive && button.Label == "Saving dedicated HWID…" && !visible
+	}, "show save progress before revealing the HWID")
+	failedSave <- errors.New("test save failed")
+	e2etest.Eventually(t, func() bool {
+		item, ok := e.MenuItem(client, "config", "configError")
+		return ok && item.Text == "test save failed" && readHWID("client") == ""
+	}, "failed save leaves the node without an HWID")
+
+	generate(client)
+	ack := nextSave(t, saves)
+	hwid := readHWID("client")
+	id, err := uuid.FromString(hwid)
+	if err != nil || id.Version() != uuid.V4 {
+		t.Fatalf("generated HWID is not a random UUID: %q", hwid)
+	}
+	generate(client)
+	assertNoSave()
+	if readHWID("client") != hwid {
+		t.Fatal("duplicate action changed the pending HWID")
+	}
+	if !e.Engine.SendInboxesAndWait("main", []pasta.InboxMessage{{ReceiverNode: client,
+		Payload: storage.TlsConfigChanged{NamePrev: "old-policy", NameNew: "new-policy"}}}) {
+		t.Fatal("TLS policy rename was not delivered")
+	}
+	ack <- nil
+	renameSave := nextSave(t, saves)
+	e2etest.Eventually(t, func() bool {
+		item, ok := e.MenuItem(client, "config", "hwid")
+		return ok && item.Readonly && item.Value == hwid
+	}, "saved HWID is shown in the menu")
+	values := savedShareNode(t, e.Engine, "client")
+	if values["tlsConfig"] != "new-policy" || values["hwid"] != hwid {
+		t.Fatal("resave did not retain the acknowledged HWID and renamed policy")
+	}
+	renameSave <- nil
+	generate(client)
+	assertNoSave()
+
+	generate(second)
+	secondAck := nextSave(t, saves)
+	if other := readHWID("second"); other == "" || other == hwid {
+		t.Fatalf("second node did not receive its own HWID: %q", other)
+	}
+	secondAck <- nil
+
+	const accountID = "00112233-4455-4677-8899-aabbccddeeff"
+	request := vless.ShareAction{Node: client, URI: "vless://" + accountID + "@relay.example:443?security=tls"}
+	done := startImport(e.Engine, request)
+	nextSave(t, saves) <- nil
+	if err := importResult(t, done); err != nil {
+		t.Fatal(err)
+	}
+	saved := savedShareNode(t, e.Engine, "client")
+	if saved["hwid"] != hwid {
+		t.Fatal("share-link import changed the HWID")
+	}
+	link, err := vless.RunShareAction(e.Engine, "vless_export", request)
+	if err != nil || !strings.Contains(link, accountID) || strings.Contains(link, hwid) {
+		t.Fatalf("unexpected exported share link %q: %v", link, err)
+	}
+	if data := e.Engine.Copy("main", []uint64{client}); data == "" || strings.Contains(data, hwid) {
+		t.Fatal("clipboard did not omit the node's HWID")
+	}
+
+	restored, _ := shareEngine(t, map[string]any{"client": saved}, e.Secrets)
+	restoredClient := testkit.NodeIDByName(t, restored.Engine, "main", "client")
+	restored.SubscribeMenus(restoredClient)
+	e2etest.Eventually(t, func() bool {
+		item, ok := restored.MenuItem(restoredClient, "config", "hwid")
+		return ok && item.Value == hwid
+	}, "restored node retains its HWID")
 }
 
 func TestShareImportRollbackAndPrivateExport(t *testing.T) {

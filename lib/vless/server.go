@@ -260,7 +260,7 @@ func (n *serverNode) OnEvent(event pasta.Event, linkType string, _ []string, dir
 }
 
 func (n *serverNode) OnInbox(m pasta.InboxMessage) error {
-	if msg, ok := m.Payload.(credentialSaved); ok {
+	if msg, ok := m.Payload.(configSaved); ok {
 		n.finishSave(msg, func() {
 			if !n.updateUsers() {
 				n.restart()

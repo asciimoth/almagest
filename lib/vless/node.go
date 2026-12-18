@@ -80,7 +80,7 @@ func (c VlessServerClass) NewNode(cfg configer.Config, _ ...*pasta.NodeClassStat
 
 type settings struct {
 	nodekit.Base
-	pending                                                     *credentialSave
+	pending                                                     *configSave
 	config                                                      config
 	effectiveDownloadTLS, effectiveTLS, formError, runtimeError string
 	issues                                                      map[string]string
@@ -97,7 +97,7 @@ func (n *settings) checkInputLink(link uint64) {
 func (n *settings) OnSave(cfg configer.Config) error {
 	c := n.config
 	if n.pending != nil {
-		c = n.pending.next
+		c = n.pending.candidate(c)
 	}
 	return nodekit.SaveConfigMap(cfg, c.values(), defaults(c.server).values())
 }
@@ -105,11 +105,20 @@ func (n *settings) OnSave(cfg configer.Config) error {
 func (n *settings) form(msg any, rebuild func()) error {
 	switch m := msg.(type) {
 	case formular.ButtonPressMessage:
-		if !n.config.server || m.MenuID != pasta.NodeMenuID(n.ID) || m.BlockID != "config" || m.ButtonID != "generateUUID" || len(m.ElementPath) != 1 || m.ElementPath[0].ArrayFieldID != "users" {
+		if m.MenuID != pasta.NodeMenuID(n.ID) || m.BlockID != "config" {
+			return nil
+		}
+		var err error
+		switch {
+		case n.config.server && m.ButtonID == "generateUUID" && len(m.ElementPath) == 1 && m.ElementPath[0].ArrayFieldID == "users":
+			err = n.generate(m.ElementPath[0].ElementID)
+		case !n.config.server && m.ButtonID == generateHWIDButton && len(m.ElementPath) == 0:
+			err = n.generateHWID()
+		default:
 			return nil
 		}
 		n.formError = ""
-		if err := n.generate(m.ElementPath[0].ElementID); err != nil {
+		if err != nil {
 			n.formError = err.Error()
 		}
 		n.sendConfig()
@@ -118,7 +127,7 @@ func (n *settings) form(msg any, rebuild func()) error {
 			return nil
 		}
 		if n.pending != nil {
-			n.formError = "Wait for the credential save to finish"
+			n.formError = "Wait for the configuration save to finish"
 			n.sendConfig()
 			return nil
 		}
@@ -266,7 +275,7 @@ func (n *settings) changed(msg any) bool {
 				change(&c.users[i].Secret)
 			}
 		}
-		if p := n.pending; p != nil {
+		if p := n.pending; p != nil && p.hwid == "" {
 			update(&p.next)
 			change(&p.key)
 			p.renamed = p.renamed || renamed

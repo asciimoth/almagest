@@ -129,6 +129,13 @@ specifies a version.
 
 ## Settings you can choose locally
 
+### Generate a dedicated HWID
+
+Open **Show advanced options** and select **Generate dedicated HWID**. Almagest
+saves the device ID in this node's `hwid` setting and shows it in the menu. The
+setting is optional. VLESS connections continue to authenticate with the account
+UUID.
+
 ### Enable UDP for applications
 
 **Enable UDP** controls whether applications can send UDP traffic through the

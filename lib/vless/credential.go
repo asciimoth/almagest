@@ -12,27 +12,36 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
-// Keep the live profile until the host acknowledges the saved selector.
-type credentialSave struct {
+// Keep the live settings until the host acknowledges the configuration save.
+type configSave struct {
 	next                       config
 	key                        string
+	hwid                       string
 	commit                     bool
 	rollback                   func(key, node string) error
-	renamed, saveLiveOnFailure bool
+	renamed, liveRenamePending bool
 	done                       chan error
 	stop                       chan struct{}
 }
 
-type credentialSaved struct {
-	save *credentialSave
+type configSaved struct {
+	save *configSave
 	err  error
 }
 
-// OnSave exposes the candidate during import. If it fails, save any rename
-// made to the live config after the candidate has been withdrawn.
+func (p *configSave) candidate(live config) config {
+	if p.hwid != "" {
+		live.hwid = p.hwid
+		return live
+	}
+	return p.next
+}
+
+// Save a rename after the pending write so it cannot be overwritten by an
+// earlier snapshot.
 func (n *settings) saveLiveRename() {
 	if n.pending != nil {
-		n.pending.saveLiveOnFailure = true
+		n.pending.liveRenamePending = true
 	} else {
 		n.NotifyConfigChanged()
 	}
@@ -40,7 +49,7 @@ func (n *settings) saveLiveRename() {
 
 func (n *settings) secretStore() (storage.GeneratedSecretsStorage, string, error) {
 	if n.pending != nil {
-		return nil, "", errors.New("a credential save is in progress")
+		return nil, "", errors.New("a configuration save is in progress")
 	}
 	store, ok := n.SecretsStorage().(storage.GeneratedSecretsStorage)
 	if !ok || !nodekit.CanPersistNodeConfig(n.Runtime) {
@@ -89,17 +98,34 @@ func (n *settings) generate(row string) error {
 		if reason := issues[row]; reason != "" {
 			return errors.New(reason)
 		}
-		return n.saveCredential(&credentialSave{next: next, key: key, commit: true})
+		return n.saveConfig(&configSave{next: next, key: key, commit: true})
 	}
 	return errors.New("apply the new user row before generating its UUID")
 }
 
-func (n *settings) saveCredential(p *credentialSave) error {
+func (n *settings) generateHWID() error {
+	if n.config.hwid != "" || (n.pending != nil && n.pending.hwid != "") {
+		return nil
+	}
+	if n.pending != nil {
+		return errors.New("wait for the configuration save to finish")
+	}
+	if !nodekit.CanPersistNodeConfig(n.Runtime) {
+		return errors.New("generating a dedicated HWID requires configuration persistence")
+	}
+	id, err := uuid.NewV4()
+	if err != nil {
+		return err
+	}
+	return n.saveConfig(&configSave{hwid: id.String()})
+}
+
+func (n *settings) saveConfig(p *configSave) error {
 	p.stop = make(chan struct{})
 	// Start the observer before scheduling the save. A failed worker start
 	// must never race with a durable write.
 	ack := make(chan (<-chan error), 1)
-	err := n.SpawnWorker("VLESS credential save", func() {
+	err := n.SpawnWorker("VLESS configuration save", func() {
 		result := <-ack
 		var err error
 		if result == nil {
@@ -117,7 +143,7 @@ func (n *settings) saveCredential(p *credentialSave) error {
 				return
 			}
 		}
-		n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: credentialSaved{p, err}})
+		n.W.SendInbox(pasta.InboxMessage{ReceiverNode: n.ID, Payload: configSaved{p, err}})
 	})
 	if err != nil {
 		return err
@@ -127,19 +153,32 @@ func (n *settings) saveCredential(p *credentialSave) error {
 	return nil
 }
 
-func (n *settings) finishSave(m credentialSaved, rebuild func()) {
+func (n *settings) finishSave(m configSaved, rebuild func()) {
 	p := m.save
 	if n.pending != p {
 		return
 	}
 	n.pending = nil
+	if p.hwid != "" {
+		n.formError = ""
+		if m.err == nil {
+			n.config.hwid = p.hwid
+		} else {
+			n.formError = m.err.Error()
+		}
+		if p.liveRenamePending {
+			n.NotifyConfigChanged()
+		}
+		n.sendConfig()
+		return
+	}
 	if m.err == nil && p.renamed {
-		// The earlier save might contain the old selector. Wait for a save
-		// that started after the rename before clearing recovery metadata.
+		// Wait for a save that started after the rename before acknowledging
+		// the new config or clearing any credential recovery metadata.
 		p.renamed = false
-		p.saveLiveOnFailure = true
+		p.liveRenamePending = true
 		p.rollback = nil // A durable snapshot can already reference the key.
-		m.err = n.saveCredential(p)
+		m.err = n.saveConfig(p)
 		if m.err == nil {
 			return
 		}
@@ -157,7 +196,7 @@ func (n *settings) finishSave(m credentialSaved, rebuild func()) {
 			rebuild()
 		}
 	} else {
-		if p.saveLiveOnFailure {
+		if p.liveRenamePending {
 			n.NotifyConfigChanged()
 		}
 		if p.rollback != nil && storeErr == nil {

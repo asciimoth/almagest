@@ -7,8 +7,8 @@ import (
 
 const clipboardTorDriverClass = "almagest/TorDriver"
 
-// sanitizeNodeSecretClipboard removes node-scoped secret selectors from copied
-// Tor and VLESS nodes. Pasted nodes must select their own credentials.
+// sanitizeNodeSecretClipboard removes node-scoped secret selectors and the
+// VLESS client device ID from copied nodes.
 func sanitizeNodeSecretClipboard(data string) string {
 	if data == "" {
 		return data
@@ -43,9 +43,11 @@ func sanitizeNodeSecretClipboard(data string) string {
 			}
 			changed = sanitizeClipboardSelectors(config, "users", "uuidSecret") || changed
 		case "almagest/VlessClient":
-			if _, present := config["uuidSecret"]; present {
-				delete(config, "uuidSecret")
-				changed = true
+			for _, key := range []string{"uuidSecret", "hwid"} {
+				if _, present := config[key]; present {
+					delete(config, key)
+					changed = true
+				}
 			}
 		case clipboardTorDriverClass:
 			configuration, _ := config["configuration"].(map[string]any)

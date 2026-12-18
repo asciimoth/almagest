@@ -236,7 +236,7 @@ func (n *clientNode) OnInbox(m pasta.InboxMessage) error {
 		}
 		return nil
 	}
-	if msg, ok := m.Payload.(credentialSaved); ok {
+	if msg, ok := m.Payload.(configSaved); ok {
 		n.finishSave(msg, n.rebuild)
 		return nil
 	}

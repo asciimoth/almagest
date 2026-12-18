@@ -159,7 +159,7 @@ func (n *settings) importCredential(next config, p shareProfile) (<-chan error, 
 	if err != nil {
 		return nil, err
 	}
-	save := &credentialSave{commit: key != ""}
+	save := &configSave{commit: key != ""}
 	if key == "" {
 		if current, e := resolveUUID(&n.Base, n.config.uuidSecret); e == nil && current == p.id {
 			key = n.config.uuidSecret
@@ -180,6 +180,7 @@ func (n *settings) importCredential(next config, p shareProfile) (<-chan error, 
 		}
 	}
 	next.uuidSecret = key
+	next.hwid = n.config.hwid
 	done := make(chan error, 1)
 	// A recovered selector can already be durable. An existing live selector
 	// can also refer to shared or read-only material.
@@ -187,7 +188,7 @@ func (n *settings) importCredential(next config, p shareProfile) (<-chan error, 
 	if id, e := resolveUUID(&n.Base, key); e != nil || id != p.id {
 		err = errors.New("UUID: recovered secret does not match the link")
 	} else {
-		err = n.saveCredential(save)
+		err = n.saveConfig(save)
 	}
 	if err != nil {
 		if save.rollback != nil {
