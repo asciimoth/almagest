@@ -702,6 +702,8 @@
   "tls.policy.trust_anchors": "Trust anchors",
   "tls.policy.trust_anchors.help": "Accept server certificates that chain to the selected certificate in the selected scope.",
   "tls.policy.watchers": "Watchers",
+  "tls.pqc.public_key": "Post-quantum public key ({algorithm})",
+  "tls.pqc.signature": "Post-quantum issuer signature ({algorithm})",
   "tls.rename.title": "Rename TLS config",
   "tls.renamed": "TLS config renamed.",
   "tls.scope.any": "any server",

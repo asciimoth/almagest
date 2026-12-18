@@ -2286,6 +2286,14 @@ h1 {
   color: color-mix(in srgb, var(--yellow), var(--text) 18%);
 }
 
+.tls-pqc-icon {
+  display: inline-block;
+  margin-inline-end: 0.35em;
+  color: var(--blue);
+  font-size: 14px;
+  line-height: 1;
+}
+
 .tls-policy-invalid strong,
 .tls-policy-invalid-row .kv-entry-title strong {
   color: color-mix(in srgb, var(--red), var(--text) 18%);

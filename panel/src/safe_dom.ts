@@ -326,8 +326,30 @@ export function createSecretTitle(entry: SecretEntry): HTMLElement {
 export function createTLSCertTitle(entry: TLSCertEntry): HTMLElement {
   const title = document.createElement("span");
   title.className = "kv-entry-title tls-cert-title";
-  title.append(textElement("strong", entry.name), createTLSCertMeta(entry));
+  const name = textElement("strong", entry.name);
+  prependTLSCertPQCIcon(name, entry);
+  title.append(name, createTLSCertMeta(entry));
   return title;
+}
+
+export function prependTLSCertPQCIcon(label: HTMLElement, entry: TLSCertEntry): void {
+  const algorithms = [];
+  if (entry.pqc_public_key_algorithm) {
+    algorithms.push(t("tls.pqc.public_key", "Post-quantum public key ({algorithm})", {
+      algorithm: entry.pqc_public_key_algorithm,
+    }));
+  }
+  if (entry.pqc_signature_algorithm) {
+    algorithms.push(t("tls.pqc.signature", "Post-quantum issuer signature ({algorithm})", {
+      algorithm: entry.pqc_signature_algorithm,
+    }));
+  }
+  if (!algorithms.length) return;
+  const icon = textElement("span", "⚛︎", "tls-pqc-icon");
+  icon.title = algorithms.join(" · ");
+  icon.setAttribute("role", "img");
+  icon.setAttribute("aria-label", icon.title);
+  label.prepend(icon);
 }
 
 export function createTLSPolicyTitle(entry: TLSPolicyEntry): HTMLElement {

@@ -62,6 +62,7 @@ import {
   escapeHTMLText,
   formatKVValueMeta,
   formatSecretEntryMeta,
+  prependTLSCertPQCIcon,
   renderNodeDescription,
   safeCSSColor,
   shortClass,
@@ -4567,10 +4568,12 @@ function renderTLSBuiltinCABlock(): HTMLElement {
   const section = document.createElement("section");
   section.className = "tls-builtin-ca";
   const header = document.createElement("header");
-  header.append(textElement("h3", localizedText("tls.builtin_ca.title", "Built-in CA")));
+  const info = tlsSnapshot.builtin_ca;
+  const title = textElement("h3", localizedText("tls.builtin_ca.title", "Built-in CA"));
+  if (info) prependTLSCertPQCIcon(title, info.cert);
+  header.append(title);
   const actions = document.createElement("div");
   actions.className = "kv-row-actions";
-  const info = tlsSnapshot.builtin_ca;
   if (info?.cert.pem) {
     const download = textElement("button", localizedText("tls.builtin_ca.download_pem", "Download PEM"));
     download.type = "button";
@@ -5487,10 +5490,12 @@ function renderTLSValuePanel(): void {
   const header = document.createElement("header");
   header.className = "kv-value-header";
   const title = document.createElement("div");
+  const name = textElement("h2", entry.name);
+  if (tlsValuePanel.kind === "cert") prependTLSCertPQCIcon(name, entry as TLSCertEntry);
   const meta = tlsValuePanel.kind === "cert"
     ? formatTLSCertMeta(entry as TLSCertEntry)
     : formatTLSPolicyMeta(entry as TLSPolicyEntry);
-  title.append(textElement("h2", entry.name), textElement("p", meta));
+  title.append(name, textElement("p", meta));
   const close = textElement("button", "×", "icon-button");
   close.type = "button";
   close.title = localizedText("action.close", "Close");

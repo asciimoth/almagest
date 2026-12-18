@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -28,6 +30,61 @@ import (
 	"github.com/asciimoth/gonnect/tlspolicy"
 	"github.com/asciimoth/pasta/pasta"
 )
+
+func TestTLSCertificatePQCMetadata(t *testing.T) {
+	classical, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postQuantum, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		subject crypto.Signer
+		issuer  crypto.Signer
+		wantKey string
+		wantSig string
+	}{
+		{"classical", classical, classical, "", ""},
+		{"pqc-key", postQuantum, classical, "ML-DSA-65", ""},
+		{"pqc-signature", classical, postQuantum, "", "ML-DSA-65"},
+		{"pqc-both", postQuantum, postQuantum, "ML-DSA-65", "ML-DSA-65"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			subject := &x509.Certificate{
+				SerialNumber:          big.NewInt(1),
+				Subject:               pkix.Name{CommonName: tc.name},
+				NotBefore:             now,
+				NotAfter:              now.Add(time.Hour),
+				IsCA:                  true,
+				BasicConstraintsValid: true,
+			}
+			issuer := &x509.Certificate{
+				Subject:   pkix.Name{CommonName: "Issuer"},
+				PublicKey: tc.issuer.Public(),
+			}
+			der, err := x509.CreateCertificate(rand.Reader, subject, issuer, tc.subject.Public(), tc.issuer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := tlsEffectiveCertFromRecord(
+				tc.name, tlsCertificateRecord{PEM: tlsPEMFromDER(der)}, false, api.TLSSourceMutable,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := tlsCertEntryToAPI(cert)
+			if entry.PQCPublicKeyAlgorithm != tc.wantKey || entry.PQCSignatureAlgorithm != tc.wantSig {
+				t.Fatalf("PQC algorithms = (%q, %q), want (%q, %q)",
+					entry.PQCPublicKeyAlgorithm, entry.PQCSignatureAlgorithm, tc.wantKey, tc.wantSig)
+			}
+		})
+	}
+}
 
 func TestTLSStorageDefaultPolicyAndImmutableOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kv.db")

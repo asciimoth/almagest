@@ -397,6 +397,8 @@ function isTLSCertEntry(input: unknown): input is TLSCertEntry {
     && isOptionalString(input.not_before)
     && isOptionalString(input.not_after)
     && isOptionalBoolean(input.is_ca)
+    && isOptionalString(input.pqc_public_key_algorithm)
+    && isOptionalString(input.pqc_signature_algorithm)
     && isOptionalBoolean(input.read_only)
     && isOptionalString(input.source)
     && (input.certcat_matches === undefined

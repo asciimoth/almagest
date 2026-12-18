@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -1045,6 +1046,14 @@ func (m *bboltKVManager) currentTLSBuiltinCA() *tlsBuiltinCA {
 }
 
 func tlsCertEntryToAPI(cert tlsEffectiveCert) api.TLSCertEntry {
+	var pqcPublicKeyAlgorithm, pqcSignatureAlgorithm string
+	if key, ok := cert.Certificate.PublicKey.(*mldsa.PublicKey); ok {
+		pqcPublicKeyAlgorithm = key.Parameters().String()
+	}
+	switch algorithm := cert.Certificate.SignatureAlgorithm; algorithm {
+	case x509.MLDSA44, x509.MLDSA65, x509.MLDSA87:
+		pqcSignatureAlgorithm = algorithm.String()
+	}
 	return api.TLSCertEntry{
 		Name:              cert.Name,
 		PEM:               cert.PEM,
@@ -1061,6 +1070,9 @@ func tlsCertEntryToAPI(cert tlsEffectiveCert) api.TLSCertEntry {
 		CertcatMatches:    cert.CertcatMatches,
 		RevocationMatches: cert.RevocationMatches,
 		DistrustMatches:   cert.DistrustMatches,
+
+		PQCPublicKeyAlgorithm: pqcPublicKeyAlgorithm,
+		PQCSignatureAlgorithm: pqcSignatureAlgorithm,
 	}
 }
 

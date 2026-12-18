@@ -84,6 +84,10 @@ type TLSCertEntry struct {
 	CertcatMatches    []TLSCertcatMatch    `json:"certcat_matches,omitempty"`
 	RevocationMatches []TLSRevocationMatch `json:"revocation_matches,omitempty"`
 	DistrustMatches   []TLSDistrustMatch   `json:"distrust_matches,omitempty"`
+
+	// These fields describe the subject key and issuer signature independently.
+	PQCPublicKeyAlgorithm string `json:"pqc_public_key_algorithm,omitempty"`
+	PQCSignatureAlgorithm string `json:"pqc_signature_algorithm,omitempty"`
 }
 
 // TLSDistrustMatch is a platform explicit-distrust assertion. It is separate

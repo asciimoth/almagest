@@ -504,6 +504,8 @@
   "tls.policy.trust_anchors": "Lorem · Trust anchors",
   "tls.policy.trust_anchors.help": "Lorem · Accept server certificates that chain to the selected certificate in the selected scope.",
   "tls.policy.watchers": "Lorem · Watchers",
+  "tls.pqc.public_key": "Lorem · Post-quantum public key ({algorithm})",
+  "tls.pqc.signature": "Lorem · Post-quantum issuer signature ({algorithm})",
   "tls.rename.title": "Lorem · Rename TLS config",
   "tls.renamed": "Lorem · TLS config renamed.",
   "tls.scope.any": "Lorem · any server",

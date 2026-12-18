@@ -364,6 +364,26 @@ test("secret metadata and oversized previews do not disclose value length", () =
   assert.match(root.textContent ?? "", /Secret value is too large to preview\./);
 });
 
+test("TLS certificate pictogram identifies the post-quantum key and signature", () => {
+  installDOM();
+  const entry = { name: "Test CA" };
+  assert.equal(createTLSCertTitle(entry).querySelector(".tls-pqc-icon"), null);
+
+  for (const [algorithms, label] of [
+    [{ pqc_public_key_algorithm: "ML-DSA-44" }, "Post-quantum public key (ML-DSA-44)"],
+    [{ pqc_signature_algorithm: "ML-DSA-87" }, "Post-quantum issuer signature (ML-DSA-87)"],
+    [
+      { pqc_public_key_algorithm: "ML-DSA-44", pqc_signature_algorithm: "ML-DSA-87" },
+      "Post-quantum public key (ML-DSA-44) · Post-quantum issuer signature (ML-DSA-87)",
+    ],
+  ]) {
+    const icon = createTLSCertTitle({ ...entry, ...algorithms }).querySelector(".tls-pqc-icon");
+    assert.equal(icon?.getAttribute("role"), "img");
+    assert.equal(icon?.getAttribute("aria-label"), label);
+    assert.equal(icon?.title, label);
+  }
+});
+
 test("TLS labels and previews keep certificate and policy payloads as text", () => {
   installDOM();
   const root = document.createElement("div");

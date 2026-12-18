@@ -53,6 +53,8 @@ export type TLSCertEntry = {
   not_before?: string;
   not_after?: string;
   is_ca?: boolean;
+  pqc_public_key_algorithm?: string;
+  pqc_signature_algorithm?: string;
   read_only?: boolean;
   source?: TLSSource;
   certcat_matches?: TLSCertcatMatch[];
