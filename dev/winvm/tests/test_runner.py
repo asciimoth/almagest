@@ -137,6 +137,8 @@ class RunnerTests(unittest.TestCase):
                      'freeze', 'lost-transport', 'guest-timeout', 'stuck-diagnostics', 'interrupt-tests'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
+                runtime = root / 'runtime'
+                runtime.mkdir(mode=0o700)
                 scripts = root / 'dev/winvm'
                 (scripts / 'tools').mkdir(parents=True)
                 shutil.copy2(ROOT / 'run.sh', scripts / 'run.sh')
@@ -185,6 +187,7 @@ stop_and_reap_pid() { kill -TERM "$1" 2>/dev/null || true; wait "$1" 2>/dev/null
                 run_kind = 'resource' if mode == 'resource' else 'native' if native else 'smoke'
                 env = dict(os.environ, FIXTURE=temp, FAIL_STAGE=mode,
                            RUN_KIND=run_kind, RUN_MODE=mode,
+                           XDG_RUNTIME_DIR=str(runtime),
                            WINVM_CACHE_DIR=str(root / 'cache'), WINVM_ENV_FILE=str(root / 'no-env'),
                            PATH=str(fakebin) + ':' + os.environ['PATH'])
                 if mode == 'ordinary':

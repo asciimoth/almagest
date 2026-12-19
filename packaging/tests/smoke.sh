@@ -79,7 +79,11 @@ if [[ -n "$app_package" ]]; then
 	case "$format" in
 		deb) apt-get update && apt-get install --yes "$app_package" ;;
 		rpm) dnf install --assumeyes "$app_package" ;;
-		archlinux) install_package "$app_package" ;;
+		archlinux)
+			# The cached test image can refer to packages the rolling mirrors have replaced.
+			pacman --sync --refresh --sysupgrade --noconfirm
+			install_package "$app_package"
+			;;
 	esac
 	test -x /usr/bin/almagest-app
 	test -f /usr/share/applications/almagest-app.desktop

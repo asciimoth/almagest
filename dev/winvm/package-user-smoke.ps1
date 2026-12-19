@@ -4,6 +4,10 @@ Set-StrictMode -Version Latest
 
 $programFiles = Join-Path $env:ProgramFiles 'Almagest'
 $programData = Join-Path $env:ProgramData 'Almagest'
+# The running SSH service can still pass down the environment it had before MSI installation.
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$env:Path = [Environment]::ExpandEnvironmentVariables((@($machinePath, $userPath) -join ';').TrimEnd(';'))
 $resolvedCli = Get-Command almagest-cli.exe -ErrorAction SilentlyContinue
 if (-not $resolvedCli -or $resolvedCli.Source -ne (Join-Path $programFiles 'almagest-cli.exe')) {
     throw 'almagest-cli.exe is not available through PATH'
@@ -19,10 +23,9 @@ try {
 }
 if (-not $writeDenied) { throw 'Ordinary user can write to Program Files' }
 
-$cli = Join-Path $programFiles 'almagest-cli.exe'
 $cliStdout = Join-Path $ArtifactDir 'package-user-cli.stdout.txt'
 $cliStderr = Join-Path $ArtifactDir 'package-user-cli.stderr.txt'
-$cliProcess = Start-Process $cli -ArgumentList @(
+$cliProcess = Start-Process $resolvedCli.Source -ArgumentList @(
     '--url', 'pipe://machine', 'admin', 'ping', '--nonce', 'package-user-smoke'
 ) -RedirectStandardOutput $cliStdout -RedirectStandardError $cliStderr -Wait -PassThru
 $cliExit = $cliProcess.ExitCode
