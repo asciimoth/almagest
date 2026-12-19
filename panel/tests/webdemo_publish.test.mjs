@@ -18,7 +18,11 @@ test("web demo publication is a complete relative static tree", async () => {
     "main.css",
     "main.js",
     "locales/en/panel.json",
-    "images/orbit.svg",
+    "fonts/dm-sans-latin-wght-normal.woff2",
+    "fonts/newsreader-latin-wght-normal.woff2",
+    "fonts/dm-sans-LICENSE.txt",
+    "fonts/newsreader-LICENSE.txt",
+    "images/mark.svg",
     "images/graph.png",
     "images/settings.png",
     "images/workspace.png",
@@ -49,14 +53,29 @@ test("web demo publication is a complete relative static tree", async () => {
     url: "https://example.test/almagest/docs/",
   }).window.document;
   assert.equal(landing.querySelector("a[href='./docs/']") !== null, true);
-  assert.equal(landing.querySelector("a[href='./demo/']") !== null, true);
+  assert.equal(landing.querySelectorAll("a[href='./demo/']").length, 2);
+  assert.ok(landing.querySelector(".hero a[href='./demo/']"));
+  assert.ok(landing.querySelector("footer a[href='./demo/']"));
   assert.equal(landing.querySelectorAll(".brand img[src='./logo.svg']").length, 2);
-  assert.equal(landing.querySelector(".orbit img")?.getAttribute("src"), "./images/orbit.svg");
+  const graph = landing.querySelector(".hero-graph svg");
+  assert.ok(graph);
+  const nodes = graph.querySelectorAll(".graph-node");
+  const links = graph.querySelectorAll(".graph-links path");
+  assert.equal(nodes.length, 5);
+  assert.equal(links.length, 4);
+  assert.equal(graph.querySelectorAll(".graph-node text").length, nodes.length);
+  assert.equal(graph.querySelectorAll('.graph-node use[href="#socket"]').length, links.length * 2);
+  assert.equal(landing.querySelectorAll("details.feature > summary").length, 6);
+  assert.equal(landing.querySelectorAll(".showcase button").length, 3);
+  assert.equal(landing.querySelectorAll(".slide-picker [data-slide]").length, 3);
+  assert.ok(landing.querySelector('section[aria-labelledby="first-steps-title"] + #install'));
+  assert.equal(landing.querySelector("#install-title").textContent, "Install Almagest");
   const captures = [...landing.querySelectorAll(".screenshot-image img, .feature-image img")];
   assert.equal(captures.length, 9);
   assert.equal(landing.querySelector(".placeholder-label, img[src*='-placeholder']"), null);
   for (const capture of captures) {
     assert.match(capture.getAttribute("src"), /\.png$/);
+    assert.equal(capture.closest("a")?.getAttribute("href"), capture.getAttribute("src"));
     assert.doesNotMatch(capture.getAttribute("alt"), /placeholder/i);
     const png = await readFile(output(capture.getAttribute("src")));
     assert.equal(png.readUInt32BE(16), Number(capture.getAttribute("width")));
@@ -95,6 +114,7 @@ test("landing page publishes the English catalog and excludes development locale
 });
 
 test("landing page applies a second locale and preserves inline links and code", async () => {
+  const english = JSON.parse(await readFile(output("locales/en/panel.json"), "utf8"));
   const dom = new JSDOM(await readFile(output("index.html"), "utf8"), {
     url: "https://example.test/almagest/?locale=zz",
     runScripts: "outside-only",
@@ -109,11 +129,12 @@ test("landing page applies a second locale and preserves inline links and code",
         ? {
           "landing.hero.build-your-whole-network-item-item": "Red {1} {0}",
           "landing.hero.in-one-place": "en un lugar",
+          "landing.hero.router": "Enrutador",
           "landing.hero.item-many-possible-paths": "Rutas: {0}.",
           "landing.hero.90-node-classes": "90+ tipos de nodos",
           "locale.label": "Idioma",
         }
-        : {},
+        : english,
   });
   window.eval(await readFile(output("main.js"), "utf8"));
   const localeSelect = window.document.querySelector(".locale-switch select");
@@ -123,6 +144,7 @@ test("landing page applies a second locale and preserves inline links and code",
   assert.equal(localeSelect.value, "zz");
   assert.equal(window.document.documentElement.lang, "zz");
   assert.equal(window.document.querySelector("#hero-title").textContent, "Red en un lugar ");
+  assert.equal(window.document.querySelector(".graph-router text").textContent, "Enrutador");
   assert.equal(window.document.querySelector(".orbit-label").textContent, "Rutas: 90+ tipos de nodos.");
   assert.equal(window.document.querySelector(".orbit-label a").getAttribute("href"),
     "./docs/?page=node%2Falmagest%2FDns2Network");
@@ -133,8 +155,8 @@ test("landing page applies a second locale and preserves inline links and code",
   for (let tries = 0; tries < 20 && window.document.documentElement.lang !== "en"; tries++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  assert.equal(window.document.querySelector("#hero-title").textContent, "Build your whole networkin one place.");
-  assert.equal(window.document.querySelector(".orbit-label").textContent, "90+ node classes. Many possible paths.");
+  assert.equal(window.document.querySelector("#hero-title").textContent, "Build a network as a graph");
+  assert.equal(window.document.querySelector(".orbit-label").textContent, "Browse 90+ node classes");
   dom.window.close();
 });
 

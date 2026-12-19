@@ -1,37 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 312 312">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 540">
   <style>
-    .planet {
-      transform-origin: 140px 140px;
-      animation: orbit 16s linear infinite;
-    }
-    .planet.middle { animation-duration: 22s; }
-    .planet.outer { animation-duration: 29s; }
-    @keyframes orbit { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) {
-      .planet { animation: none; }
+    @media (prefers-reduced-motion: no-preference) {
+      .glints { animation: glint 2s ease-in-out 2 alternate; }
+      @keyframes glint { to { opacity: .35; } }
     }
   </style>
   <defs>
-    <radialGradient id="glow">
-      <stop stop-color="#a6e3a1" stop-opacity=".28" />
-      <stop offset="1" stop-color="#a6e3a1" stop-opacity="0" />
-    </radialGradient>
+    <path id="star" d="M0 -10 Q.6 -.8 7 0 Q.6 .8 0 10 Q-.6 .8 -7 0 Q-.6 -.8 0 -10"/>
+    <pattern id="dust" width="191" height="167" patternUnits="userSpaceOnUse">
+      <path fill="none" stroke="#cdd6f4" stroke-linecap="round" opacity=".65" stroke-width="1.6"
+        d="M42 47h0 M6 24h0 M104 121h0 M143 32h0 M23 150h0 M178 93h0 M70 78h0 M160 148h0 M92 11h0"/>
+      <path fill="none" stroke="#b4befe" stroke-linecap="round" opacity=".44" stroke-width="1.2"
+        d="M115 20h0 M92 31h0 M73 154h0 M135 66h0 M10 96h0 M45 108h0 M131 144h0 M27 32h0 M166 5h0 M156 110h0 M110 78h0 M122 83h0"/>
+    </pattern>
   </defs>
-  <circle cx="140" cy="140" r="139.5" fill="none" stroke="#45475a" stroke-width="1" stroke-dasharray="5 6" opacity=".65" />
-  <circle cx="140" cy="140" r="103.5" fill="none" stroke="#45475a" stroke-width="1" />
-  <circle cx="140" cy="140" r="63.5" fill="none" stroke="#45475a" stroke-width="1" />
-  <circle cx="140" cy="140" r="52" fill="url(#glow)" />
-  <circle cx="140" cy="140" r="22" fill="#a6e3a1" />
-  <g class="planet inner">
-    <circle cx="99.5" cy="88.5" r="14.5" fill="#1e1e2e" />
-    <circle cx="99.5" cy="88.5" r="7.5" fill="#f9e2af" />
+  <path fill="url(#dust)" d="M0 0h640v540H0z"/>
+  <g fill="none" stroke="#9399b2" stroke-opacity=".58" stroke-width=".9" transform="translate(322 268)">
+    <ellipse rx="302" ry="228" transform="rotate(-26)" stroke-dasharray="3 6"/>
+    <ellipse rx="302" ry="115" transform="rotate(27)"/>
+    <ellipse rx="302" ry="90" transform="rotate(51.6)" stroke-opacity=".4"/>
+    <ellipse rx="302" ry="157" transform="rotate(-26)" stroke-opacity=".5"/>
   </g>
-  <g class="planet middle">
-    <circle cx="241" cy="171" r="16" fill="#1e1e2e" />
-    <circle cx="241" cy="171" r="9" fill="#f38ba8" />
+  <g fill="#cdd6f4">
+    <use href="#star" x="39" y="285"/>
+    <use href="#star" x="282" y="64"/>
+    <use href="#star" x="565" y="282"/>
+    <use href="#star" x="384" y="503"/>
+    <use href="#star" transform="translate(107 433) scale(.65)"/>
+    <use href="#star" transform="translate(329 448) scale(.65)"/>
+    <use href="#star" transform="translate(421 99) scale(.7)"/>
+    <use href="#star" transform="translate(599 121) scale(.55)"/>
+    <use href="#star" transform="translate(116 178) scale(.65)"/>
   </g>
-  <g class="planet outer">
-    <circle cx="247.5" cy="49.5" r="12.5" fill="#1e1e2e" />
-    <circle cx="247.5" cy="49.5" r="5.5" fill="#89b4fa" />
+  <g class="glints">
+    <use href="#star" fill="#f9e2af" transform="translate(178 412) scale(1.6)"/>
+    <use href="#star" fill="#fab387" transform="translate(540 90) scale(1.2)"/>
+    <use href="#star" fill="#94e2d5" transform="translate(61 125) scale(1.35)"/>
+    <use href="#star" fill="#cba6f7" transform="translate(435 437) scale(1.3)"/>
+  </g>
+  <g fill="#f5e0dc">
+    <circle cx="236" cy="126" r="2"/>
+    <circle cx="562" cy="208" r="2.5"/>
+    <circle cx="565" cy="400" r="2"/>
+    <circle cx="115" cy="280" r="2"/>
+    <circle cx="321" cy="30" r="1.8"/>
+    <circle cx="235" cy="449" r="2.5"/>
   </g>
 </svg>

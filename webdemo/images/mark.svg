@@ -1,0 +1,9 @@
+<svg viewBox="-100 -100 200 200" xmlns="http://www.w3.org/2000/svg">
+  <g fill="none" stroke="#45475a" stroke-width="4">
+    <circle r="42"/>
+    <circle r="76"/>
+  </g>
+  <circle r="18" fill="#a6e3a1"/>
+  <circle r="12" cx="42" fill="#f9e2af"/>
+  <circle r="14" cy="-76" fill="#f38ba8"/>
+</svg>

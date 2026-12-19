@@ -38,7 +38,7 @@ const socialPages = {
   landing: {
     path: "",
     title: "Almagest",
-    description: "Almagest is a network toolkit with a visual graph editor. Connect VPNs, proxies, DNS, routing, and traffic filters in one local service.",
+    description: "Almagest is an open-source network toolkit. Connect VPNs, proxies, DNS resolvers, and traffic filters in a visual graph.",
   },
   demo: {
     path: "demo/",
@@ -253,6 +253,7 @@ await cp(new URL("panel/LUCIDE_LICENSE.txt", repository), new URL("LUCIDE_LICENS
 await cp(new URL("webdemo/main.css", repository), new URL("main.css", target));
 await cp(new URL("webdemo/main.js", repository), new URL("main.js", target));
 await cp(new URL("webdemo/images/", repository), new URL("images/", target), { recursive: true });
+await cp(new URL("webdemo/fonts/", repository), new URL("fonts/", target), { recursive: true });
 await cp(new URL("panel/style.css", repository), new URL("style.css", target));
 await copyEntryModules(["webdemo.js", "static_docs.js"], target);
 await cp(new URL("panel/vendor/", repository), new URL("vendor/", target), { recursive: true });

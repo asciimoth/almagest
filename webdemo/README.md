@@ -5,7 +5,7 @@ the admin panel and documentation sources from `panel/` and `locales/`.
 
 `index.html`, `main.css`, and `main.js` define the project main page. The page
 uses the panel's Catppuccin Mocha colors. The screenshot carousel supports
-touch, arrow buttons, and keyboard navigation. Installation tabs select platform
+touch, named views, and keyboard navigation. Installation tabs select platform
 instructions. Without JavaScript, screenshots remain scrollable and all
 installation instructions remain visible.
 
@@ -17,9 +17,11 @@ shows a language selector when more than one production locale is available.
 
 The generated `images/*.png` files are Chromium captures of the existing admin
 panel. They use example graphs and fixed mock API data. They do not show live
-network sessions. `images/orbit.svg` is the animated hero illustration. The
-build renders missing PNG files before it copies `images/` to the published
-tree. Existing PNG files are preserved.
+network sessions. The build renders missing PNG files before it copies `images/`
+to the published tree. Existing PNG files are preserved.
+
+The hero uses an inline SVG graph in `index.html`. CSS draws the final link once
+on page load. With reduced motion enabled, the graph starts fully connected.
 
 ## Render the interface images
 

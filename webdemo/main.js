@@ -1,8 +1,8 @@
 const track = document.querySelector(".carousel-track");
-const controls = document.querySelector(".carousel-controls");
 const slides = [...track.querySelectorAll(".screenshot")];
-const pickers = [...controls.querySelectorAll("[data-slide]")];
-const count = controls.querySelector(".slide-count");
+const picker = document.querySelector(".slide-picker");
+const pickers = [...picker.querySelectorAll("[data-slide]")];
+const slideStatus = document.getElementById("slide-status");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let currentSlide = 0;
 
@@ -12,7 +12,10 @@ function updateSlide(index) {
     if (position === index) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
   });
-  count.textContent = `${String(index + 1).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`;
+  slides.forEach((slide, position) => {
+    slide.querySelector("a").tabIndex = position === index ? 0 : -1;
+  });
+  if (!picker.hidden) slideStatus.textContent = slides[index].getAttribute("aria-label");
 }
 
 function showSlide(index) {
@@ -21,9 +24,6 @@ function showSlide(index) {
 }
 
 pickers.forEach((button, index) => button.addEventListener("click", () => showSlide(index)));
-controls.querySelectorAll("[data-direction]").forEach((button) => {
-  button.addEventListener("click", () => showSlide(currentSlide + Number(button.dataset.direction)));
-});
 track.addEventListener("scroll", () => {
   const next = Math.max(0, Math.min(slides.length - 1, Math.round(track.scrollLeft / track.clientWidth)));
   if (next !== currentSlide) updateSlide(next);
@@ -31,11 +31,13 @@ track.addEventListener("scroll", () => {
 track.addEventListener("keydown", (event) => {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
+  track.focus({ preventScroll: true });
   if (event.key === "Home") showSlide(0);
   else if (event.key === "End") showSlide(slides.length - 1);
   else showSlide(currentSlide + (event.key === "ArrowRight" ? 1 : -1));
 });
-controls.hidden = false;
+updateSlide(0);
+picker.hidden = false;
 
 const tablist = document.querySelector(".install-tabs");
 const tabs = [...tablist.querySelectorAll("[data-install]")];
@@ -79,15 +81,19 @@ document.querySelectorAll(".copy-button").forEach((button) => {
   const originalLabel = button.textContent;
   button.hidden = false;
   button.addEventListener("click", async () => {
-    const code = button.closest(".code-block").querySelector("code");
+    const block = button.closest(".code-block");
+    const code = block.querySelector("code");
     copyStatus.textContent = "";
+    block.append(copyStatus);
     try {
       await navigator.clipboard.writeText(code.textContent);
+      copyStatus.classList.add("sr-only");
       copyStatus.textContent = localized("landing.copy.copied", "Copied to clipboard.");
       button.textContent = localized("landing.copy.done", "Copied");
       window.setTimeout(() => { button.textContent = localized(button.dataset.i18n, originalLabel); }, 2000);
     } catch {
-      copyStatus.textContent = localized("landing.copy.unavailable", "Clipboard access is unavailable. Select and copy the text from the code block.");
+      copyStatus.classList.remove("sr-only");
+      copyStatus.textContent = localized("landing.copy.unavailable", "Could not copy. Select and copy the text in the code block.");
       code.parentElement.focus();
     }
   });
