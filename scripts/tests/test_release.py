@@ -121,6 +121,7 @@ sha256sum "almagest_${1}_windows_amd64.msi" > "almagest_${1}_windows_amd64.msi.s
         self.assertFalse((self.root / 'dist').exists())
         self.assertFalse(any(c[0] == 'just' for c in self.calls()))
         self.assertFalse(any(c[:2] == ['gh', 'release'] for c in self.calls()))
+        self.assertIn(['git', 'push', '--dry-run', '--quiet', 'origin', 'HEAD:refs/tags/v1.2.3'], self.calls())
         self.assertFalse(any(c[:2] == ['git', 'push'] and '--dry-run' not in c for c in self.calls()))
 
     def test_failed_preflight_never_builds(self):
@@ -243,9 +244,22 @@ sha256sum "almagest_${1}_windows_amd64.msi" > "almagest_${1}_windows_amd64.msi.s
         result = self.run_release('1.2.3', '--note-file', str(note))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'build/packaging/release-notes.md').read_text(), note.read_text())
+        self.assertIn(['ghrepo', 'check', '--dry-run'], self.calls())
         add = next(c for c in self.calls() if c[:2] == ['ghrepo', 'add'])
         self.assertEqual(add[2:], ['https://github.com/example/project/releases/download/v1.2.3/almagest_1.2.3.deb',
                                   'https://github.com/example/project/releases/download/v1.2.3/almagest_1.2.3.rpm'])
+
+    def test_failed_ghrepo_preflight_never_builds_or_pushes(self):
+        repo = self.root / 'package repo'
+        repo.mkdir()
+        (repo / 'ghrepo.yaml').touch()
+        self.env.update(GHREPO_REPO_DIR=str(repo), FAIL_TOOL='ghrepo', FAIL_ARGS='check')
+        result = self.run_release('1.2.3', '--note-auto')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f'Package repository preflight failed for {repo}', result.stderr)
+        self.assertIn(str(self.root / 'tools/ghrepo'), result.stderr)
+        self.assertFalse(any(c[0] == 'just' for c in self.calls()))
+        self.assertFalse(any(c[:2] == ['git', 'push'] and '--dry-run' not in c for c in self.calls()))
 
 
 if __name__ == '__main__':

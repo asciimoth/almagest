@@ -77,7 +77,8 @@ permissions=$(gh api "repos/$github_repo" --jq '.permissions.push')
 [[ $permissions == true ]] || fail 'GitHub credentials do not have repository write access.'
 releases=$(gh api --paginate "repos/$github_repo/releases" --jq '.[].tag_name')
 while IFS= read -r existing; do [[ $existing != "$tag" ]] || fail "Release $tag already exists."; done <<< "$releases"
-git push --dry-run origin "HEAD:refs/tags/$tag"
+# The normal dry-run output reports a new tag even though Git sends no update.
+git push --dry-run --quiet origin "HEAD:refs/tags/$tag"
 "$gpg_command" --list-secret-keys "$fingerprint" >/dev/null
 [[ -r packaging/keys/ascii-moth.asc ]] || fail 'Release public key is absent.'
 public_fingerprint=$("$gpg_command" --batch --with-colons --show-keys packaging/keys/ascii-moth.asc |
@@ -97,9 +98,9 @@ fi
 goreleaser check
 ./scripts/release-winvm-preflight.sh
 if [[ -n ${GHREPO_REPO_DIR:-} ]]; then
-    command -v ghrepo >/dev/null || fail 'ghrepo is required when GHREPO_REPO_DIR is set.'
+    ghrepo_command=$(command -v ghrepo) || fail 'ghrepo is required when GHREPO_REPO_DIR is set.'
     [[ -d $GHREPO_REPO_DIR && -w $GHREPO_REPO_DIR && -r $GHREPO_REPO_DIR/ghrepo.yaml ]] || fail 'GHREPO_REPO_DIR must be a writable, initialized ghrepo repository.'
-    ghrepo check --dry-run
+    "$ghrepo_command" check --dry-run || fail "Package repository preflight failed for $GHREPO_REPO_DIR (using $ghrepo_command)."
 fi
 printf 'Preflight passed for %s in %s.\n' "$tag" "$github_repo"
 if $dry_run; then
@@ -169,6 +170,6 @@ gh release create "$tag" "${assets[@]}" --repo "github.com/$github_repo" --verif
 release_state='GitHub Release published; local ghrepo update may be incomplete'
 if [[ -n ${GHREPO_REPO_DIR:-} ]]; then
     ((${#urls[@]} > 0)) || fail 'No DEB/RPM packages found.'
-    ghrepo add "${urls[@]}"
+    "$ghrepo_command" add "${urls[@]}"
 fi
 printf 'Published https://github.com/%s/releases/tag/%s\n' "$github_repo" "$tag"

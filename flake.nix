@@ -60,6 +60,10 @@
       pkgs = import nixpkgs {
         inherit system;
       };
+      ghrepoCLI = ghrepo.packages.${system}.ghrepo.overrideAttrs {
+        # The demo program also builds a binary named ghrepo.
+        subPackages = ["."];
+      };
       goToolchain = pkgs.go_1_27.overrideAttrs (_: rec {
         version = "1.27.5";
         src = pkgs.fetchurl {
@@ -593,7 +597,7 @@
 
           tor
           obfs4
-        ] ++ [ ghrepo.packages.${system}.ghrepo ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+        ] ++ [ ghrepoCLI ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
           docker
           glib-networking
           gtk3
