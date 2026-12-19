@@ -19,11 +19,26 @@ For example, you can:
 
 - Route traffic through different VPNs and proxies. Rules can match a
   destination, domain name, application, user, or group.
+- Use the built-in [Amnesia](@docs/node/almagest/Amnesia) client to import an
+  Amnezia VPN service key or self-hosted profile. To join a Tailscale or
+  Headscale network, connect the built-in
+  [TailscaleCtrl](@docs/node/almagest/TailscaleCtrl) client to a
+  [WireGuard](@docs/node/almagest/WireGuard) node.
 - Use [LocalProxy](@docs/node/almagest/LocalProxy) to provide a local proxy for
   a VPN, or use [Spoofer](@docs/node/almagest/Spoofer) to convert system TUN
   traffic to Network operations and send them through a proxy.
 - Put a VPN connection through a proxy, put a proxy through a VPN, or build a
   chain of multiple [proxy clients](@docs/node/almagest/SocksClient).
+- Give one application access to an anti-censorship proxy. Connect the **proxy**
+  port on LocalProxy to the **Network** port on
+  [ShadowsocksClient](@docs/node/almagest/ShadowsocksClient) or
+  [VlessClient](@docs/node/almagest/VlessClient). When you import a `vless://`
+  link, preview the settings to check whether the profile uses REALITY or the
+  Vision flow.
+- Join the [Yggdrasil](@docs/node/almagest/Yggdrasil) IPv6 mesh or send TCP
+  traffic through [Tor](@docs/node/almagest/TorDriver). To reach Yggdrasil peers
+  with `.onion` addresses, add `onion=*.onion` under **Upstreams** and connect
+  the new **onion** port to **Network default** on TorDriver.
 - Combine DNS sources, fallbacks, scoped caches, and rules that send different
   questions to different networks.
 - Use [Sniffer](@docs/node/almagest/Sniffer) to inspect and filter traffic by
@@ -32,6 +47,10 @@ For example, you can:
 - Combine values, variables, gates, and loops as general-purpose logic, then use
   [Select](@docs/node/pasta/Select) nodes to change a traffic path while the
   graph runs.
+
+Support for more peer-to-peer, mesh, and overlay networks is planned. The goal
+is to make Almagest a Swiss Army knife for working with these networks in one
+graph.
 
 Read [Network, TUN, DNS, and Object](@docs/almagest/types) for the main traffic
 types. [DNS](@docs/almagest/dns), [TLS](@docs/almagest/tls), and

@@ -21,6 +21,10 @@ Connect nodes to define where traffic goes and how each step processes it.
 Build a local proxy for one application, route host traffic through several
 networks, or combine tunnels and proxies in one path.
 
+Almagest already supports Yggdrasil and Tor. We plan to add support for more
+peer-to-peer, mesh, and overlay networks to make Almagest a Swiss Army knife for
+connecting them.
+
 > [!CAUTION]
 > Almagest is pre-alpha software. Features and configuration can change. Do not
 > use it in production.
@@ -34,6 +38,13 @@ networks, or combine tunnels and proxies in one path.
   use SOCKS4, SOCKS4a, and SOCKS5 clients and servers. Give local applications a
   proxy into any connected network. Client transports include TLS and WebSocket;
   SOCKS5 supports TCP and UDP.
+- Anti-censorship tools include
+  [Shadowsocks](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FShadowsocksClient)
+  and
+  [VLESS](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FVlessClient)
+  clients and servers. Shadowsocks supports classic AEAD ciphers over TCP and
+  UDP. VLESS supports REALITY, the `xtls-rprx-vision` flow, and transports
+  including WebSocket, gRPC, and XHTTP.
 - [Routing and filtering](https://asciimoth.github.io/almagest/docs/?page=almagest%2Fprocess-filtering):
   split traffic by address, domain, port, or protocol. Match applications,
   processes, users, and groups where the platform supports them. Apply firewalls
@@ -57,15 +68,19 @@ networks, or combine tunnels and proxies in one path.
   combine values, variables, conditions, loops, and timed triggers. Switch
   traffic paths while the service runs. Use virtual networks and built-in HTTP
   clients and servers to test a graph. Graph logic is still work in progress.
+- [Yggdrasil](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FYggdrasil)
+  connects a TUN to the IPv6 mesh. Select upstream networks by peer hostname to
+  reach `.onion` peers through Tor and other peers directly.
 - [Tor](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FTorDriver):
   send TCP traffic through Tor, use separate circuit isolation identities, and
   publish onion services. Tor runs as a separate program under
   administrator-defined policy.
-- Service clients: import Amnezia VPN service keys and self-hosted profiles with
-  [Amnesia](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FAmnesia).
-  Connect to Tailscale or Headscale with
-  [TailscaleCtrl](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FTailscaleCtrl),
-  including MagicDNS and firewall policy outputs.
+- The built-in
+  [Amnesia](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FAmnesia)
+  client imports Amnezia VPN service keys and self-hosted profiles. The built-in
+  [TailscaleCtrl](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FTailscaleCtrl)
+  client connects a WireGuard node to Tailscale or Headscale and provides
+  MagicDNS and firewall policy outputs.
 
 ## How it works
 
