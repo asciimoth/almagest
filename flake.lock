@@ -48,11 +48,11 @@
         "zpg": "zpg"
       },
       "locked": {
-        "lastModified": 1794424933,
-        "narHash": "sha256-a0Ak91rby7oRioK66ZZH8V8YsW9fPVu+r/n+iAHbP3c=",
+        "lastModified": 1797703254,
+        "narHash": "sha256-xaQnpvl50BKmNLBX3GmYyKwEUnbuL5oj8LjSepHtIuE=",
         "owner": "asciimoth",
         "repo": "ghrepo",
-        "rev": "cd3d6072833e0d88e0200ba7e906ebc75444bb75",
+        "rev": "53420a4f70b25ab81c93281e2a14deef246e807f",
         "type": "github"
       },
       "original": {
