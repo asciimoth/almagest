@@ -19,7 +19,7 @@ For example, you can:
 
 - Route traffic through different VPNs and proxies. Rules can match a
   destination, domain name, application, user, or group.
-- Use the built-in [Amnesia](@docs/node/almagest/Amnesia) client to import an
+- Use the built-in [Amnezia](@docs/node/almagest/Amnezia) client to import an
   Amnezia VPN service key or self-hosted profile. To join a Tailscale or
   Headscale network, connect the built-in
   [TailscaleCtrl](@docs/node/almagest/TailscaleCtrl) client to a

@@ -34,7 +34,7 @@ func TestDecodeFormularDialogResponseMessage(t *testing.T) {
 		"type": "dialog.response",
 		"menuId": "node:7",
 		"menuGeneration": 1,
-		"dialogId": "amnesia-captcha-3-1",
+		"dialogId": "amnezia-captcha-3-1",
 		"value": "1234"
 	}`))
 	if err != nil {
@@ -45,7 +45,7 @@ func TestDecodeFormularDialogResponseMessage(t *testing.T) {
 	if !ok {
 		t.Fatalf("message type = %T, want formular.DialogResponseMessage", msg)
 	}
-	if response.MenuID != "node:7" || response.DialogID != "amnesia-captcha-3-1" || response.Value != "1234" {
+	if response.MenuID != "node:7" || response.DialogID != "amnezia-captcha-3-1" || response.Value != "1234" {
 		t.Fatalf("unexpected dialog response: %#v", response)
 	}
 }

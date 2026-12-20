@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # This script runs inside the main test container. The case runner has already
-# started the origin, Amnesia, and Headscale containers and has connected this
+# started the origin, Amnezia, and Headscale containers and has connected this
 # container to the control and simulated Internet bridges. All route, mount,
 # host-name, and file changes below are private to the temporary containers.
 
 # Dynamic Docker addresses are different in each run. The case runner obtains
 # them from Docker and passes them to this container instead of assigning fixed
 # subnets that can conflict with other E2E cases.
-: "${E2E_AMNESIA_IP:?}"
+: "${E2E_AMNEZIA_IP:?}"
 : "${E2E_HEADSCALE_IP:?}"
 : "${E2E_PUBLIC_IP:?}"
 : "${E2E_EXAMPLE_IP:?}"
@@ -57,9 +57,9 @@ ip route add default via "$E2E_INTERNET_GATEWAY_IP" dev "$internet_if"
 # readiness checks. Requiring nonempty files also prevents a partial service
 # startup from producing an invalid daemon configuration.
 for path in \
-	/stack-shared/amnesia-activation.vpn \
-	/stack-shared/amnesia-gateway-public.pem \
-	/stack-shared/amnesia-root.pem \
+	/stack-shared/amnezia-activation.vpn \
+	/stack-shared/amnezia-gateway-public.pem \
+	/stack-shared/amnezia-root.pem \
 	/stack-shared/headscale-auth-key \
 	/stack-shared/headscale-root.pem; do
 	test -s "$path"
@@ -67,12 +67,12 @@ done
 
 # Use one name from /etc/hosts and one name from the private DNS daemon. This
 # distinction lets the traffic matrix test both local resolution and DNS-cache
-# reverse lookup. The Amnesia API name must resolve before the VPN is active.
+# reverse lookup. The Amnezia API name must resolve before the VPN is active.
 if ! grep -qE '(^|[[:space:]])intercept-hosts\.stack\.test([[:space:]]|$)' /etc/hosts; then
 	printf '%s intercept-hosts.stack.test\n' "$E2E_EXAMPLE_IP" >>/etc/hosts
 fi
-if ! grep -qE '(^|[[:space:]])amnesia\.stack\.test([[:space:]]|$)' /etc/hosts; then
-	printf '%s amnesia.stack.test\n' "$E2E_AMNESIA_IP" >>/etc/hosts
+if ! grep -qE '(^|[[:space:]])amnezia\.stack\.test([[:space:]]|$)' /etc/hosts; then
+	printf '%s amnezia.stack.test\n' "$E2E_AMNEZIA_IP" >>/etc/hosts
 fi
 
 # Give the test clients stable process names. `direct-fetch` waits until p-mark
@@ -91,7 +91,7 @@ chmod 0755 \
 # Replace address tokens only in the temporary case copy. The checked-in graph
 # remains portable and concurrent runs can use different Docker subnets.
 sed -i \
-	-e "s/%AMNESIA_IP%/$E2E_AMNESIA_IP/g" \
+	-e "s/%AMNEZIA_IP%/$E2E_AMNEZIA_IP/g" \
 	-e "s/%HEADSCALE_IP%/$E2E_HEADSCALE_IP/g" \
 	-e "s/%PUBLIC_IP%/$E2E_PUBLIC_IP/g" \
 	-e "s/%EXAMPLE_IP%/$E2E_EXAMPLE_IP/g" \
@@ -114,12 +114,12 @@ sed -i \
 	"$manual_config"
 
 # Move ephemeral service credentials into environment-backed daemon secrets.
-# The Amnesia and Headscale containers create their values for this run. The
+# The Amnezia and Headscale containers create their values for this run. The
 # main Tailscale WireGuard key is also generated here. No private key from a
 # real system, or reusable test private key, is stored in the repository.
 {
-	printf 'export E2E_AMNESIA_ACTIVATION=%q\n' "$(cat /stack-shared/amnesia-activation.vpn)"
-	printf 'export E2E_AMNESIA_GATEWAY_PUBLIC=%q\n' "$(cat /stack-shared/amnesia-gateway-public.pem)"
+	printf 'export E2E_AMNEZIA_ACTIVATION=%q\n' "$(cat /stack-shared/amnezia-activation.vpn)"
+	printf 'export E2E_AMNEZIA_GATEWAY_PUBLIC=%q\n' "$(cat /stack-shared/amnezia-gateway-public.pem)"
 	printf 'export E2E_HEADSCALE_AUTH_KEY=%q\n' "$(cat /stack-shared/headscale-auth-key)"
 	printf 'export E2E_WIREGUARD_TAILSCALE_PRIVATE=%q\n' "$(wg genkey)"
 } >"$E2E_CONFIG_DIR/service-secrets.env"

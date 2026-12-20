@@ -1,6 +1,6 @@
 {
-  "almagest/Amnesia": "Amnesia VPN",
-  "almagest/AmnesiaCtrl": "AmnesiaCtrl VPN controller",
+  "almagest/Amnezia": "Amnezia VPN",
+  "almagest/AmneziaCtrl": "AmneziaCtrl VPN controller",
   "almagest/AutoTunSplitter": "Automatic TUN splitter",
   "almagest/Command": "Protected command",
   "almagest/DefaultTun": "System default TUN",

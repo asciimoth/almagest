@@ -19,7 +19,7 @@ resource_label="io.almagest.e2e.run=${E2E_RUN_ID:-$run_id}"
 network_name="almagest-$run_id"
 internet_network_name="almagest-internet-$run_id"
 volume_name="almagest-$run_id"
-amnesia_name="almagest-amnesia-$run_id"
+amnezia_name="almagest-amnezia-$run_id"
 headscale_name="almagest-headscale-$run_id"
 public_name="almagest-public-$run_id"
 example_name="almagest-example-$run_id"
@@ -28,7 +28,7 @@ main_name="almagest-main-$run_id"
 # shellcheck disable=SC2329 # Invoked through cleanup, which is an EXIT trap.
 service_logs() {
 	local name
-	for name in "$public_name" "$example_name" "$amnesia_name" "$headscale_name"; do
+	for name in "$public_name" "$example_name" "$amnezia_name" "$headscale_name"; do
 		if docker container inspect "$name" >/dev/null 2>&1; then
 			echo "==> e2e: $name logs" >&2
 			docker logs --tail 300 "$name" >&2 || true
@@ -53,13 +53,13 @@ service_diagnostics() {
 		docker exec "$headscale_name" tail -120 \
 			/tmp/almagest-headscale-service/tailscale-packets.log >&2 || true
 	fi
-	if docker container inspect "$amnesia_name" >/dev/null 2>&1; then
-		echo "==> e2e: Amnesia service tunnel log" >&2
-		docker exec "$amnesia_name" nft list table inet stack_forward >&2 || true
-		docker exec "$amnesia_name" sh -c \
-			'grep -E "disallowed source|invalid initiation|Received handshake" /tmp/almagest-amnesia-service/amneziawg-go.log | tail -40' >&2 || true
-		docker exec "$amnesia_name" sh -c \
-			'tail -n 120 -- /tmp/almagest-amnesia-service/tailscale-*-packets.log' >&2 || true
+	if docker container inspect "$amnezia_name" >/dev/null 2>&1; then
+		echo "==> e2e: Amnezia service tunnel log" >&2
+		docker exec "$amnezia_name" nft list table inet stack_forward >&2 || true
+		docker exec "$amnezia_name" sh -c \
+			'grep -E "disallowed source|invalid initiation|Received handshake" /tmp/almagest-amnezia-service/amneziawg-go.log | tail -40' >&2 || true
+		docker exec "$amnezia_name" sh -c \
+			'tail -n 120 -- /tmp/almagest-amnezia-service/tailscale-*-packets.log' >&2 || true
 	fi
 	if docker container inspect "$main_name" >/dev/null 2>&1; then
 		echo "==> e2e: main nested Tailscale packets" >&2
@@ -76,7 +76,7 @@ cleanup() {
 		service_diagnostics
 		service_logs
 	fi
-	docker rm --force "$main_name" "$headscale_name" "$amnesia_name" \
+	docker rm --force "$main_name" "$headscale_name" "$amnezia_name" \
 		"$example_name" "$public_name" >/dev/null 2>&1 || true
 	docker network rm "$internet_network_name" "$network_name" >/dev/null 2>&1 || true
 	docker volume rm "$volume_name" >/dev/null 2>&1 || true
@@ -158,34 +158,34 @@ example_ip="$(container_ip "$example_name" "$internet_network_name")"
 internet_gateway_ip="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$internet_network_name")"
 [[ -n "$internet_gateway_ip" ]] || { echo "internet network has no gateway address" >&2; exit 1; }
 
-docker create "${tmpfs_args[@]}" --label "$resource_label" --name "$amnesia_name" \
+docker create "${tmpfs_args[@]}" --label "$resource_label" --name "$amnezia_name" \
 	--network "$network_name" \
 	--privileged --device /dev/net/tun \
 	-e "E2E_PUBLIC_IP=$public_ip" \
 	-e "E2E_EXAMPLE_IP=$example_ip" \
 	-v "$volume_name:/stack-shared" \
-	--entrypoint "/e2e/cases/$case_name/services/amnesia.sh" \
+	--entrypoint "/e2e/cases/$case_name/services/amnezia.sh" \
 	"$E2E_CASE_IMAGE" >/dev/null
-docker network connect "$internet_network_name" "$amnesia_name"
-docker start "$amnesia_name" >/dev/null
-wait_container_file "$amnesia_name" /stack-shared/amnesia-ready "Amnesia service"
-amnesia_ip="$(container_ip "$amnesia_name")"
-amnesia_internet_ip="$(container_ip "$amnesia_name" "$internet_network_name")"
-[[ -n "$amnesia_ip" && -n "$amnesia_internet_ip" ]] \
-	|| { echo "Amnesia service has incomplete Docker addresses" >&2; exit 1; }
+docker network connect "$internet_network_name" "$amnezia_name"
+docker start "$amnezia_name" >/dev/null
+wait_container_file "$amnezia_name" /stack-shared/amnezia-ready "Amnezia service"
+amnezia_ip="$(container_ip "$amnezia_name")"
+amnezia_internet_ip="$(container_ip "$amnezia_name" "$internet_network_name")"
+[[ -n "$amnezia_ip" && -n "$amnezia_internet_ip" ]] \
+	|| { echo "Amnezia service has incomplete Docker addresses" >&2; exit 1; }
 
 docker run "${tmpfs_args[@]}" --label "$resource_label" --detach --name "$headscale_name" \
-	--network "container:$amnesia_name" \
+	--network "container:$amnezia_name" \
 	--cap-add NET_ADMIN \
-	-e "E2E_AMNESIA_IP=$amnesia_ip" \
+	-e "E2E_AMNEZIA_IP=$amnezia_ip" \
 	-v "$volume_name:/stack-shared" \
 	"${coverage_args[@]}" \
 	--entrypoint "/e2e/cases/$case_name/services/headscale.sh" \
 	"$E2E_CASE_IMAGE" >/dev/null
 wait_container_file "$headscale_name" /stack-shared/headscale-ready "Headscale service"
-# Headscale is a separate container, but it is placed behind the Amnesia
+# Headscale is a separate container, but it is placed behind the Amnezia
 # gateway by sharing that container's Docker network namespace.
-headscale_ip="$amnesia_ip"
+headscale_ip="$amnezia_ip"
 
 # The main case is privileged because DefaultTun changes only this container's
 # network namespace. No host network namespace is shared by any container. A
@@ -195,8 +195,8 @@ docker create "${tmpfs_args[@]}" --label "$resource_label" --name "$main_name" \
 	--cidfile "$E2E_CASE_CIDFILE" \
 	--network "$network_name" \
 	--privileged --device /dev/net/tun \
-	-e "E2E_AMNESIA_IP=$amnesia_ip" \
-	-e "E2E_AMNESIA_INTERNET_IP=$amnesia_internet_ip" \
+	-e "E2E_AMNEZIA_IP=$amnezia_ip" \
+	-e "E2E_AMNEZIA_INTERNET_IP=$amnezia_internet_ip" \
 	-e "E2E_INTERNET_GATEWAY_IP=$internet_gateway_ip" \
 	-e "E2E_HEADSCALE_IP=$headscale_ip" \
 	-e "E2E_PUBLIC_IP=$public_ip" \

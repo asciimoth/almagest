@@ -76,7 +76,7 @@ connecting them.
   publish onion services. Tor runs as a separate program under
   administrator-defined policy.
 - The built-in
-  [Amnesia](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FAmnesia)
+  [Amnezia](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FAmnezia)
   client imports Amnezia VPN service keys and self-hosted profiles. The built-in
   [TailscaleCtrl](https://asciimoth.github.io/almagest/docs/?page=node%2Falmagest%2FTailscaleCtrl)
   client connects a WireGuard node to Tailscale or Headscale and provides

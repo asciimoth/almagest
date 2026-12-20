@@ -1,0 +1,59 @@
+{
+	"Logs": {
+		"Cache": {"Debug": 2048, "Info": 512, "Warn": 512, "Error": 512, "Fatal": 64},
+	},
+	"nodes": {
+		"Amnezia Service": {
+			"Class": "almagest/Amnezia",
+			"Pos": "{\"x\":500,\"y\":180}",
+			"Links": [
+				"Network -> [OutNetwork Amnezia] Network",
+			],
+			"On": true,
+			"connectionSecret": "amnezia-activation",
+			"serverCountryCode": "de",
+			"tlsConfig": "amnezia-tls",
+			"gatewayURL": "https://gateway.amnezia.test:18490/",
+			"gatewayPublicKeySecret": "amnezia-gateway-public",
+		},
+		"VTun Amnezia": {
+			"Class": "almagest/VTun",
+			"Pos": "{\"x\":260,\"y\":180}",
+			"Links": ["Tun -> [Amnezia Service] Tun"],
+			"name": "amnezia-managed-e2e",
+			"localAddrs": "",
+			"dnsServers": "",
+			"mtu": 1420,
+			"endpointCh": 1024,
+			"eventCh": 10,
+			"noLoopbackAddr": false,
+			"disableSACK": false,
+		},
+		"HTTP Client Amnezia": {
+			"Class": "almagest/HttpClient",
+			"Pos": "{\"x\":20,\"y\":180}",
+			"Links": ["Network -> [VTun Amnezia] Network"],
+			"url": "http://10.205.20.1:18085/",
+			"method": "GET",
+			"body": "",
+		},
+		"DNS Query Amnezia": {
+			"Class": "almagest/DnsQuery",
+			"Pos": "{\"x\":500,\"y\":420}",
+			"Links": ["DNS -> [Amnezia Service] DNS"],
+			"name": "managed.amnezia.e2e.",
+			"type": "A",
+		},
+		"DNS Query VLESS": {
+			"Class": "almagest/DnsQuery",
+			"Pos": "{\"x\":500,\"y\":540}",
+			"Links": ["DNS -> [Amnezia Service] DNS"],
+			"name": "vless.amnezia.e2e.",
+			"type": "A",
+		},
+		"OutNetwork Amnezia": {
+			"Class": "almagest/OutNetwork",
+			"Pos": "{\"x\":760,\"y\":180}",
+		},
+	},
+}

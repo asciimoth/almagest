@@ -48,8 +48,8 @@
     "almagest/TunSplitter",
     "almagest/VTun",
     "almagest/Yggdrasil",
-    "almagest/Amnesia",
-    "almagest/AmnesiaCtrl",
+    "almagest/Amnezia",
+    "almagest/AmneziaCtrl",
     "almagest/TailscaleCtrl",
     "almagest/WGConfig",
     "almagest/WireGuard",
@@ -151,7 +151,7 @@
     }
   },
   "classes": {
-    "almagest/Amnesia": {
+    "almagest/Amnezia": {
       "primary_type": "almagest/wgctrl",
       "initial_ports": [
         {
@@ -177,7 +177,7 @@
         }
       ]
     },
-    "almagest/AmnesiaCtrl": {
+    "almagest/AmneziaCtrl": {
       "primary_type": "almagest/wgctrl",
       "initial_ports": [
         {

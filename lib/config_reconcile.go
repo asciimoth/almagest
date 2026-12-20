@@ -327,6 +327,7 @@ func parseConfigReconcileNodes(cfg configer.Config) (map[string]*configReconcile
 		if !ok || class == "" {
 			return nil, nil, fmt.Errorf("node %q Class must be a non-empty string", name)
 		}
+		class = canonicalNodeClass(class)
 		if err := pasta.ValidateClassName(class); err != nil {
 			return nil, nil, fmt.Errorf("node %q Class: %w", name, err)
 		}

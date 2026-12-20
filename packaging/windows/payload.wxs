@@ -65,13 +65,13 @@
                Guid="663D17D0-F0F8-5559-8DC6-7572362A88C9" Subdirectory="en\docs\pages\almagest">
       <File Id="File_383961220ff3debc26c8380b" Source="$(var.SourceDir)\locales\en\docs\pages\almagest\types.md" KeyPath="yes" />
     </Component>
-    <Component Id="Locales_5ebe269d33e0f3bf0c99f621" Directory="LOCALESFOLDER"
-               Guid="9E9198A6-9C34-51D6-B35A-F5FFD27C88F9" Subdirectory="en\docs\pages\nodes\almagest">
-      <File Id="File_5ebe269d33e0f3bf0c99f621" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\Amnesia.md" KeyPath="yes" />
+    <Component Id="Locales_ba35b734f3c6e99ce011031b" Directory="LOCALESFOLDER"
+               Guid="20E6BC31-4CFD-5B1E-BF73-31705001E4A3" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_ba35b734f3c6e99ce011031b" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\Amnezia.md" KeyPath="yes" />
     </Component>
-    <Component Id="Locales_cce065804b9ec04264da6135" Directory="LOCALESFOLDER"
-               Guid="7A254D5B-92C0-550F-8C57-AC3E3506A59D" Subdirectory="en\docs\pages\nodes\almagest">
-      <File Id="File_cce065804b9ec04264da6135" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\AmnesiaCtrl.md" KeyPath="yes" />
+    <Component Id="Locales_a02d42ac0630a1ffd5e3ce28" Directory="LOCALESFOLDER"
+               Guid="491B7360-7F6A-51BC-938A-17CCD90EA905" Subdirectory="en\docs\pages\nodes\almagest">
+      <File Id="File_a02d42ac0630a1ffd5e3ce28" Source="$(var.SourceDir)\locales\en\docs\pages\nodes\almagest\AmneziaCtrl.md" KeyPath="yes" />
     </Component>
     <Component Id="Locales_c162813aa6e2d20f93e8674b" Directory="LOCALESFOLDER"
                Guid="5CD5C79E-9F54-5B49-8C8D-1B8568BDA37B" Subdirectory="en\docs\pages\nodes\almagest">
@@ -945,8 +945,8 @@
       <ComponentRef Id="Locales_8b3ae402c3ac662961d7f10b" />
       <ComponentRef Id="Locales_45216ef2f0f8688bbc0a0e66" />
       <ComponentRef Id="Locales_383961220ff3debc26c8380b" />
-      <ComponentRef Id="Locales_5ebe269d33e0f3bf0c99f621" />
-      <ComponentRef Id="Locales_cce065804b9ec04264da6135" />
+      <ComponentRef Id="Locales_ba35b734f3c6e99ce011031b" />
+      <ComponentRef Id="Locales_a02d42ac0630a1ffd5e3ce28" />
       <ComponentRef Id="Locales_c162813aa6e2d20f93e8674b" />
       <ComponentRef Id="Locales_d7b6813e040be9761491a156" />
       <ComponentRef Id="Locales_8c592a650941f49de3f4a01f" />

@@ -9,7 +9,7 @@ fi
 "$repo_root/e2e/lib/case_scheduler_test.sh"
 "$repo_root/e2e/run_test.sh"
 "$repo_root/e2e/lib/common_test.sh"
-"$repo_root/e2e/lib/amnesia_peer_handoff_test.sh"
+"$repo_root/e2e/lib/amnezia_peer_handoff_test.sh"
 "$repo_root/scripts/test-e2e-fail-fast_test.sh"
 python3 "$repo_root/e2e/lib/udp_echo_client_test.py"
 python3 "$repo_root/e2e/lib/configure_sandbox_mode_test.py"

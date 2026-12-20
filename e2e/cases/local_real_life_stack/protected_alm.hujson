@@ -9,13 +9,13 @@
 	},
 	"TLS": {
 		"Certificates": {
-			"amnesia-root": {"File": "/stack-shared/amnesia-root.pem"},
+			"amnezia-root": {"File": "/stack-shared/amnezia-root.pem"},
 			"headscale-root": {"File": "/stack-shared/headscale-root.pem"},
 		},
 		"Policies": {
-			"amnesia-tls": {
+			"amnezia-tls": {
 				"trust_anchors": [
-					{"cert": "amnesia-root", "scope": {"any": true}},
+					{"cert": "amnezia-root", "scope": {"any": true}},
 				],
 			},
 			"headscale-tls": {
@@ -26,13 +26,13 @@
 		},
 	},
 	"Secrets": {
-		"amnesia-activation": {
-			"Env": "E2E_AMNESIA_ACTIVATION",
-			"Nodes": ["Amnesia VPN"],
+		"amnezia-activation": {
+			"Env": "E2E_AMNEZIA_ACTIVATION",
+			"Nodes": ["Amnezia VPN"],
 		},
-		"amnesia-gateway-public": {
-			"Env": "E2E_AMNESIA_GATEWAY_PUBLIC",
-			"Nodes": ["Amnesia VPN"],
+		"amnezia-gateway-public": {
+			"Env": "E2E_AMNEZIA_GATEWAY_PUBLIC",
+			"Nodes": ["Amnezia VPN"],
 		},
 		"headscale-auth-key": {
 			"Env": "E2E_HEADSCALE_AUTH_KEY",

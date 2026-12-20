@@ -1,5 +1,5 @@
 {
-  "almagest/Amnesia": {
+  "almagest/Amnezia": {
     "blocks": {
       "status": {
         "items": {
@@ -76,7 +76,7 @@
       }
     }
   },
-  "almagest/AmnesiaCtrl": {
+  "almagest/AmneziaCtrl": {
     "blocks": {
       "status": {
         "items": {

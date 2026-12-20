@@ -10,6 +10,14 @@ const clipboardTorDriverClass = "almagest/TorDriver"
 // sanitizeNodeSecretClipboard removes node-scoped secret selectors and the
 // VLESS client device ID from copied nodes.
 func sanitizeNodeSecretClipboard(data string) string {
+	return rewriteNodeClipboard(data, true)
+}
+
+func normalizeAmneziaClipboard(data string) string {
+	return rewriteNodeClipboard(data, false)
+}
+
+func rewriteNodeClipboard(data string, sanitizeSecrets bool) string {
 	if data == "" {
 		return data
 	}
@@ -27,6 +35,15 @@ func sanitizeNodeSecretClipboard(data string) string {
 	for _, rawNode := range nodes {
 		node, ok := rawNode.(map[string]any)
 		if !ok {
+			continue
+		}
+		if !sanitizeSecrets {
+			if class, ok := node["class"].(string); ok {
+				if canonical := canonicalNodeClass(class); canonical != class {
+					node["class"] = canonical
+					changed = true
+				}
+			}
 			continue
 		}
 		config, ok := node["config"].(map[string]any)

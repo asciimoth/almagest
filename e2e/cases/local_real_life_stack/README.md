@@ -5,7 +5,7 @@
 This case is a Docker-only version of the workstation graph in
 `local/alm.hujson`. It tests the complete graph as one system. It does not use
 the host Tailscale service, the public Tailscale control plane, an external
-Amnesia service, public DNS, or a public HTTP server.
+Amnezia service, public DNS, or a public HTTP server.
 
 The `local/alm.hujson` path is a design reference only. The case contains its
 own graph and protected configuration. It does not read or copy any file from
@@ -35,7 +35,7 @@ temporary volume.
    - Connects only to the simulated Internet bridge.
    - Runs an HTTP server on port 80.
    - Returns its destination identity, remote source address, method, and path.
-     These values prove whether traffic used direct or Amnesia egress.
+     These values prove whether traffic used direct or Amnezia egress.
 
 1. **Example origin**
 
@@ -44,18 +44,18 @@ temporary volume.
    - Supplies the real destination for both the `/etc/hosts` and DNS domain
      variants.
 
-1. **Amnesia self-host service**
+1. **Amnezia self-host service**
 
    - Connects to the control bridge and the simulated Internet bridge.
    - Runs a real `amneziawg-go` server on UDP port 51861.
    - Starts Xray on TCP port 18491 with the UUID from the VLESS service request.
-   - Runs a local HTTPS Amnesia API-v2 gateway on port 18490. Its private HTTP
+   - Runs a local HTTPS Amnezia API-v2 gateway on port 18490. Its private HTTP
      backend listens only on loopback port 18091.
    - Runs dnsmasq on port 53. It serves `public.stack.test`,
      `intercept-dns.stack.test`, and the Headscale control name.
-   - Routes `10.205.10.1`, the managed client address, through the Amnesia TUN.
+   - Routes `10.205.10.1`, the managed client address, through the Amnezia TUN.
    - Masquerades only traffic that exits to the simulated Internet bridge.
-     Traffic between the Amnesia client and colocated control services keeps its
+     Traffic between the Amnezia client and colocated control services keeps its
      inner VPN address.
    - Publishes the activation key, gateway public key, and local CA through the
      temporary volume. It installs the managed client public key after the main
@@ -63,7 +63,7 @@ temporary volume.
 
 1. **Headscale service and tailnet peer**
 
-   - Is a separate container and process, but shares the Amnesia container's
+   - Is a separate container and process, but shares the Amnezia container's
      Docker network namespace. This places the self-hosted control service and
      tailnet peer behind the VPN gateway without host routes.
    - Runs a TLS Headscale server with a new SQLite database, an embedded local
@@ -83,9 +83,9 @@ temporary volume.
 1. **Main Almagest container**
 
    - Connects to both Docker bridges and runs the graph under test.
-   - Runs the managed `Amnesia` node against the local service.
+   - Runs the managed `Amnezia` node against the local service.
    - Runs Tailscale control and direct WireGuard peer traffic through the
-     Amnesia VTun.
+     Amnezia VTun.
    - Runs `DefaultTun`, UDP DNS interception, process and destination filters,
      two SOCKS proxies, HTTP and TLS interception, three DNS query nodes, and
      three HTTP clients.
@@ -93,7 +93,7 @@ temporary volume.
      DNS cache keys through the daemon storage API.
    - Generates a new main Tailscale WireGuard private key during setup.
 
-All TLS private keys, Amnesia keys, WireGuard keys, Headscale keys, activation
+All TLS private keys, Amnezia keys, WireGuard keys, Headscale keys, activation
 data, and authentication keys are generated inside the temporary containers. The
 checked-in case contains no private key. The runner deletes the containers and
 their shared volume on exit.
@@ -115,7 +115,7 @@ Before daemon startup, the test requires these results:
 
 - The public origin is reachable directly.
 - Headscale HTTPS is not reachable directly.
-- The Amnesia gateway TUN address `10.205.20.1` is not reachable.
+- The Amnezia gateway TUN address `10.205.20.1` is not reachable.
 - `HttpServer SO` at `100.64.0.1:18080` is not reachable.
 
 After startup, the principal graph paths are:
@@ -124,10 +124,10 @@ After startup, the principal graph paths are:
 OutNetwork direct
   +-- HttpClient A
   +-- Proxy direct -> NetworkRouter direct
-  `-- Amnesia VPN -> VTun Amnesia
+  `-- Amnezia VPN -> VTun Amnezia
        +-- DnsClient VPN -> DnsCache vt
        +-- HttpClient B
-       +-- Proxy Amnesia only -> NetworkRouter Amnesia only
+       +-- Proxy Amnezia only -> NetworkRouter Amnezia only
        +-- Tailscale control traffic
        `-- WireGuard Tailscale direct UDP traffic
 
@@ -136,7 +136,7 @@ DefaultTun
        +-- UDP port 53 -> Tun2Dns default -> DnsCache vt
        +-- selected destination or application -> DROP
        `-- application VTun -> outer splitter
-            +-- normal destination -> Amnesia VPN
+            +-- normal destination -> Amnezia VPN
             `-- 100.64.0.0/10 -> WireGuard Tailscale -> HttpServer SO
 ```
 
@@ -146,7 +146,7 @@ the original `TunSplitter VPN` and its manual subnet rules. A focused
 compatibility pass checks the normal and tailnet slots again.
 
 The origin reports the main Internet-bridge address for direct traffic. It
-reports the Amnesia service's Internet-bridge address for VPN traffic because
+reports the Amnezia service's Internet-bridge address for VPN traffic because
 the gateway applies source NAT at that boundary.
 
 ## Domain and application variants
@@ -154,7 +154,7 @@ the gateway applies source NAT at that boundary.
 The case uses two names for the example origin:
 
 - `intercept-hosts.stack.test` exists only in the main container's `/etc/hosts`.
-- `intercept-dns.stack.test` is served by dnsmasq through Amnesia and is stored
+- `intercept-dns.stack.test` is served by dnsmasq through Amnezia and is stored
   in `DnsCache vt`.
 
 Remote SOCKS name resolution does not read the main container's `/etc/hosts`.
@@ -174,7 +174,7 @@ opens the checked socket to model a long-lived browser process.
 
 Each service publishes a readiness file only after its own active checks pass.
 
-The Amnesia container checks:
+The Amnezia container checks:
 
 - the `amneziawg-go` UAPI socket and TUN interface;
 - the private API backend and public TLS health endpoint;
@@ -191,14 +191,14 @@ The Headscale container checks:
 
 The main test then:
 
-1. Waits for the managed Amnesia node to become `up`.
-1. Gives its generated public key to the local Amnesia service and waits for
+1. Waits for the managed Amnezia node to become `up`.
+1. Gives its generated public key to the local Amnezia service and waits for
    peer installation.
 1. Checks the operational label of every graph node.
 1. Checks both SOCKS listeners in the daemon log.
 1. Requires the full graph state to stay stable for five seconds.
 1. Requires a Tailscale `direct-udp` path whose local endpoint is inside the
-   outer Amnesia tunnel.
+   outer Amnezia tunnel.
 1. Sends a real `HttpClient Tailnet` request before it starts the test matrix.
 
 The final graph-state check repeats after all live configuration changes.
@@ -222,19 +222,19 @@ The final graph-state check repeats after all live configuration changes.
 ### HTTP clients and nested VPNs
 
 - `HttpClient A` reaches the public origin directly.
-- `HttpClient B` reaches it through Amnesia without extra destination or
+- `HttpClient B` reaches it through Amnezia without extra destination or
   application limits.
 - `HttpClient Tailnet` reaches `HttpServer SO` through Tailscale while both
-  Headscale control traffic and direct peer UDP use the outer Amnesia tunnel.
+  Headscale control traffic and direct peer UDP use the outer Amnezia tunnel.
 - Tailscale reports `direct-udp`. In this case, direct means direct between the
-  two tailnet nodes inside the outer Amnesia network, not DERP.
+  two tailnet nodes inside the outer Amnezia network, not DERP.
 
 ### SOCKS routers and interception
 
 - `Proxy direct` reaches the public origin directly.
 - With filtering enabled, `NetworkRouter direct` blocks both target names when
   curl uses `--socks5-hostname`.
-- `Proxy Amnesia only` reaches the public origin through Amnesia.
+- `Proxy Amnezia only` reaches the public origin through Amnezia.
 - HTTP for `intercept-dns.stack.test` is redirected to `HttpServer intercepted`.
 - HTTPS for that name is intercepted by `TlsMitm`, remapped by `TlsTerminator`,
   and redirected to the same HTTP server. Curl trusts the built-in Almagest root
@@ -245,18 +245,18 @@ The final graph-state check repeats after all live configuration changes.
 
 ### DefaultTun and process routing
 
-- Ordinary curl traffic enters `DefaultTun` and exits through Amnesia.
+- Ordinary curl traffic enters `DefaultTun` and exits through Amnezia.
 - The long-lived `direct-fetch` process is excluded and reaches the origin
   directly.
 - The excluded process cannot reach Headscale directly, which confirms that the
-  successful Tailscale controller path used Amnesia.
+  successful Tailscale controller path used Amnezia.
 - Both the `/etc/hosts` target and DNS/cache target are blocked.
 - `blocked-fetch` is blocked by application identity.
 - Ordinary main-container traffic reaches both the simulated Internet and
   `HttpServer SO` in the tailnet with the automatic splitter.
 - After a restart, the same two paths work with the original manual splitter
   rules.
-- Switching Amnesia to VLESS preserves the manual splitter's public HTTP path
+- Switching Amnezia to VLESS preserves the manual splitter's public HTTP path
   and the origin still sees the service container's Internet address. The Xray
   access log confirms that Xray forwarded the connection.
 
@@ -268,8 +268,8 @@ restores the original rules, and checks the filtered state again.
 | Node                         | Filters disabled                                                                                                                  | Filters restored                                                 |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | `NetworkRouter direct`       | The DNS-served target reaches the example origin directly.                                                                        | The same target is blocked.                                      |
-| `NetworkRouter Amnesia only` | The DNS-served target reaches the example origin through Amnesia.                                                                 | The same target is redirected to the internal HTTP server.       |
-| `TunSplitter lH`             | Both domain variants and `blocked-fetch` reach the example or public origin through Amnesia. UDP DNS interception remains active. | Both destination variants and `blocked-fetch` are blocked again. |
+| `NetworkRouter Amnezia only` | The DNS-served target reaches the example origin through Amnezia.                                                                 | The same target is redirected to the internal HTTP server.       |
+| `TunSplitter lH`             | Both domain variants and `blocked-fetch` reach the example or public origin through Amnezia. UDP DNS interception remains active. | Both destination variants and `blocked-fetch` are blocked again. |
 
 ## Repetition
 
@@ -282,4 +282,4 @@ done
 ```
 
 Every repetition creates new Docker networks, addresses, certificates, Headscale
-database, Tailscale identities, Amnesia keys, and daemon storage.
+database, Tailscale identities, Amnezia keys, and daemon storage.

@@ -128,7 +128,7 @@ func TestEngineNotificationMarksAddedExperimentalClass(t *testing.T) {
 
 func TestEngineNotificationPreservesCaptchaDialogOnWire(t *testing.T) {
 	dialog := formular.CaptchaDialog(
-		"amnesia-captcha-1-1",
+		"amnezia-captcha-1-1",
 		"Complete captcha",
 		"Verify this request.",
 		formular.DialogResourceFromBytes("challenge", "image/png", "Captcha challenge", []byte("image")),

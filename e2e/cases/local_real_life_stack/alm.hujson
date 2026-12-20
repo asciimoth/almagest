@@ -4,21 +4,21 @@
 	},
 	"nodes": {
 		"OutNetwork direct": {"Class": "almagest/OutNetwork"},
-		"Amnesia VPN": {
-			"Class": "almagest/Amnesia",
+		"Amnezia VPN": {
+			"Class": "almagest/Amnezia",
 			"Links": ["Network -> [OutNetwork direct] Network"],
-			"connectionSecret": "amnesia-activation",
+			"connectionSecret": "amnezia-activation",
 			"serverCountryCode": "ge",
-			"tlsConfig": "amnesia-tls",
-			"gatewayURL": "https://amnesia.stack.test:18490",
-			"gatewayPublicKeySecret": "amnesia-gateway-public",
-			"storageID": "real-life-stack-amnesia",
+			"tlsConfig": "amnezia-tls",
+			"gatewayURL": "https://amnezia.stack.test:18490",
+			"gatewayPublicKeySecret": "amnezia-gateway-public",
+			"storageID": "real-life-stack-amnezia",
 			"On": true,
 		},
-		"VTun Amnesia": {
+		"VTun Amnezia": {
 			"Class": "almagest/VTun",
 			"Links": ["Tun -> [TunJoiner VPN] Secondary"],
-			"name": "amnesia-transport",
+			"name": "amnezia-transport",
 			"localAddrs": "",
 			"dnsServers": "",
 			"mtu": 0,
@@ -29,12 +29,12 @@
 		},
 		"TunJoiner VPN": {
 			"Class": "almagest/TunJoiner",
-			"Links": ["Tun -> [Amnesia VPN] Tun"],
+			"Links": ["Tun -> [Amnezia VPN] Tun"],
 		},
 		"DnsClient VPN": {
 			"Class": "almagest/DnsClient",
-			"Links": ["Network -> [VTun Amnesia] Network"],
-			"servers": ["udp://%AMNESIA_IP%:53"],
+			"Links": ["Network -> [VTun Amnezia] Network"],
+			"servers": ["udp://%AMNEZIA_IP%:53"],
 		},
 		"DnsCache vt": {
 			"Class": "almagest/DnsCache",
@@ -59,7 +59,7 @@
 			"Class": "almagest/TailscaleCtrl",
 			"Links": [
 				"WireGuard -> [WireGuard Tailscale] WGCtrl",
-				"Network -> [VTun Amnesia] Network",
+				"Network -> [VTun Amnezia] Network",
 			],
 			"enabled": true,
 			"controlURL": "https://headscale.stack.test:18090",
@@ -73,7 +73,7 @@
 		},
 		"WireGuard Tailscale": {
 			"Class": "almagest/WireGuard",
-			"Links": ["Network -> [VTun Amnesia] Network"],
+			"Links": ["Network -> [VTun Amnezia] Network"],
 			"privateKeySecret": "wireguard-tailscale-private",
 			"listenPort": 51820,
 			"ownedIPs": "",
@@ -111,7 +111,7 @@
 		"HttpClient Tailnet": {
 			"Class": "almagest/HttpClient",
 			"Links": ["Network -> [VTun applications] Network"],
-			"url": "http://100.64.0.1:18080/through-amnesia-and-tailscale",
+			"url": "http://100.64.0.1:18080/through-amnezia-and-tailscale",
 			"method": "GET",
 			"body": "",
 		},
@@ -124,7 +124,7 @@
 		},
 		"HttpClient B": {
 			"Class": "almagest/HttpClient",
-			"Links": ["Network -> [VTun Amnesia] Network"],
+			"Links": ["Network -> [VTun Amnezia] Network"],
 			"url": "http://%PUBLIC_IP%/http-client-b",
 			"method": "GET",
 			"body": "",
@@ -157,9 +157,9 @@
 			"rules": "ADDR_S intercept-hosts.stack.test\nADDR_S intercept-hosts.stack.test.\nOR\nADDR_S intercept-dns.stack.test\nOR\nADDR_S intercept-dns.stack.test.\nOR\nDROP\n\nTRUE\nSLOT 1",
 			"dnsCacheStorageName": "default",
 		},
-		"Proxy Amnesia only": {
+		"Proxy Amnezia only": {
 			"Class": "almagest/LocalProxy",
-			"Links": ["proxy -> [NetworkRouter Amnesia only] Network"],
+			"Links": ["proxy -> [NetworkRouter Amnezia only] Network"],
 			"socksHost": "127.0.0.1",
 			"socksPort": 1082,
 			"wsHost": "",
@@ -176,12 +176,12 @@
 				"cmdUDPAssoc": true,
 			},
 		},
-		"NetworkRouter Amnesia only": {
+		"NetworkRouter Amnezia only": {
 			"Class": "almagest/NetworkRouter",
 			"Links": [
 				"slot 1 -> [TlsMitm intercepted] Network",
 				"slot 2 -> [MockNetwork intercepted] Network",
-				"slot 3 -> [VTun Amnesia] Network",
+				"slot 3 -> [VTun Amnezia] Network",
 				"DNS -> [DnsCache vt] DNS",
 			],
 			"rules": "ADDR_S intercept-hosts.stack.test\nADDR_S intercept-hosts.stack.test.\nOR\nADDR_S intercept-dns.stack.test\nOR\nADDR_S intercept-dns.stack.test.\nOR\nPORT 443\nAND\nSLOT 1\n\nADDR_S intercept-hosts.stack.test\nADDR_S intercept-hosts.stack.test.\nOR\nADDR_S intercept-dns.stack.test\nOR\nADDR_S intercept-dns.stack.test.\nOR\nPORT 80\nAND\nSLOT 2\n\nTRUE\nSLOT 3",

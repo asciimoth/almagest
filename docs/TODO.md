@@ -212,10 +212,10 @@
 - [ ] Investigate <https://github.com/ClusterM/wg-obfuscator>
 - [ ] Investigate NordVPN's NordLynx protocol
 - [ ] Add TailscaleCtrl peer approval
-- [x] AmnesiaWG extension
+- [x] AmneziaWG extension
 - [x] WireGuard nodes and TUN route propagation
 - [x] Tailscale client
-- [x] Amnesia client
+- [x] Amnezia client
 
 ## Proxy, VPN, and overlay protocols
 

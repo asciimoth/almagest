@@ -42,10 +42,10 @@
 #   SKIP_BUILD         Set to 1 to use prebuilt binaries, for example in Docker.
 #
 # Required credential environment variables:
-#   DEFAULT_TUN_FLAKE_AMNESIA_CONNECTION_BASE64
+#   DEFAULT_TUN_FLAKE_AMNEZIA_CONNECTION_BASE64
 #   DEFAULT_TUN_FLAKE_WIREGUARD_A_PRIVATE_KEY_BASE64
 #   DEFAULT_TUN_FLAKE_WIREGUARD_TAILSCALE_PRIVATE_KEY_BASE64
-#   DEFAULT_TUN_FLAKE_AMNESIA_INSTALLATION_UUID
+#   DEFAULT_TUN_FLAKE_AMNEZIA_INSTALLATION_UUID
 #   DEFAULT_TUN_FLAKE_TAILSCALE_MZ_CACHE_BASE64
 #   DEFAULT_TUN_FLAKE_TAILSCALE_CACHE_BASE64
 #
@@ -77,10 +77,10 @@ daemon_binary="${DAEMON_BINARY:-$repo_root/almagestd}"
 configured_cli_binary="${CLI_BINARY:-}"
 skip_build="${SKIP_BUILD:-0}"
 
-amnesia_connection_base64="${DEFAULT_TUN_FLAKE_AMNESIA_CONNECTION_BASE64:-}"
+amnezia_connection_base64="${DEFAULT_TUN_FLAKE_AMNEZIA_CONNECTION_BASE64:-}"
 wireguard_a_private_key_base64="${DEFAULT_TUN_FLAKE_WIREGUARD_A_PRIVATE_KEY_BASE64:-}"
 wireguard_tailscale_private_key_base64="${DEFAULT_TUN_FLAKE_WIREGUARD_TAILSCALE_PRIVATE_KEY_BASE64:-}"
-amnesia_installation_uuid="${DEFAULT_TUN_FLAKE_AMNESIA_INSTALLATION_UUID:-}"
+amnezia_installation_uuid="${DEFAULT_TUN_FLAKE_AMNEZIA_INSTALLATION_UUID:-}"
 tailscale_mz_cache_base64="${DEFAULT_TUN_FLAKE_TAILSCALE_MZ_CACHE_BASE64:-}"
 tailscale_cache_base64="${DEFAULT_TUN_FLAKE_TAILSCALE_CACHE_BASE64:-}"
 
@@ -89,7 +89,7 @@ tailscale_cache_base64="${DEFAULT_TUN_FLAKE_TAILSCALE_CACHE_BASE64:-}"
 # rules installed by Tailscale. OPERATIONAL_NODES_JSON can add exact-name
 # checks when a local graph needs them.
 operational_classes_json="${OPERATIONAL_CLASSES_JSON:-{
-  \"almagest/Amnesia\": \"^up$\",
+  \"almagest/Amnezia\": \"^up$\",
   \"almagest/DefaultTun\": \"^ready$\",
   \"almagest/DnsCache\": \"^caching DNS$\",
   \"almagest/DnsClient\": \"^[1-9][0-9]* DNS servers?$\",
@@ -195,7 +195,7 @@ write_bootstrap_config() {
 	run_root install -m 0600 /dev/stdin "$config_file" <<'EOF'
 {
 	"nodes": {
-		"Amnesia VPN": {"Class": "pasta/StringConstant"},
+		"Amnezia VPN": {"Class": "pasta/StringConstant"},
 		"WireGuard A": {"Class": "pasta/StringConstant"},
 		"WireGuard Tailscale": {"Class": "pasta/StringConstant"}
 	}
@@ -317,8 +317,8 @@ write_capture_config() {
 				"transportPadding":  0
 			}
 		},
-		"Amnesia VPN": {
-			"Class":                  "almagest/Amnesia",
+		"Amnezia VPN": {
+			"Class":                  "almagest/Amnezia",
 			"Pos":                    "{\"x\":797,\"y\":820}",
 			"Links":                  ["Network -> [OutNetwork] Network"],
 			"tlsConfig":              "default",
@@ -326,7 +326,7 @@ write_capture_config() {
 			"gatewayPublicKeySecret": "",
 			"storageID":              "2f8080c876dc985f87f6b44969dda0cf2878276f7ce8d26b9cfd65d5f0474b69",
 			"On":                true,
-			"connectionSecret":       "capture-amnesia-connection",
+			"connectionSecret":       "capture-amnezia-connection",
 			"serverCountryCode":      "ae"
 		},
 		"TunSplitter": {
@@ -400,12 +400,12 @@ write_capture_config() {
 		"TunJoiner": {
 			"Class": "almagest/TunJoiner",
 			"Pos":   "{\"x\":517,\"y\":812}",
-			"Links": ["Tun -> [Amnesia VPN] Tun"]
+			"Links": ["Tun -> [Amnezia VPN] Tun"]
 		},
 		"DnsClient Sg": {
 			"Class":     "almagest/DnsClient",
 			"Pos":       "{\"x\":91,\"y\":1136}",
-			"Links":     ["Network -> [VTun ma] Network", "Bootstrap DNS -> [Amnesia VPN] DNS"],
+			"Links":     ["Network -> [VTun ma] Network", "Bootstrap DNS -> [Amnezia VPN] DNS"],
 			"tlsConfig": "default",
 			"servers":   ["dot://dns.google:853"]
 		},
@@ -615,12 +615,12 @@ if [[ "$skip_build" == "0" ]]; then
 elif [[ "$skip_build" != "1" ]]; then
 	die "SKIP_BUILD must be 0 or 1"
 fi
-require_base64 DEFAULT_TUN_FLAKE_AMNESIA_CONNECTION_BASE64 "$amnesia_connection_base64"
+require_base64 DEFAULT_TUN_FLAKE_AMNEZIA_CONNECTION_BASE64 "$amnezia_connection_base64"
 require_base64 DEFAULT_TUN_FLAKE_WIREGUARD_A_PRIVATE_KEY_BASE64 "$wireguard_a_private_key_base64"
 require_base64 DEFAULT_TUN_FLAKE_WIREGUARD_TAILSCALE_PRIVATE_KEY_BASE64 "$wireguard_tailscale_private_key_base64"
-require_value DEFAULT_TUN_FLAKE_AMNESIA_INSTALLATION_UUID "$amnesia_installation_uuid"
-[[ "$amnesia_installation_uuid" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-4[[:xdigit:]]{3}-[89abAB][[:xdigit:]]{3}-[[:xdigit:]]{12}$ ]] \
-	|| die "DEFAULT_TUN_FLAKE_AMNESIA_INSTALLATION_UUID is not a version 4 UUID"
+require_value DEFAULT_TUN_FLAKE_AMNEZIA_INSTALLATION_UUID "$amnezia_installation_uuid"
+[[ "$amnezia_installation_uuid" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-4[[:xdigit:]]{3}-[89abAB][[:xdigit:]]{3}-[[:xdigit:]]{12}$ ]] \
+	|| die "DEFAULT_TUN_FLAKE_AMNEZIA_INSTALLATION_UUID is not a version 4 UUID"
 require_base64 DEFAULT_TUN_FLAKE_TAILSCALE_MZ_CACHE_BASE64 "$tailscale_mz_cache_base64"
 require_base64 DEFAULT_TUN_FLAKE_TAILSCALE_CACHE_BASE64 "$tailscale_cache_base64"
 jq -e . <<<"$operational_classes_json" >/dev/null \
@@ -758,7 +758,7 @@ capture_runtime_snapshot() {
 			| jq -r '.name // empty' 2>/dev/null || true)"
 		for name in \
 			"$default_tun_name" "TunSplitter lH" "TunJoiner vh" TunSplitter TunJoiner \
-			"Amnesia VPN" TailscaleCtrl "TailscaleCtrl mz" \
+			"Amnezia VPN" TailscaleCtrl "TailscaleCtrl mz" \
 			FetchAddr HttpClient "HttpClient A" "HttpClient B"; do
 			[[ -n "$name" ]] || continue
 			safe_name="${name// /_}"
@@ -1185,17 +1185,17 @@ seed_runtime_storage() {
 		die "temporary storage-seed daemon did not start; see $output_dir/daemon.log"
 	fi
 
-	local amnesia_connection wireguard_a_private_key wireguard_tailscale_private_key
-	amnesia_connection="$(printf '%s' "$amnesia_connection_base64" | base64 --decode)"
+	local amnezia_connection wireguard_a_private_key wireguard_tailscale_private_key
+	amnezia_connection="$(printf '%s' "$amnezia_connection_base64" | base64 --decode)"
 	wireguard_a_private_key="$(printf '%s' "$wireguard_a_private_key_base64" | base64 --decode)"
 	wireguard_tailscale_private_key="$(printf '%s' "$wireguard_tailscale_private_key_base64" | base64 --decode)"
 
-	cli secrets set --key capture-amnesia-connection --value "$amnesia_connection" \
-		>/dev/null 2>"$output_dir/secret-amnesia.stderr" \
-		|| die "failed to store the Amnesia credential"
-	cli secrets set-nodes --key capture-amnesia-connection --node "Amnesia VPN" \
-		>/dev/null 2>>"$output_dir/secret-amnesia.stderr" \
-		|| die "failed to allow Amnesia VPN to use its credential"
+	cli secrets set --key capture-amnezia-connection --value "$amnezia_connection" \
+		>/dev/null 2>"$output_dir/secret-amnezia.stderr" \
+		|| die "failed to store the Amnezia credential"
+	cli secrets set-nodes --key capture-amnezia-connection --node "Amnezia VPN" \
+		>/dev/null 2>>"$output_dir/secret-amnezia.stderr" \
+		|| die "failed to allow Amnezia VPN to use its credential"
 	cli secrets set --key capture-wireguard-a-private-key --value "$wireguard_a_private_key" \
 		>/dev/null 2>"$output_dir/secret-wireguard-a.stderr" \
 		|| die "failed to store the WireGuard A private key"
@@ -1211,16 +1211,16 @@ seed_runtime_storage() {
 		>/dev/null 2>>"$output_dir/secret-wireguard-tailscale.stderr" \
 		|| die "failed to allow WireGuard Tailscale to use its private key"
 
-	local amnesia_path tailscale_mz_path tailscale_path
-	amnesia_path="nodes/amnesia/2f8080c876dc985f87f6b44969dda0cf2878276f7ce8d26b9cfd65d5f0474b69"
+	local amnezia_path tailscale_mz_path tailscale_path
+	amnezia_path="nodes/amnezia/2f8080c876dc985f87f6b44969dda0cf2878276f7ce8d26b9cfd65d5f0474b69"
 	tailscale_mz_path="nodes/tailscale/b4969fd0d2e91e7d4490a38888b550c2e52865297048c43c950f69630b29e2f1"
 	tailscale_path="nodes/tailscale/47ba5b37b0e06f02d47c8a29ab9421acd115bc692d0ccd9de5fb8415a09372fb"
-	cli kv ensure --path "$amnesia_path" >/dev/null 2>"$output_dir/kv-amnesia.stderr" \
-		|| die "failed to create the Amnesia KV subtree"
-	cli kv set --path "$amnesia_path" --key installation_uuid \
-		--data "$amnesia_installation_uuid" --hidden --string=true \
-		>/dev/null 2>>"$output_dir/kv-amnesia.stderr" \
-		|| die "failed to store the Amnesia installation UUID"
+	cli kv ensure --path "$amnezia_path" >/dev/null 2>"$output_dir/kv-amnezia.stderr" \
+		|| die "failed to create the Amnezia KV subtree"
+	cli kv set --path "$amnezia_path" --key installation_uuid \
+		--data "$amnezia_installation_uuid" --hidden --string=true \
+		>/dev/null 2>>"$output_dir/kv-amnezia.stderr" \
+		|| die "failed to store the Amnezia installation UUID"
 	cli kv ensure --path "$tailscale_mz_path" >/dev/null 2>"$output_dir/kv-tailscale-mz.stderr" \
 		|| die "failed to create the TailscaleCtrl mz KV subtree"
 	cli kv set --path "$tailscale_mz_path" --key client_cache \

@@ -8,10 +8,10 @@ Almagest is a Go userspace network stack built around a Pasta node graph.
   and output caches.
 - `lib/nodekit/` owns node runtime interfaces, common node base helpers,
   workspace helpers, menu helpers, and node-facing aliases for shared contracts.
-- `lib/amnesia/` owns the Amnesia and AmnesiaCtrl nodes. Amnesia uses one
+- `lib/amnezia/` owns the Amnezia and AmneziaCtrl nodes. Amnezia uses one
   `wgo/amnesia` client to negotiate WireGuard (default) or VLESS. The VLESS
   client uses the same TCP and UDP forwarding stack as Spoofer. Both modes
-  publish DNS through the active TUN path. AmnesiaCtrl manages one tracked peer
+  publish DNS through the active TUN path. AmneziaCtrl manages one tracked peer
   on a shared WireGuard device.
 - `lib/dns/` owns DNS link payload contracts, DNS provider helpers, DNS node
   classes, built-in DNS nodes, and the UDP DNS adapter for an existing TUN data
@@ -197,7 +197,7 @@ Engine and workspace:
 - `lib/nodekit/`: node runtime interface, node base, worker helpers, workspace
   helpers, menu helpers, TLS selector helpers, and node-facing aliases to
   `links` and `storage`.
-- `lib/amnesia/`: Amnesia service and profile import, persistent client state,
+- `lib/amnezia/`: Amnezia service and profile import, persistent client state,
   managed WireGuard and VLESS runtimes, tunnel DNS publication, and WireGuard
   controller integration.
 - `lib/dns/`: DNS payload contracts, provider helpers, node classes, and
@@ -220,7 +220,7 @@ Engine and workspace:
 
 Built-in nodes:
 
-- `lib/amnesia/`: Amnesia and AmnesiaCtrl implementations.
+- `lib/amnezia/`: Amnezia and AmneziaCtrl implementations.
 - `lib/dns/`: all DNS-owned node implementations.
 - `lib/debug/`: debug-only node implementations.
 - `lib/http/`: HTTP client and server node implementations.

@@ -8,7 +8,7 @@ const captcha = {
   menuId: "NODE1MENU",
   menuGeneration: 1,
   dialog: {
-    id: "amnesia-captcha-1-1",
+    id: "amnezia-captcha-1-1",
     kind: "captcha",
     title: "Complete captcha",
     text: "Verify this request.",
@@ -35,7 +35,7 @@ test("vendored Formular renderer opens captcha dialogs", () => {
   try {
     const menu = new FormularMenu("node-menu", "NODE1MENU", () => {});
     assert.equal(menu.feed(captcha), true);
-    const dialog = dom.window.document.querySelector("dialog[data-dialog-id='amnesia-captcha-1-1']");
+    const dialog = dom.window.document.querySelector("dialog[data-dialog-id='amnezia-captcha-1-1']");
     assert.ok(dialog);
     assert.equal(dialog.hasAttribute("open"), true);
     assert.equal(dialog.querySelector("img")?.getAttribute("src")?.startsWith("data:image/png;base64,"), true);

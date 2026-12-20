@@ -393,7 +393,7 @@ func runDaemon(
 	}
 	admin.experimentalNodeTypes = make(map[string]bool)
 	admin.deprecatedNodeTypes = map[string]bool{
-		"almagest/AmnesiaCtrl": true,
+		"almagest/AmneziaCtrl": true,
 	}
 
 	logf := NewLogFactory(conf.LogCache().MergeArgs(&arguments))

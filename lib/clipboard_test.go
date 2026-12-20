@@ -7,8 +7,8 @@ import (
 )
 
 func TestVlessClipboardPreservesIDs(t *testing.T) {
-	const input = `{"nodes":[{"class":"almagest/VlessClient","id":9007199254740993,"config":{"uuidSecret":"private-selector"}},{"class":"almagest/Amnesia","config":{"connectionSecret":"other-selector"}}]}`
-	out := sanitizeNodeSecretClipboard(sanitizeAmnesiaClipboard(input))
+	const input = `{"nodes":[{"class":"almagest/VlessClient","id":9007199254740993,"config":{"uuidSecret":"private-selector"}},{"class":"almagest/Amnezia","config":{"connectionSecret":"other-selector"}}]}`
+	out := sanitizeNodeSecretClipboard(sanitizeAmneziaClipboard(input))
 	if strings.Contains(out, "private-selector") || !strings.Contains(out, `"id":9007199254740993`) {
 		t.Fatalf("unexpected clipboard data %s", out)
 	}

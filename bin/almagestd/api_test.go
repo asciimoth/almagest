@@ -383,7 +383,7 @@ func TestKVSubscriptionObservesDirectStoreUpdate(t *testing.T) {
 	defer session.close()
 
 	subscribe := mustRequest(t, "1", api.SurfaceKV, string(api.MethodKVSubscribeEntries), api.KVEntriesRequest{
-		Path: []string{"nodes", "amnesia"},
+		Path: []string{"nodes", "amnezia"},
 	})
 	response, err := session.handleMessage(subscribe)
 	if err != nil {
@@ -397,7 +397,7 @@ func TestKVSubscriptionObservesDirectStoreUpdate(t *testing.T) {
 		t.Fatal("entries subscription ID is zero")
 	}
 
-	store := manager.DefaultStore().Subtree("nodes", "amnesia", "node-storage-id").OwnedBy("Amnesia")
+	store := manager.DefaultStore().Subtree("nodes", "amnezia", "node-storage-id").OwnedBy("Amnezia")
 	if err := store.Update(context.Background(), func(tx storage.KVWriteTx) error {
 		return tx.Set("installation_uuid", storage.KValue{
 			Data:   []byte("runtime-generated"),
@@ -416,23 +416,23 @@ func TestKVSubscriptionObservesDirectStoreUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if event.SubscriptionID != result.SubscriptionID || len(event.Snapshot.Entries) != 1 {
-		t.Fatalf("entries event = %#v, want the new Amnesia subtree", event)
+		t.Fatalf("entries event = %#v, want the new Amnezia subtree", event)
 	}
 	entry := event.Snapshot.Entries[0]
 	if entry.Kind != api.KVEntryBucket || entry.Name != "node-storage-id" {
 		t.Fatalf("entry = %#v, want node-storage-id subtree", entry)
 	}
-	if entry.Owner != "Amnesia" {
-		t.Fatalf("entry owner = %q, want Amnesia", entry.Owner)
+	if entry.Owner != "Amnezia" {
+		t.Fatalf("entry owner = %q, want Amnezia", entry.Owner)
 	}
 	valueSnapshot, err := manager.valueSnapshot(context.Background(), api.KVStoreSelector{}, []string{
-		"nodes", "amnesia", "node-storage-id",
+		"nodes", "amnezia", "node-storage-id",
 	}, "installation_uuid")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !valueSnapshot.Found || valueSnapshot.Value == nil || valueSnapshot.Value.Owner != "Amnesia" {
-		t.Fatalf("value snapshot = %#v, want owner Amnesia", valueSnapshot)
+	if !valueSnapshot.Found || valueSnapshot.Value == nil || valueSnapshot.Value.Owner != "Amnezia" {
+		t.Fatalf("value snapshot = %#v, want owner Amnezia", valueSnapshot)
 	}
 }
 

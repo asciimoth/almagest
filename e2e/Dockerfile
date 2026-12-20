@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 	go install github.com/asciimoth/killswitch/cmd/killswitch@v0.1.5 \
 	&& go install github.com/asciimoth/killswitch/cmd/killswitch-cli@v0.1.5 \
 	&& go install -tags=e2e github.com/asciimoth/wgo/tests/amnesia/cmd/amnesia_e2e_tool@v0.8.0 \
-	&& mv /go/bin/amnesia_e2e_tool /usr/local/bin/amnesia-e2e-tool
+	&& mv /go/bin/amnesia_e2e_tool /usr/local/bin/amnezia-e2e-tool
 
 ARG GOST_COMMIT=91e12c44284163559e40cc142329409222cdd95e
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -225,7 +225,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	esac \
 	&& chmod 0755 /
 
-# The Amnesia gateway needs just the pinned Xray server.
+# The Amnezia gateway needs just the pinned Xray server.
 ARG E2E_VLESS_COMPAT=0
 ARG E2E_XRAY=0
 RUN if [ "$E2E_VLESS_COMPAT" = "1" ] || [ "$E2E_XRAY" = "1" ]; then \
@@ -311,7 +311,7 @@ COPY --from=build \
 	/usr/local/bin/amneziawg-go \
 	/usr/local/bin/yggdrasil \
 	/usr/local/bin/yggdrasilctl \
-	/usr/local/bin/amnesia-e2e-tool \
+	/usr/local/bin/amnezia-e2e-tool \
 	/usr/local/bin/
 COPY --from=build /usr/local/share/amneziawg-go.commit /usr/local/share/amneziawg-go.commit
 COPY --from=headscale /ko-app/headscale /usr/local/bin/headscale

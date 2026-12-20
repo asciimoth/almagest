@@ -12,7 +12,7 @@ VTun transport
             `-- OutNetwork direct
 ```
 
-The existing `local_real_life_stack` case uses a managed Amnesia node as its
+The existing `local_real_life_stack` case uses a managed Amnezia node as its
 outer transport. This case uses Spoofer, as the local graph does. It keeps the
 same nested Tailscale, DNS cache, SOCKS routing, TLS interception, DefaultTun,
 process selection, and live rule-update layers.
@@ -48,7 +48,7 @@ Both physical links therefore reach the same destinations. The test can take
 either link down and replace the default route without changing graph config.
 
 The origin and Headscale service scripts are shared with
-`local_real_life_stack`. Standalone mode omits its Amnesia-only route and source
+`local_real_life_stack`. Standalone mode omits its Amnezia-only route and source
 guard and adds the DNS fixture to the Headscale container.
 
 All certificates, Headscale state, authentication keys, and WireGuard private

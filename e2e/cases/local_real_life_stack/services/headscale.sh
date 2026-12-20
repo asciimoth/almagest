@@ -13,9 +13,9 @@ if [[ "${E2E_HEADSCALE_STANDALONE:-0}" == "1" ]]; then
 	: "${E2E_EXAMPLE_IP:?}"
 	self_ip="$(ip -4 route get "$E2E_PUBLIC_IP" | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
 else
-	: "${E2E_AMNESIA_IP:?}"
-	self_ip="$E2E_AMNESIA_IP"
-	# The original case shares the Amnesia service network namespace. The
+	: "${E2E_AMNEZIA_IP:?}"
+	self_ip="$E2E_AMNEZIA_IP"
+	# The original case shares the Amnezia service network namespace. The
 	# route is created by that service before this container starts.
 	ip route get 10.205.10.1 | grep -F 'dev awg-stack' >/dev/null
 fi
@@ -336,7 +336,7 @@ if ((standalone)); then
 	dns_pid="$!"
 	retry 30 standalone_dns_ready
 else
-	# A main-container connection to Headscale must use the Amnesia exit. The
+	# A main-container connection to Headscale must use the Amnezia exit. The
 	# peer daemon is local to this container and remains allowed through
 	# loopback.
 	nft -f - <<EOF

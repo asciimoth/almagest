@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	amnesianodes "github.com/asciimoth/almagest/lib/amnesia"
+	amnezianodes "github.com/asciimoth/almagest/lib/amnezia"
 	"github.com/asciimoth/configer/configer"
 	"github.com/asciimoth/formular"
 	"github.com/asciimoth/pasta/pasta"
@@ -387,18 +387,18 @@ func TestWireGuardE2ESendsTunConfigToAttachedTun(t *testing.T) {
 	recorders.assertLastConfig(t, recorder, TunConfig{})
 }
 
-func TestAmnesiaInterfaceConfigFlowsThroughWireGuardToTun(t *testing.T) {
+func TestAmneziaInterfaceConfigFlowsThroughWireGuardToTun(t *testing.T) {
 	e, _ := newWireGuardTunConfigE2E(t)
 	wg := e.AddNode(NodeTypeWireGuard, "wg")
-	amnesia := e.AddNode(amnesianodes.NodeTypeAmnesiaCtrl, "amnesia")
+	amnezia := e.AddNode(amnezianodes.NodeTypeAmneziaCtrl, "amnezia")
 	vtun := e.AddNode(NodeTypeVTun, "vtun")
 	network := e.AddNode(NodeTypeMockNetwork, "network")
-	e.SubscribeMenus(wg, amnesia, vtun)
+	e.SubscribeMenus(wg, amnezia, vtun)
 	privateKey, publicKey := wireGuardTestKeyPair(t, 93)
 	_, peerPublicKey := wireGuardTestKeyPair(t, 94)
 	applyWireGuardConfigWithOwnedIPs(t, e.Engine, wg, privateKey, 0, "10.93.0.2/32", nil)
 
-	const connectionSecret = "amnesia-native-profile"
+	const connectionSecret = "amnezia-native-profile"
 	e.Secrets.SetSecret(connectionSecret, Secret{Value: fmt.Sprintf(`[Interface]
 PrivateKey = %s
 Address = 10.94.0.2/32
@@ -408,9 +408,9 @@ DNS = 9.9.9.9
 PublicKey = %s
 Endpoint = 127.0.0.1:51820
 AllowedIPs = 0.0.0.0/0
-`, privateKey, peerPublicKey)}, "amnesia")
-	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnesia, formular.FormApplyMessage{
-		MessageBase: FormMessageBase(formular.MessageFormApply, amnesia),
+`, privateKey, peerPublicKey)}, "amnezia")
+	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnezia, formular.FormApplyMessage{
+		MessageBase: FormMessageBase(formular.MessageFormApply, amnezia),
 		BlockID:     "config",
 		Values: map[string]any{
 			"enabled":          true,
@@ -421,8 +421,8 @@ AllowedIPs = 0.0.0.0/0
 	e.MustAddTypedLinkByPortName(TypeTun, wg, "left", "Tun", vtun, "right", "Tun")
 	e.MustAddTypedLinkByPortName(TypeNetwork, network, "left", "Network", wg, "right", "Network")
 	assertWireGuardPublicKey(t, e, wg, publicKey)
-	ctrlLink := e.MustAddTypedLinkByPortName(TypeWGCtrl, wg, "left", "WGCtrl", amnesia, "right", "WireGuard")
-	waitAmnesiaUp(t, e, amnesia)
+	ctrlLink := e.MustAddTypedLinkByPortName(TypeWGCtrl, wg, "left", "WGCtrl", amnezia, "right", "WireGuard")
+	waitAmneziaUp(t, e, amnezia)
 	waitVTunEffectiveLocalAddrs(t, e, vtun, "10.93.0.2\n10.94.0.2")
 	waitVTunEffectiveDNS(t, e, vtun, "9.9.9.9")
 
@@ -431,16 +431,16 @@ AllowedIPs = 0.0.0.0/0
 	applyWireGuardDNS(t, e.Engine, wg, "")
 	waitVTunEffectiveDNS(t, e, vtun, "9.9.9.9")
 
-	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnesia, formular.FormApplyMessage{
-		MessageBase: FormMessageBase(formular.MessageFormApply, amnesia),
+	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnezia, formular.FormApplyMessage{
+		MessageBase: FormMessageBase(formular.MessageFormApply, amnezia),
 		BlockID:     "config",
 		Values:      map[string]any{"enabled": false},
 	})
 	waitVTunEffectiveLocalAddrs(t, e, vtun, "10.93.0.2")
 	waitVTunEffectiveDNS(t, e, vtun, DefaultVTunDNSServer)
 
-	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnesia, formular.FormApplyMessage{
-		MessageBase: FormMessageBase(formular.MessageFormApply, amnesia),
+	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnezia, formular.FormApplyMessage{
+		MessageBase: FormMessageBase(formular.MessageFormApply, amnezia),
 		BlockID:     "config",
 		Values:      map[string]any{"enabled": true},
 	})
@@ -452,7 +452,7 @@ AllowedIPs = 0.0.0.0/0
 	waitVTunEffectiveDNS(t, e, vtun, DefaultVTunDNSServer)
 }
 
-func TestAmnesiaOwnedIPEnablesVTunHTTPRequest(t *testing.T) {
+func TestAmneziaOwnedIPEnablesVTunHTTPRequest(t *testing.T) {
 	e := newHTTPE2E(t)
 	clientWGPort := httpTestPort()
 	serverWGPort := httpTestPort()
@@ -460,18 +460,18 @@ func TestAmnesiaOwnedIPEnablesVTunHTTPRequest(t *testing.T) {
 	clientPrivate, clientPublic := wireGuardTestKeyPair(t, 95)
 	serverPrivate, serverPublic := wireGuardTestKeyPair(t, 96)
 
-	mock := e.AddNode(NodeTypeMockNetwork, "amnesia-http-network")
-	clientWG := e.AddNode(NodeTypeWireGuard, "amnesia-http-client-wg")
-	serverWG := e.AddNode(NodeTypeWireGuard, "amnesia-http-server-wg")
-	amnesia := e.AddNode(amnesianodes.NodeTypeAmnesiaCtrl, "amnesia-http-controller")
-	clientVTun := e.AddNode(NodeTypeVTun, "amnesia-http-client-vtun")
-	serverVTun := e.AddNode(NodeTypeVTun, "amnesia-http-server-vtun")
-	server := e.addHTTPServerOnHost("amnesia-http-server", wireGuardE2EServerAddr, httpPort)
-	client := e.addHTTPClientToURL("amnesia-http-client", fmt.Sprintf("http://%s:%d/", wireGuardE2EServerAddr, httpPort))
-	e.SubscribeMenus(clientWG, serverWG, amnesia, clientVTun, serverVTun, server, client)
+	mock := e.AddNode(NodeTypeMockNetwork, "amnezia-http-network")
+	clientWG := e.AddNode(NodeTypeWireGuard, "amnezia-http-client-wg")
+	serverWG := e.AddNode(NodeTypeWireGuard, "amnezia-http-server-wg")
+	amnezia := e.AddNode(amnezianodes.NodeTypeAmneziaCtrl, "amnezia-http-controller")
+	clientVTun := e.AddNode(NodeTypeVTun, "amnezia-http-client-vtun")
+	serverVTun := e.AddNode(NodeTypeVTun, "amnezia-http-server-vtun")
+	server := e.addHTTPServerOnHost("amnezia-http-server", wireGuardE2EServerAddr, httpPort)
+	client := e.addHTTPClientToURL("amnezia-http-client", fmt.Sprintf("http://%s:%d/", wireGuardE2EServerAddr, httpPort))
+	e.SubscribeMenus(clientWG, serverWG, amnezia, clientVTun, serverVTun, server, client)
 
-	e.applyTunCopyVTunConfig(clientVTun, "amnesia-http-client-vtun", "")
-	e.applyTunCopyVTunConfig(serverVTun, "amnesia-http-server-vtun", wireGuardE2EServerAddr+"/24")
+	e.applyTunCopyVTunConfig(clientVTun, "amnezia-http-client-vtun", "")
+	e.applyTunCopyVTunConfig(serverVTun, "amnezia-http-server-vtun", wireGuardE2EServerAddr+"/24")
 	applyWireGuardConfig(t, e.Engine, clientWG, clientPrivate, clientWGPort, nil)
 	applyWireGuardConfig(t, e.Engine, serverWG, serverPrivate, serverWGPort, []wireGuardPeerConfig{{
 		id:                          "client",
@@ -481,7 +481,7 @@ func TestAmnesiaOwnedIPEnablesVTunHTTPRequest(t *testing.T) {
 		persistentKeepaliveInterval: 1,
 	}})
 
-	const connectionSecret = "amnesia-http-native-profile"
+	const connectionSecret = "amnezia-http-native-profile"
 	e.Secrets.SetSecret(connectionSecret, Secret{Value: fmt.Sprintf(`[Interface]
 PrivateKey = %s
 Address = %s/32
@@ -491,9 +491,9 @@ PublicKey = %s
 Endpoint = 127.0.0.1:%d
 AllowedIPs = %s/32
 PersistentKeepalive = 1
-`, clientPrivate, wireGuardE2EClientAddr, serverPublic, serverWGPort, wireGuardE2EServerAddr)}, "amnesia-http-controller")
-	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnesia, formular.FormApplyMessage{
-		MessageBase: FormMessageBase(formular.MessageFormApply, amnesia),
+`, clientPrivate, wireGuardE2EClientAddr, serverPublic, serverWGPort, wireGuardE2EServerAddr)}, "amnezia-http-controller")
+	e.Engine.SendNodeFormularMsg(E2EWorkspace, amnezia, formular.FormApplyMessage{
+		MessageBase: FormMessageBase(formular.MessageFormApply, amnezia),
 		BlockID:     "config",
 		Values: map[string]any{
 			"enabled":          true,
@@ -507,11 +507,11 @@ PersistentKeepalive = 1
 	e.connectByPortName(mock, "left", "Network", serverWG, "right", "Network")
 	assertWireGuardPublicKey(t, e.NodeE2E, clientWG, clientPublic)
 	assertWireGuardPublicKey(t, e.NodeE2E, serverWG, serverPublic)
-	e.MustAddTypedLinkByPortName(TypeWGCtrl, clientWG, "left", "WGCtrl", amnesia, "right", "WireGuard")
+	e.MustAddTypedLinkByPortName(TypeWGCtrl, clientWG, "left", "WGCtrl", amnezia, "right", "WireGuard")
 	e.connectByPortName(clientVTun, "left", "Network", client, "right", "Network")
 	e.connectByPortName(serverVTun, "left", "Network", server, "right", "Network")
 
-	waitAmnesiaUp(t, e.NodeE2E, amnesia)
+	waitAmneziaUp(t, e.NodeE2E, amnezia)
 	waitVTunEffectiveLocalAddrs(t, e.NodeE2E, clientVTun, wireGuardE2EClientAddr)
 	e.waitWireGuardUp(clientWG)
 	e.waitWireGuardUp(serverWG)
@@ -520,7 +520,7 @@ PersistentKeepalive = 1
 	e.assertWireGuardClientRequestWorks(client)
 }
 
-func waitAmnesiaUp(t *testing.T, e *NodeE2E, node uint64) {
+func waitAmneziaUp(t *testing.T, e *NodeE2E, node uint64) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -534,7 +534,7 @@ func waitAmnesiaUp(t *testing.T, e *NodeE2E, node uint64) {
 	state, _ := e.MenuItem(node, "status", "state")
 	errItem, _ := e.MenuItem(node, "status", "error")
 	wg, _ := e.MenuItem(node, "status", "wireGuard")
-	t.Fatalf("Amnesia %d label=%q state=%#v WireGuard=%#v error=%#v", node, snapshot.Label, state.Value, wg.Value, errItem.Value)
+	t.Fatalf("Amnezia %d label=%q state=%#v WireGuard=%#v error=%#v", node, snapshot.Label, state.Value, wg.Value, errItem.Value)
 }
 
 func waitVTunEffectiveLocalAddrs(t *testing.T, e *NodeE2E, node uint64, want string) {

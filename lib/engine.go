@@ -198,7 +198,7 @@ func BuildEngine(
 	}
 	work, err := pasta.WorkspaceFromConfig(
 		classes,
-		nodesCfg,
+		restoreConfigWithCanonicalClasses(nodesCfg),
 		logf,
 	)
 
@@ -924,7 +924,7 @@ func (e *engine) Copy(workspace string, ids []uint64) string {
 		return ""
 	}
 
-	data := sanitizeAmnesiaClipboard(e.mainWorkspace.Copy(ids))
+	data := sanitizeAmneziaClipboard(e.mainWorkspace.Copy(ids))
 	return sanitizeNodeSecretClipboard(data)
 }
 
@@ -933,7 +933,7 @@ func (e *engine) CopyLocked(workspace string, ids []uint64) string {
 		return ""
 	}
 
-	data := sanitizeAmnesiaClipboard(e.mainWorkspace.CopyLocked(ids))
+	data := sanitizeAmneziaClipboard(e.mainWorkspace.CopyLocked(ids))
 	return sanitizeNodeSecretClipboard(data)
 }
 
@@ -942,7 +942,7 @@ func (e *engine) Paste(workspace string, data string) []uint64 {
 		return []uint64{}
 	}
 
-	return e.mainWorkspace.Paste(data)
+	return e.mainWorkspace.Paste(normalizeAmneziaClipboard(data))
 }
 
 func (e *engine) PasteLocked(workspace string, data string) []uint64 {
@@ -950,7 +950,7 @@ func (e *engine) PasteLocked(workspace string, data string) []uint64 {
 		return []uint64{}
 	}
 
-	return e.mainWorkspace.PasteLocked(data)
+	return e.mainWorkspace.PasteLocked(normalizeAmneziaClipboard(data))
 }
 
 func (e *engine) SendInbox(workspace string, message pasta.InboxMessage) {

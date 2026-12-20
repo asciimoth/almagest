@@ -39,7 +39,7 @@ exercise_menu() {
 	local message
 
 	case "$class" in
-		almagest/Amnesia | almagest/AmnesiaCtrl | almagest/ErrorsWorkers | \
+		almagest/Amnezia | almagest/AmneziaCtrl | almagest/ErrorsWorkers | \
 		almagest/DebugKV | almagest/UDPPingClient | almagest/UDPPingServer | \
 		almagest/DnsCache | almagest/DnsClient | almagest/DnsFallback | \
 		almagest/DnsQuery | almagest/DnsRouter | almagest/DnsServer | \

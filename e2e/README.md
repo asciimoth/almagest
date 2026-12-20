@@ -229,8 +229,8 @@ Linux environments used by Almagest's direct dependencies:
   AmneziaWG profile.
 - `wireguard_amnezia_extensions`: concurrent vanilla and AmneziaWG profiles,
   plus the WGO packet-signature checks.
-- `amnesia_selfhost_controller` and `amnesia_selfhost_managed`: WGO self-host
-  import and gateway scenarios through Almagest Amnesia nodes.
+- `amnezia_selfhost_controller` and `amnezia_selfhost_managed`: WGO self-host
+  import and gateway scenarios through Almagest Amnezia nodes.
 - `sysnet_dns_debian_resolvconf`, `sysnet_dns_openresolv`, and
   `sysnet_dns_systemd_resolved`: DNS-manager auto-detection and system queries
   from the sysnet-linux v0.2.19 Docker suite.

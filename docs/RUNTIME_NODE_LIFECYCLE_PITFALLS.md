@@ -723,7 +723,7 @@ Bug:
 
 - The menu showed the desired public key before the async device config job
   applied it. A new WGCtrl link could receive the device with its previous key.
-- Amnesia validated its profile against that old key and reported a mismatch.
+- Amnezia validated its profile against that old key and reported a mismatch.
   Later broadcasts reused the same API, so they did not restart reconciliation.
 
 Fix:
@@ -988,7 +988,7 @@ Related implementation:
 
 - `lib/tailscale/runtime.go`
 
-### Managed Amnesia Activation Removed Durable Registration
+### Managed Amnezia Activation Removed Durable Registration
 
 Bug:
 
@@ -1019,7 +1019,7 @@ Fix:
 Coverage:
 
 ```sh
-go -C lib test ./amnesia -run 'TestManagedAmnesiaRuntime(KeepsSuccessfulNegotiationAcrossStaleGeneration|KeepsPreparedProfileWhenTunGoesDownDuringReconcile|KeepsProfileAcrossCarrierReplacement|ReattachesTunAfterStaleActivation|KeepsProfileAfterStaleTunSetupFailure)' -race -count=1
+go -C lib test ./amnezia -run 'TestManagedAmneziaRuntime(KeepsSuccessfulNegotiationAcrossStaleGeneration|KeepsPreparedProfileWhenTunGoesDownDuringReconcile|KeepsProfileAcrossCarrierReplacement|ReattachesTunAfterStaleActivation|KeepsProfileAfterStaleTunSetupFailure)' -race -count=1
 ```
 
 ### WireGuard Kept A Closed TUN Logically Active
@@ -1046,11 +1046,11 @@ Coverage:
 go -C lib test ./wireguard -run 'TestWireGuard(StateDoesNotReportUpWithClosedTun|TunFailureRejectsStaleAttachmentAndInvalidatesCurrentTun|E2EVTunHTTPClientServer)' -race -count=1
 ```
 
-### Managed Amnesia Kept `up` After Its TUN Closed
+### Managed Amnezia Kept `up` After Its TUN Closed
 
 Bug:
 
-- Managed Amnesia marked its negotiated data plane ready but did not observe a
+- Managed Amnezia marked its negotiated data plane ready but did not observe a
   later terminal failure from the detached device TUN.
 - Closing a linked upstream TUN could leave the workspace label at `up` and no
   replacement request was sent.
@@ -1067,7 +1067,7 @@ Fix:
 Coverage:
 
 ```sh
-go -C lib test ./amnesia -run TestManagedAmnesiaTerminalTunFailureRequestsReplacementAndKeepsRegistration -race -count=1
+go -C lib test ./amnezia -run TestManagedAmneziaTerminalTunFailureRequestsReplacementAndKeepsRegistration -race -count=1
 ```
 
 ### Tun2Dns Could Stop Without A Usable Replacement

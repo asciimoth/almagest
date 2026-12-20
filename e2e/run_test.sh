@@ -110,7 +110,7 @@ if output="$(
 	cd "$repo_root"
 	E2E_FAILURE_LOG_ROOT="$test_state/failure-logs" \
 		E2E_FAIL_FAST=0 E2E_JOBS=2 E2E_RANDOM_SEED=1 \
-		./e2e/run.sh admin_api_transports amnesia_selfhost_controller 2>&1
+		./e2e/run.sh admin_api_transports amnezia_selfhost_controller 2>&1
 )"; then
 	echo "mixed passing and failing harness run succeeded" >&2
 	exit 1
@@ -126,15 +126,15 @@ assert_contains() {
 }
 
 assert_contains "starting admin_api_transports [isolated-privileged]"
-assert_contains "starting amnesia_selfhost_controller [isolated-privileged]"
+assert_contains "starting amnezia_selfhost_controller [isolated-privileged]"
 assert_contains "2 cases, 2 jobs, 0 exclusive"
 assert_contains "PASS admin_api_transports ("
 assert_contains "failing case output"
-assert_contains "FAIL amnesia_selfhost_controller (exit 7, "
+assert_contains "FAIL amnezia_selfhost_controller (exit 7, "
 assert_contains "completed 2 cases in "
 assert_contains "slowest 2 cases"
 failure_log="$(find "$test_state/failure-logs" -type f \
-	-name amnesia_selfhost_controller.log -print -quit)"
+	-name amnezia_selfhost_controller.log -print -quit)"
 if [[ -z "$failure_log" ]] || ! grep -q 'failing case output' "$failure_log"; then
 	echo "harness did not retain the failed case log" >&2
 	exit 1
@@ -148,7 +148,7 @@ if [[ ! "$output" =~ PASS\ admin_api_transports\ \([0-9]+\.[0-9]{3}s\) ]]; then
 	echo "passing case did not include a millisecond duration" >&2
 	exit 1
 fi
-if [[ ! "$output" =~ FAIL\ amnesia_selfhost_controller\ \(exit\ 7,\ [0-9]+\.[0-9]{3}s\) ]]; then
+if [[ ! "$output" =~ FAIL\ amnezia_selfhost_controller\ \(exit\ 7,\ [0-9]+\.[0-9]{3}s\) ]]; then
 	echo "failing case did not include a millisecond duration" >&2
 	exit 1
 fi
@@ -157,12 +157,12 @@ fail_fast_output=""
 if fail_fast_output="$(
 	cd "$repo_root"
 	E2E_FAILURE_LOG_ROOT="$test_state/failure-logs" E2E_JOBS=1 E2E_RANDOM_SEED=0 \
-		./e2e/run.sh amnesia_selfhost_controller admin_api_transports 2>&1
+		./e2e/run.sh amnezia_selfhost_controller admin_api_transports 2>&1
 )"; then
 	echo "fail-fast harness run succeeded" >&2
 	exit 1
 fi
-if [[ "$fail_fast_output" != *"FAIL amnesia_selfhost_controller (exit 7, "* ]]; then
+if [[ "$fail_fast_output" != *"FAIL amnezia_selfhost_controller (exit 7, "* ]]; then
 	echo "fail-fast harness did not report the failed case" >&2
 	printf '%s\n' "$fail_fast_output" >&2
 	exit 1
@@ -172,7 +172,7 @@ if [[ "$fail_fast_output" == *"starting admin_api_transports"* ]]; then
 	printf '%s\n' "$fail_fast_output" >&2
 	exit 1
 fi
-if [[ "$fail_fast_output" != *"e2e failed fast: amnesia_selfhost_controller"* ]]; then
+if [[ "$fail_fast_output" != *"e2e failed fast: amnezia_selfhost_controller"* ]]; then
 	echo "fail-fast harness did not report its stopping case" >&2
 	printf '%s\n' "$fail_fast_output" >&2
 	exit 1
@@ -257,7 +257,7 @@ fi
 
 if E2E_OWNERSHIP_TEST_STATE="$interrupt_state" E2E_COVERAGE=1 \
 	E2E_COVERAGE_DIR="$interrupt_state/owned-coverage" \
-	./e2e/run.sh --skip-build amnesia_selfhost_controller \
+	./e2e/run.sh --skip-build amnezia_selfhost_controller \
 	>"$interrupt_state/ownership-output" 2>&1; then
 	echo "ownership test case unexpectedly passed" >&2
 	exit 1
@@ -266,7 +266,7 @@ if [[ ! -f "$interrupt_state/ownership-restored" ]]; then
 	echo "coverage ownership was not restored after a container run" >&2
 	exit 1
 fi
-if [[ ! -f "$interrupt_state/owned-coverage/raw/amnesia_selfhost_controller/covcounters.fixture" ]]; then
+if [[ ! -f "$interrupt_state/owned-coverage/raw/amnezia_selfhost_controller/covcounters.fixture" ]]; then
 	echo "coverage evidence was lost when a case failed" >&2
 	exit 1
 fi

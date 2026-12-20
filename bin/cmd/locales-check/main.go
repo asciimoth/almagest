@@ -14,7 +14,7 @@ import (
 	"github.com/asciimoth/pasta/pasta/std"
 
 	"github.com/asciimoth/almagest/bin/almagestd/localizedcontent"
-	amnesianodes "github.com/asciimoth/almagest/lib/amnesia"
+	amnezianodes "github.com/asciimoth/almagest/lib/amnezia"
 	dnsnodes "github.com/asciimoth/almagest/lib/dns"
 	httpnodes "github.com/asciimoth/almagest/lib/http"
 	networknodes "github.com/asciimoth/almagest/lib/network"
@@ -38,7 +38,7 @@ func main() {
 }
 
 func productionClasses() []pasta.NodeClass {
-	classes := amnesianodes.Classes(nil)
+	classes := amnezianodes.Classes(nil)
 	classes = append(classes, dnsnodes.Classes(nil)...)
 	classes = append(classes, httpnodes.Classes(nil)...)
 	classes = append(classes, networknodes.Classes(nil)...)
